@@ -2,6 +2,8 @@ version: 2
 
 builds:
   - binary: hoist
+    ldflags:
+      - -s -w -X github.com/rasalas/hoist/cmd.Version={{.Version}}
     env:
       - CGO_ENABLED=0
     goos:

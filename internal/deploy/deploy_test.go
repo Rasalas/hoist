@@ -116,7 +116,7 @@ func TestFromPathsAndRestrict(t *testing.T) {
 		"theme/js/app.js":      "x",
 		"theme/node_modules/x": "x",
 		"index.php":            "x",
-		"hoist.toml":           "x",
+		".hoist/config.toml":   "x",
 	})
 	m, err := NewMapper(root, &config.Target{RemoteRoot: "htdocs"})
 	if err != nil {
@@ -135,8 +135,8 @@ func TestFromPathsAndRestrict(t *testing.T) {
 	if _, err := m.FromPaths([]string{filepath.Join(root, "nope")}); err == nil {
 		t.Error("expected error for missing path")
 	}
-	if p2, _ := m.FromPaths([]string{filepath.Join(root, "hoist.toml")}); len(p2.Uploads) != 0 {
-		t.Error("hoist.toml must never be uploaded")
+	if p2, _ := m.FromPaths([]string{filepath.Join(root, ".hoist")}); len(p2.Uploads) != 0 {
+		t.Error(".hoist must never be uploaded")
 	}
 
 	restricted, err := m.Restrict(Plan{
@@ -148,6 +148,73 @@ func TestFromPathsAndRestrict(t *testing.T) {
 	}
 	if got := rels(restricted.Uploads); !reflect.DeepEqual(got, []string{"theme/style.css"}) || len(restricted.Deletes) != 1 {
 		t.Errorf("restricted = %+v", restricted)
+	}
+}
+
+func TestIncludeWinsOverIgnoreFileOnly(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		".gitignore":               "vendor/\ndist/\n.env.production\nnode_modules/\n*.log\n",
+		"index.php":                "x",
+		"vendor/autoload.php":      "x",
+		"vendor/acme/lib/a.php":    "x",
+		"vendor/acme/lib/tests/t":  "x",
+		"dist/app.js":              "x",
+		"dist/debug.log":           "x",
+		".env.production":          "x",
+		"node_modules/x/index.js":  "x",
+		".hoist/config.local.toml": "x",
+		"debug.log":                "x",
+	})
+	tg := &config.Target{
+		Include: []string{"vendor/**", "/dist", ".env.production", ".hoist/**"},
+		Ignore:  []string{"tests/", "dist/*.log"},
+	}
+	m, err := NewMapper(root, tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := m.All()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".env.production", ".gitignore", "dist/app.js", "index.php", "vendor/acme/lib/a.php", "vendor/autoload.php"}
+	if got := rels(p.Uploads); !reflect.DeepEqual(got, want) {
+		t.Errorf("uploads = %v, want %v", got, want)
+	}
+	// Explicit paths and git changes use the same rule.
+	p, _ = m.FromPaths([]string{filepath.Join(root, "vendor/autoload.php"), filepath.Join(root, "debug.log")})
+	if got := rels(p.Uploads); !reflect.DeepEqual(got, []string{"vendor/autoload.php"}) || len(p.Skipped) != 1 {
+		t.Errorf("explicit = %v skipped %v", got, p.Skipped)
+	}
+	p = m.FromChanges(root, []gitdiff.Change{{Kind: gitdiff.Modified, Path: ".env.production"}, {Kind: gitdiff.Modified, Path: "debug.log"}})
+	if got := rels(p.Uploads); !reflect.DeepEqual(got, []string{".env.production"}) {
+		t.Errorf("changes = %v", got)
+	}
+}
+
+func TestIncludeWalkSkipsUnrelatedIgnoredDirs(t *testing.T) {
+	cases := []struct {
+		pattern, dir string
+		enter        bool
+	}{
+		{"vendor/**", "vendor", true},
+		{"vendor/**", "node_modules", false},
+		{"wp-content/plugins/*/dist/**", "wp-content", true},
+		{"wp-content/plugins/*/dist/**", "wp-content/plugins/x", true},
+		{"wp-content/plugins/*/dist/**", "cache", false},
+		{"*.min.js", "node_modules", true}, // unanchored: may match anywhere
+	}
+	for _, c := range cases {
+		root := t.TempDir()
+		writeFiles(t, root, map[string]string{".gitignore": c.dir + "/\n"})
+		m, err := NewMapper(root, &config.Target{Include: []string{c.pattern}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := m.enter(filepath.Join(root, c.dir)); got != c.enter {
+			t.Errorf("include %q, dir %q: enter = %v", c.pattern, c.dir, got)
+		}
 	}
 }
 

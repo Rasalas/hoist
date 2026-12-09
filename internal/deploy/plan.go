@@ -70,14 +70,23 @@ func (p Plan) Empty() bool { return len(p.Uploads) == 0 && len(p.Deletes) == 0 }
 type Mapper struct {
 	LocalDir string // absolute local root mapped to RemoteRoot
 	Target   *config.Target
-	Ignore   *ignore.Matcher
+
+	all      *ignore.Matcher // built-ins, ignore file, target ignore
+	builtin  *ignore.Matcher // .git, .vscode, .hoist
+	targetIg *ignore.Matcher // the target's ignore patterns alone
+	include  *ignore.Matcher // nil without include patterns
+	// includeDirs are literal leading directories of anchored include
+	// patterns; includeAnywhere is set by unanchored ones.
+	includeDirs     []string
+	includeAnywhere bool
 }
 
 // NewMapper builds the mapper and ignore rules for t: hoist's built-ins,
-// the ignore file (default .gitignore) and the target's ignore patterns.
+// the ignore file (default .gitignore), the target's ignore patterns, and
+// include patterns that win over the ignore file but not over the rest.
 func NewMapper(projectRoot string, t *config.Target) (*Mapper, error) {
 	local := t.LocalDir(projectRoot)
-	m := ignore.New(projectRoot)
+	all := ignore.New(projectRoot)
 	ignoreFile := t.IgnoreFile
 	if ignoreFile == "" {
 		ignoreFile = ".gitignore"
@@ -85,11 +94,82 @@ func NewMapper(projectRoot string, t *config.Target) (*Mapper, error) {
 	if !filepath.IsAbs(ignoreFile) {
 		ignoreFile = filepath.Join(projectRoot, ignoreFile)
 	}
-	if err := m.AddFile(ignoreFile); err != nil {
+	if err := all.AddFile(ignoreFile); err != nil {
 		return nil, fmt.Errorf("ignore file: %w", err)
 	}
-	m.Add(local, t.Ignore...)
-	return &Mapper{LocalDir: local, Target: t, Ignore: m}, nil
+	all.Add(local, t.Ignore...)
+	m := &Mapper{LocalDir: local, Target: t, all: all, builtin: ignore.New(projectRoot), targetIg: &ignore.Matcher{}}
+	m.targetIg.Add(local, t.Ignore...)
+	if len(t.Include) > 0 {
+		m.include = &ignore.Matcher{}
+		m.include.Add(local, t.Include...)
+		for _, p := range t.Include {
+			p = strings.TrimSpace(p)
+			if p == "" || strings.HasPrefix(p, "#") || strings.HasPrefix(p, "!") {
+				continue
+			}
+			dir, anchored := literalDir(p)
+			if !anchored {
+				m.includeAnywhere = true
+				continue
+			}
+			m.includeDirs = append(m.includeDirs, dir)
+		}
+	}
+	return m, nil
+}
+
+// literalDir returns the glob-free leading directories of a gitignore pattern
+// and whether the pattern is anchored to its base directory.
+func literalDir(p string) (string, bool) {
+	p = strings.TrimSuffix(p, "/")
+	if !strings.Contains(p, "/") || strings.HasPrefix(p, "**") {
+		return "", false
+	}
+	segs := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	var lit []string
+	for _, s := range segs[:len(segs)-1] {
+		if strings.ContainsAny(s, "*?[\\") {
+			break
+		}
+		lit = append(lit, s)
+	}
+	return strings.Join(lit, "/"), true
+}
+
+// Excluded reports whether the absolute path must not be deployed.
+func (m *Mapper) Excluded(abs string, isDir bool) bool {
+	if m.builtin.Match(abs, isDir) {
+		return true
+	}
+	if !m.all.Match(abs, isDir) {
+		return false
+	}
+	return !(m.include != nil && m.include.Match(abs, isDir) && !m.targetIg.Match(abs, isDir))
+}
+
+// enter reports whether a directory walk has to look inside dir: it is not
+// excluded, or an include pattern may match something below it.
+func (m *Mapper) enter(dir string) bool {
+	if !m.Excluded(dir, true) {
+		return true
+	}
+	if m.include == nil || m.builtin.Match(dir, true) || m.targetIg.Match(dir, true) {
+		return false
+	}
+	if m.includeAnywhere {
+		return true
+	}
+	rel, ok := m.rel(dir)
+	if !ok {
+		return false
+	}
+	for _, d := range m.includeDirs {
+		if d == "" || d == rel || strings.HasPrefix(d, rel+"/") || strings.HasPrefix(rel, d+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // rel maps an absolute path to the local root, or reports it is outside.
@@ -110,7 +190,7 @@ func (m *Mapper) FromChanges(repoRoot string, changes []gitdiff.Change) Plan {
 		abs := filepath.Join(repoRoot, filepath.FromSlash(c.Path))
 		if c.Kind == gitdiff.Renamed {
 			old := filepath.Join(repoRoot, filepath.FromSlash(c.OldPath))
-			if rel, ok := m.rel(old); ok && !m.Ignore.Match(old, false) {
+			if rel, ok := m.rel(old); ok && !m.Excluded(old, false) {
 				p.Deletes = append(p.Deletes, Item{Op: Delete, Kind: gitdiff.Deleted, Rel: rel, Remote: m.remotePath(rel)})
 			}
 		}
@@ -119,7 +199,7 @@ func (m *Mapper) FromChanges(repoRoot string, changes []gitdiff.Change) Plan {
 			p.Skipped = append(p.Skipped, Skip{c.Path, "outside local root"})
 			continue
 		}
-		if m.Ignore.Match(abs, false) {
+		if m.Excluded(abs, false) {
 			p.Skipped = append(p.Skipped, Skip{c.Path, "ignored"})
 			continue
 		}
@@ -148,6 +228,9 @@ func (m *Mapper) FromChanges(repoRoot string, changes []gitdiff.Change) Plan {
 	return p
 }
 
+// All plans an upload of every deployable file below the local root.
+func (m *Mapper) All() (Plan, error) { return m.FromPaths([]string{m.LocalDir}) }
+
 // FromPaths plans uploads of explicit files or directories (walked recursively).
 func (m *Mapper) FromPaths(paths []string) (Plan, error) {
 	var p Plan
@@ -174,7 +257,7 @@ func (m *Mapper) FromPaths(paths []string) (Plan, error) {
 			return Plan{}, fmt.Errorf("%s: %w", arg, err)
 		}
 		if !fi.IsDir() {
-			if m.Ignore.Match(abs, false) {
+			if m.Excluded(abs, false) {
 				p.Skipped = append(p.Skipped, Skip{arg, "ignored"})
 				continue
 			}
@@ -185,10 +268,13 @@ func (m *Mapper) FromPaths(paths []string) (Plan, error) {
 			if err != nil {
 				return err
 			}
-			if m.Ignore.Match(path, d.IsDir()) {
-				if d.IsDir() {
+			if d.IsDir() {
+				if path != abs && !m.enter(path) {
 					return filepath.SkipDir
 				}
+				return nil
+			}
+			if m.Excluded(path, false) {
 				return nil
 			}
 			if d.Type().IsRegular() {

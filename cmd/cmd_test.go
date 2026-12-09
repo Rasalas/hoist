@@ -245,7 +245,7 @@ func TestEnsureGitignoreIsIdempotent(t *testing.T) {
 		}
 	}
 	data, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
-	if got := string(data); strings.Count(got, "config.local.toml") != 1 || strings.Count(got, "backups") != 1 || !strings.HasPrefix(got, "vendor/\n") {
+	if got := string(data); strings.Count(got, "config.local.toml") != 1 || strings.Count(got, "backups/\n") != 1 || !strings.HasPrefix(got, "vendor/\n") {
 		t.Errorf(".gitignore = %q", got)
 	}
 }

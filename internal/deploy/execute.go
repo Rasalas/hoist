@@ -1,0 +1,402 @@
+package deploy
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"time"
+
+	"github.com/rasalas/hoist/internal/remote"
+)
+
+// Stage is the step of a run an event belongs to.
+type Stage int
+
+const (
+	StageClean   Stage = iota // removing temp files of interrupted runs
+	StageUpload               // phase 1: upload to temp names (or directly without temp files)
+	StageSwap                 // phase 2: rename into place
+	StageDelete               // phase 2: remote deletes
+	StageMarker               // writing .hoist/deployed.json
+	StageRestore              // putting originals back after a late failure
+)
+
+func (s Stage) String() string {
+	return [...]string{"clean", "upload", "swap", "delete", "marker", "restore"}[s]
+}
+
+// Job is a prepared run: the items, the remote state they were checked
+// against, and the backup folder that holds the originals.
+type Job struct {
+	RemoteRoot string
+	Uploads    []Item // Local is the content source
+	Deletes    []Item
+	Temp       bool // two-phase: temp names first, renames after all uploads succeeded
+	Inspection *Inspection
+	BackupDir  string
+	Manifest   *Manifest // the caller fills kind, target, commits and the previous marker
+	// Marker is written after everything else succeeded. With RemoveMarker
+	// the marker is deleted instead; with neither it is left alone.
+	Marker       []byte
+	RemoveMarker bool
+	Leftovers    []string // removed before phase 1
+	RemoveDirs   []string // removed (if empty) after the deletes
+}
+
+// Items returns uploads followed by deletes, the order of Outcome.Results.
+func (j *Job) Items() []Item { return append(append([]Item{}, j.Uploads...), j.Deletes...) }
+
+// OutcomeState says what a run left on the server.
+type OutcomeState string
+
+const (
+	Complete     OutcomeState = "complete"
+	Unchanged    OutcomeState = "unchanged"     // failed or aborted before anything went live
+	Restored     OutcomeState = "restored"      // a late failure; originals were put back
+	Inconsistent OutcomeState = "inconsistent"  // a late failure and restoring failed too
+	MarkerFailed OutcomeState = "marker-failed" // all files are live, the marker was not written
+)
+
+// Outcome is the result of Execute.
+type Outcome struct {
+	State       OutcomeState
+	Results     []Result // per item, uploads then deletes
+	Err         error    // what stopped the run
+	Stage       Stage    // where it stopped
+	RestoreErrs []error
+	Cleaned     []string
+	Warnings    []string
+	Took        time.Duration
+}
+
+// Live reports whether the run changed live files.
+func (o Outcome) Live() bool {
+	return o.State == Complete || o.State == MarkerFailed || o.State == Inconsistent
+}
+
+type runner struct {
+	ctx     context.Context
+	c       remote.Client
+	job     *Job
+	on      func(Event)
+	results []Result
+	nUp     int
+	runID   string
+	temps   []string
+	sums    map[string][32]byte // remote path -> sha256 of what was written
+	sizes   map[string]int64
+}
+
+func (r *runner) emit(stage Stage, i int, status Status, bytes int64, err error, took time.Duration) {
+	var it Item
+	if i >= 0 && i < len(r.results) {
+		it = r.results[i].Item
+		r.results[i].Status, r.results[i].Err = status, err
+		if took > 0 {
+			r.results[i].Took += took
+		}
+	}
+	r.on(Event{Stage: stage, Index: i, Item: it, Status: status, Bytes: bytes, Err: err, Took: took})
+}
+
+// Execute runs a job in two phases. Phase 1 uploads every file to a temp name
+// next to its target; a failure or cancel there removes the temp files and
+// leaves the server as it was. Phase 2 renames all temp files into place,
+// applies the deletes and writes the marker; it ignores cancellation, and a
+// failure puts the originals back from the backup.
+func Execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Outcome {
+	start := time.Now()
+	if on == nil {
+		on = func(Event) {}
+	}
+	r := &runner{ctx: ctx, c: c, job: job, on: on, nUp: len(job.Uploads), runID: remote.NewRunID(),
+		sums: map[string][32]byte{}, sizes: map[string]int64{}}
+	for _, it := range job.Items() {
+		r.results = append(r.results, Result{Item: it, Status: Queued})
+	}
+	out := r.run()
+	out.Results, out.Took = r.results, time.Since(start)
+	if job.Manifest != nil {
+		job.Manifest.State = map[OutcomeState]string{Complete: StateDeployed, MarkerFailed: StateDeployed, Unchanged: StateUnchanged,
+			Restored: StateRestored, Inconsistent: StateInconsistent}[out.State]
+		r.fillNewSums()
+		if err := SaveManifest(job.BackupDir, job.Manifest); err != nil {
+			out.Warnings = append(out.Warnings, "could not update the backup manifest: "+err.Error())
+		}
+	}
+	return out
+}
+
+func (r *runner) run() Outcome {
+	job := r.job
+	if job.Manifest != nil {
+		r.buildEntries()
+		if err := SaveManifest(job.BackupDir, job.Manifest); err != nil {
+			r.skipFrom(0)
+			return Outcome{State: Unchanged, Err: fmt.Errorf("write backup manifest: %w", err)}
+		}
+	}
+	var out Outcome
+	for _, p := range job.Leftovers {
+		r.emit(StageClean, -1, Running, 0, nil, 0)
+		if err := r.c.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("could not remove %s: %v", p, err))
+			continue
+		}
+		out.Cleaned = append(out.Cleaned, p)
+	}
+
+	// Phase 1.
+	if job.Temp {
+		r.temps = make([]string, r.nUp)
+		for i, it := range job.Uploads {
+			if r.ctx.Err() != nil {
+				r.abortPhase1(i)
+				out.State, out.Err, out.Stage = Unchanged, r.ctx.Err(), StageUpload
+				return out
+			}
+			tmp := remote.TempName(it.Remote, r.runID)
+			t0 := time.Now()
+			r.emit(StageUpload, i, Running, 0, nil, 0)
+			err := r.put(i, it, tmp, false)
+			if err != nil {
+				r.temps[i] = tmp // may exist partially
+				r.emit(StageUpload, i, Failed, 0, err, time.Since(t0))
+				r.abortPhase1(i + 1)
+				out.State, out.Err, out.Stage = Unchanged, fmt.Errorf("%s: %w", it.Rel, err), StageUpload
+				return out
+			}
+			r.temps[i] = tmp
+			r.emit(StageUpload, i, Staged, it.Size, nil, time.Since(t0))
+		}
+	} else if r.ctx.Err() != nil {
+		r.skipFrom(0)
+		out.State, out.Err, out.Stage = Unchanged, r.ctx.Err(), StageUpload
+		return out
+	}
+
+	// Phase 2: no cancellation from here on, the swap should be short.
+	var applied []int
+	for i, it := range job.Uploads {
+		t0 := time.Now()
+		r.emit(StageSwap, i, Running, 0, nil, 0)
+		var err error
+		if job.Temp {
+			err = r.c.Rename(r.temps[i], it.Remote)
+		} else {
+			err = r.put(i, it, it.Remote, false)
+		}
+		if err != nil {
+			r.emit(StageSwap, i, Failed, 0, err, time.Since(t0))
+			if job.Temp {
+				for k := i; k < r.nUp; k++ {
+					_ = r.c.Remove(r.temps[k])
+				}
+			} else {
+				applied = append(applied, i) // a direct upload may have left a partial file
+			}
+			return r.restore(applied, i, fmt.Errorf("%s: %w", it.Rel, err), StageSwap, out)
+		}
+		applied = append(applied, i)
+		r.emit(StageSwap, i, Done, it.Size, nil, time.Since(t0))
+	}
+	for j, it := range job.Deletes {
+		i := r.nUp + j
+		t0 := time.Now()
+		r.emit(StageDelete, i, Running, 0, nil, 0)
+		if err := r.c.Remove(it.Remote); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			r.emit(StageDelete, i, Failed, 0, err, time.Since(t0))
+			return r.restore(applied, i, fmt.Errorf("%s: %w", it.Rel, err), StageDelete, out)
+		}
+		applied = append(applied, i)
+		r.emit(StageDelete, i, Done, 0, nil, time.Since(t0))
+	}
+
+	if err := r.writeMarker(); err != nil {
+		r.emit(StageMarker, -1, Failed, 0, err, 0)
+		out.State, out.Err, out.Stage = MarkerFailed, err, StageMarker
+		return out
+	}
+	for _, d := range job.RemoveDirs {
+		_ = r.c.RemoveDir(d) // only succeeds when empty, which is the point
+	}
+	out.State = Complete
+	return out
+}
+
+// put uploads item i's local file to dest and records what was written.
+func (r *runner) put(i int, it Item, dest string, temp bool) error {
+	if dir := path.Dir(dest); dir != "." && dir != "/" {
+		if err := r.c.MkdirAll(dir); err != nil {
+			return err
+		}
+	}
+	f, err := os.Open(it.Local)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	var sent int64
+	rd := remote.WithProgress(io.TeeReader(f, h), func(n int64) {
+		sent += n
+		r.on(Event{Stage: StageUpload, Index: i, Item: it, Status: Running, Bytes: sent})
+	})
+	if err := r.c.Upload(rd, dest, temp); err != nil {
+		return err
+	}
+	var sum [32]byte
+	copy(sum[:], h.Sum(nil))
+	r.sums[it.Remote], r.sizes[it.Remote] = sum, sent
+	return nil
+}
+
+// abortPhase1 removes temp files and folders created for them; nothing is live yet.
+func (r *runner) abortPhase1(from int) {
+	for k := 0; k < from && k < len(r.temps); k++ {
+		if r.temps[k] != "" {
+			_ = r.c.Remove(r.temps[k])
+		}
+	}
+	r.removeNewDirs()
+	r.skipFrom(0) // staged files were never live
+}
+
+func (r *runner) removeNewDirs() {
+	if r.job.Inspection == nil {
+		return
+	}
+	dirs := r.job.Inspection.NewDirs
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = r.c.RemoveDir(dirs[i])
+	}
+}
+
+func (r *runner) skipFrom(from int) {
+	for k := from; k < len(r.results); k++ {
+		if r.results[k].Status == Queued || r.results[k].Status == Staged {
+			r.emit(StageUpload, k, Skipped, 0, nil, 0)
+		}
+	}
+}
+
+// restore undoes the applied items in reverse order using the backup.
+func (r *runner) restore(applied []int, failed int, cause error, stage Stage, out Outcome) Outcome {
+	out.Err, out.Stage = cause, stage
+	for k := len(applied) - 1; k >= 0; k-- {
+		i := applied[k]
+		it := r.results[i].Item
+		r.emit(StageRestore, i, Running, 0, nil, 0)
+		if err := r.undo(it); err != nil {
+			out.RestoreErrs = append(out.RestoreErrs, fmt.Errorf("%s: %w", it.Rel, err))
+			r.emit(StageRestore, i, Failed, 0, fmt.Errorf("restore failed: %w", err), 0)
+			continue
+		}
+		if i != failed {
+			r.emit(StageRestore, i, RolledBack, 0, nil, 0)
+		}
+	}
+	if len(out.RestoreErrs) == 0 {
+		r.removeNewDirs()
+	}
+	for k := range r.results {
+		if r.results[k].Status == Queued || r.results[k].Status == Staged {
+			r.emit(stage, k, Skipped, 0, nil, 0)
+		}
+	}
+	out.State = Restored
+	if len(out.RestoreErrs) > 0 {
+		out.State = Inconsistent
+	}
+	return out
+}
+
+func (r *runner) undo(it Item) error {
+	st, _ := r.job.Inspection.State(it.Remote)
+	if !st.Exists {
+		if it.Op == Delete {
+			return nil
+		}
+		if err := r.c.Remove(it.Remote); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	f, err := os.Open(filepath.Join(r.job.BackupDir, filepath.FromSlash(st.Saved)))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if dir := path.Dir(it.Remote); dir != "." && dir != "/" {
+		if err := r.c.MkdirAll(dir); err != nil {
+			return err
+		}
+	}
+	return r.c.Upload(f, it.Remote, r.job.Temp)
+}
+
+func (r *runner) writeMarker() error {
+	job := r.job
+	switch {
+	case job.Marker != nil:
+		r.emit(StageMarker, -1, Running, 0, nil, 0)
+		if err := r.c.MkdirAll(path.Dir(MarkerPath(job.RemoteRoot))); err != nil {
+			return fmt.Errorf("create .hoist folder: %w", err)
+		}
+		if err := r.c.Upload(bytes.NewReader([]byte(Htaccess)), HtaccessPath(job.RemoteRoot), job.Temp); err != nil {
+			return fmt.Errorf("write .hoist/.htaccess: %w", err)
+		}
+		if err := r.c.Upload(bytes.NewReader(job.Marker), MarkerPath(job.RemoteRoot), job.Temp); err != nil {
+			return fmt.Errorf("write .hoist/deployed.json: %w", err)
+		}
+		r.emit(StageMarker, -1, Done, 0, nil, 0)
+	case job.RemoveMarker:
+		if err := r.c.Remove(MarkerPath(job.RemoteRoot)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove .hoist/deployed.json: %w", err)
+		}
+	}
+	return nil
+}
+
+// buildEntries records what the run will change, before it changes anything.
+func (r *runner) buildEntries() {
+	m, in := r.job.Manifest, r.job.Inspection
+	m.Entries = nil
+	for _, it := range r.job.Items() {
+		st, _ := in.State(it.Remote)
+		e := ManifestEntry{Path: it.Rel, Existed: st.Exists}
+		switch {
+		case it.Op == Delete:
+			e.Action = ActionDelete
+		case st.Exists:
+			e.Action = ActionOverwrite
+		default:
+			e.Action = ActionCreate
+		}
+		if st.Exists {
+			e.Size, e.SHA256, e.File = st.Size, hexSum(st.Sum), st.Saved
+		}
+		m.Entries = append(m.Entries, e)
+	}
+	m.CreatedDirs = append([]string(nil), in.NewDirs...)
+}
+
+func (r *runner) fillNewSums() {
+	for i := range r.job.Manifest.Entries {
+		e := &r.job.Manifest.Entries[i]
+		if e.Action == ActionDelete {
+			continue
+		}
+		rp := r.results[i].Item.Remote
+		if sum, ok := r.sums[rp]; ok {
+			e.NewSHA256, e.NewSize = hexSum(sum), r.sizes[rp]
+		}
+	}
+}

@@ -401,3 +401,41 @@ func git(dir string, args ...string) (string, error) {
 	}
 	return out.String(), nil
 }
+
+// UnifiedDiff renders a unified diff from a to b with git, labelled with the
+// given names. Binary content yields git's "Binary files differ" line.
+func UnifiedDiff(aLabel string, a []byte, bLabel string, b []byte) (string, error) {
+	dir, err := os.MkdirTemp("", "hoist-diff-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	for name, data := range map[string][]byte{"a": a, "b": b} {
+		if err := os.WriteFile(dir+"/"+name, data, 0o600); err != nil {
+			return "", err
+		}
+	}
+	cmd := exec.Command("git", "-C", dir, "diff", "--no-index", "--no-color", "--no-ext-diff", "-U3", "a", "b")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	err = cmd.Run()
+	var ee *exec.ExitError
+	if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) {
+		return "", fmt.Errorf("git diff: %w", err)
+	}
+	var lines []string
+	for _, l := range strings.Split(out.String(), "\n") {
+		switch {
+		case strings.HasPrefix(l, "diff --git "), strings.HasPrefix(l, "index "):
+			continue
+		case strings.HasPrefix(l, "--- "):
+			l = "--- " + aLabel
+		case strings.HasPrefix(l, "+++ "):
+			l = "+++ " + bLabel
+		case strings.HasPrefix(l, "Binary files "):
+			l = fmt.Sprintf("Binary files %s and %s differ", aLabel, bLabel)
+		}
+		lines = append(lines, l)
+	}
+	return strings.TrimRight(strings.Join(lines, "\n"), "\n"), nil
+}

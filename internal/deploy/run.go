@@ -19,11 +19,15 @@ const (
 	Running
 	Done
 	Failed
-	Skipped // not attempted because the run was aborted
+	Skipped    // not attempted because the run was aborted or stopped
+	Staged     // uploaded to a temp name, waiting for phase 2
+	RolledBack // was live, then put back after a later failure
 )
 
-// Event reports progress of one item.
+// Event reports progress of one item. Index is -1 for steps that belong to
+// no item (cleanup, marker).
 type Event struct {
+	Stage  Stage
 	Index  int
 	Item   Item
 	Status Status
@@ -42,8 +46,8 @@ type Result struct {
 
 // Summary counts results.
 type Summary struct {
-	Uploaded, Deleted, Failed, Skipped int
-	Bytes                              int64
+	Uploaded, Deleted, Failed, Skipped, RolledBack int
+	Bytes                                          int64
 }
 
 // Summarize counts results by outcome.
@@ -53,8 +57,10 @@ func Summarize(rs []Result) Summary {
 		switch {
 		case r.Status == Failed:
 			s.Failed++
-		case r.Status == Skipped:
+		case r.Status == Skipped || r.Status == Staged || r.Status == Queued:
 			s.Skipped++
+		case r.Status == RolledBack:
+			s.RolledBack++
 		case r.Item.Op == Delete:
 			s.Deleted++
 		default:
@@ -66,7 +72,7 @@ func Summarize(rs []Result) Summary {
 }
 
 // OK reports whether every item succeeded.
-func (s Summary) OK() bool { return s.Failed == 0 && s.Skipped == 0 }
+func (s Summary) OK() bool { return s.Failed == 0 && s.Skipped == 0 && s.RolledBack == 0 }
 
 // Run executes items in order. Cancelling ctx stops after the current item;
 // the remaining ones are reported as Skipped.

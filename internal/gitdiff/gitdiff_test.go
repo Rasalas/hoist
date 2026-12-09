@@ -304,3 +304,21 @@ func TestBlobsAndTree(t *testing.T) {
 	}
 	_ = dir
 }
+
+func TestUnifiedDiff(t *testing.T) {
+	d, err := UnifiedDiff("index.php (base)", []byte("a\nb\nc\n"), "index.php (server)", []byte("a\nB\nc\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "--- index.php (base)\n+++ index.php (server)\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c"
+	if d != want {
+		t.Errorf("diff =\n%s", d)
+	}
+	d, _ = UnifiedDiff("x", []byte{0, 1, 2}, "y", []byte{0, 1, 3})
+	if d != "Binary files x and y differ" {
+		t.Errorf("binary diff = %q", d)
+	}
+	if d, _ := UnifiedDiff("x", []byte("same"), "y", []byte("same")); d != "" {
+		t.Errorf("equal = %q", d)
+	}
+}

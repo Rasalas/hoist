@@ -5,13 +5,16 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/remote/remotetest"
 	"github.com/rasalas/hoist/internal/remote/testservers"
 )
 
@@ -135,6 +138,73 @@ func TestLiveCommands(t *testing.T) {
 		expect(code, 0, out, errOut)
 		if !strings.Contains(out, "No leftover temp files") {
 			t.Errorf("clean:\n%s", out)
+		}
+	})
+}
+
+func TestLiveEdit(t *testing.T) {
+	testservers.Each(t, func(t *testing.T, s testservers.Server) {
+		dir, root := liveProject(t, s)
+		h := "--trust-host-key"
+		write(t, dir, "sub dir/.htaccess", "Deny from all\n")
+		git(t, dir, "add", "-A")
+		git(t, dir, "commit", "-qm", "htaccess")
+		if out, errOut, code := run(t, dir, "push", "--yes", h, "--all"); code != 0 {
+			t.Fatalf("push: %d\n%s\n%s", code, out, errOut)
+		}
+		other := liveClient(t, s, root)
+
+		// Happy path; the file is tracked, so hoist offers to update the working tree.
+		tmp := editEnv(t, `echo "Header set X-It 1" >> "$1"`, "n")
+		out, errOut, code := run(t, dir, "--plain", "edit", "sub dir/.htaccess", "--yes", h)
+		if code != 0 {
+			t.Fatalf("edit: %d\n%s\n%s", code, out, errOut)
+		}
+		if got := other.get(t, "sub dir/.htaccess"); got != "Deny from all\nHeader set X-It 1\n" {
+			t.Errorf("after edit: %q", got)
+		}
+		if l := leftovers(t, tmp); len(l) > 0 {
+			t.Errorf("temp folders left: %v", l)
+		}
+		if out, errOut, code := run(t, dir, "rollback", "--yes", h); code != 0 {
+			t.Fatalf("rollback: %d\n%s\n%s", code, out, errOut)
+		}
+		if got := other.get(t, "sub dir/.htaccess"); got != "Deny from all\n" {
+			t.Errorf("after rollback: %q", got)
+		}
+
+		// Someone else saves the file while the editor is open.
+		downloads := 0
+		old := dialRemote
+		dialRemote = func(ctx context.Context, o remote.Options) (remote.Client, error) {
+			c, err := remote.Dial(ctx, o)
+			if err != nil {
+				return nil, err
+			}
+			return &remotetest.Faults{Client: c, OnDownload: func(p string) error {
+				if strings.HasSuffix(p, "/.htaccess") {
+					if downloads++; downloads == 2 {
+						return other.Upload(strings.NewReader("Deny from all\n# theirs\n"), p, false)
+					}
+				}
+				return nil
+			}}, nil
+		}
+		defer func() { dialRemote = old }()
+		tmp = editEnv(t, `echo mine >> "$1"`)
+		out, errOut, code = run(t, dir, "--plain", "edit", "sub dir/.htaccess", "--yes", h)
+		if code != exitDrift || !strings.Contains(out, "+# theirs") {
+			t.Fatalf("drift: %d\n%s\n%s", code, out, errOut)
+		}
+		if got := other.get(t, "sub dir/.htaccess"); got != "Deny from all\n# theirs\n" {
+			t.Errorf("their change was overwritten: %q", got)
+		}
+		kept := leftovers(t, tmp)
+		if len(kept) != 1 {
+			t.Fatalf("edited copy not kept: %v", kept)
+		}
+		if b, _ := os.ReadFile(filepath.Join(kept[0], ".htaccess")); string(b) != "Deny from all\nmine\n" {
+			t.Errorf("kept copy %q", b)
 		}
 	})
 }

@@ -9,7 +9,8 @@ Go CLI/TUI that deploys git-changed files to web servers reachable only over FTP
 - `internal/secret` — reference → plaintext → implicit Keychain → prompt (ADR 002).
 - `internal/gitdiff`, `internal/ignore` — ranges, blobs at a commit, ignore rules.
 - `internal/deploy` — plan (`Mapper`), deploy marker, `Inspect` (drift + backup copies), `Execute` (two-phase engine, restore), backups/rollback plans, `Verify`.
-- `cmd/plan.go` resolves the base, `cmd/run.go` wraps one inspect-and-execute run (`op`) shared by push and rollback, `cmd/jsonout.go` holds the `--json` schema.
+- `cmd/plan.go` resolves the base, `cmd/run.go` wraps one inspect-and-execute run (`op`) shared by push, rollback and edit, `cmd/jsonout.go` holds the `--json` schema.
+- `cmd/edit.go` — `hoist edit` and browse's `e` (ADR 016); `internal/editor` resolves `$VISUAL`/`$EDITOR`.
 - `internal/remote` — FTP/FTPS and SFTP (pkg/sftp) behind `remote.Client`; `ftplist.go` picks MLSD / `LIST -a` / `LIST` per connection (ADR 014); `remotetest` has an in-memory server and a fault injector, `testservers` the Docker setup.
 - `internal/ftp` — fork of jlaffaye/ftp v0.2.4; only `hoist.go` is ours. Keep the other files identical to upstream.
 - `internal/ui/theme` — every color, glyph and Lip Gloss style. `internal/ui/tui` — Bubble Tea screens.
@@ -21,7 +22,7 @@ Go CLI/TUI that deploys git-changed files to web servers reachable only over FTP
 - Exit codes: 0 ok, 1 failure (server unchanged or restored), 2 config/range/missing confirmation, 3 drift or verify mismatch, 4 server inconsistent, 130 user abort. Return `usageErr`, `failure` or `silentExit` from commands.
 - `--json` output (`jsonSchema = 1`): only add fields, never rename or remove them.
 - Nothing may touch the server before `Inspect` has backed up what it will change; new remote operations go through `deploy.Execute`.
-- Command tests swap `dialRemote` for a `remotetest.Mem`; see `cmd/deploy_cmd_test.go`.
+- Command tests swap `dialRemote` for a `remotetest.Mem`; see `cmd/deploy_cmd_test.go`. `editEnv` (`cmd/edit_cmd_test.go`) fakes a terminal, the editor and the prompts.
 - Secrets reach disk only through the Keychain (`security -i` on stdin). Never log, print or commit a password, host or user from a real sftp.json.
 - Code comments: one or two lines, only what is not obvious.
 - Documentation in English.

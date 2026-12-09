@@ -12,6 +12,9 @@ import (
 	"github.com/rasalas/hoist/internal/term"
 )
 
+// fakeTTY makes run look like a terminal session (for hoist edit).
+var fakeTTY bool
+
 // run executes hoist with args in dir, as a non-interactive process would.
 func run(t *testing.T, dir string, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
@@ -50,7 +53,9 @@ func run(t *testing.T, dir string, args ...string) (stdout, stderr string, code 
 	initFlags.fromVSCode, initFlags.force = false, false
 	initFlags.host, initFlags.user, initFlags.name, initFlags.protocol = "", "", "production", "sftp"
 
-	isTerminal = func(uintptr) bool { return false }
+	editFlags.maxSize, editFlags.yes, editFlags.confirmHost, editFlags.trustHost = defaultMaxEditSize, false, "", false
+	tty := fakeTTY
+	isTerminal = func(uintptr) bool { return tty }
 	rootCmd.SetArgs(args)
 	err := rootCmd.Execute()
 	code = 0

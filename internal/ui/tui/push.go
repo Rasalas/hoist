@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -35,6 +36,10 @@ type PushInput struct {
 	Prepare func(ctx context.Context, c remote.Client, progress func(string)) (*Review, error)
 	// Execute runs the selection; clean removes leftover temp files first.
 	Execute func(ctx context.Context, c remote.Client, ups, dels []deploy.Item, clean bool, on func(deploy.Event)) deploy.Outcome
+	// Edit, when set, reopens the editor from the review (key e); Prepare runs again afterwards.
+	Edit func() *exec.Cmd
+	// Final reports outcomes that close the screen at once; the caller explains them.
+	Final func(deploy.Outcome) bool
 }
 
 // Review is the prepared plan shown for confirmation.
@@ -47,6 +52,7 @@ type Review struct {
 	Drift      map[string]Drift // by remote path
 	Leftovers  []string
 	Empty      string // shown instead of the list when there is nothing to do
+	Diff       string // unified diff shown below the list (hoist edit)
 }
 
 // Drift explains why a file is blocked and how the server copy differs.
@@ -86,6 +92,7 @@ type preparedMsg struct {
 	err    error
 }
 type prepareProgressMsg string
+type editedMsg struct{ err error }
 type runEventMsg deploy.Event
 type runDoneMsg deploy.Outcome
 
@@ -106,6 +113,7 @@ type pushModel struct {
 
 	diffOpen   bool
 	diffView   viewport.Model
+	diffTop    int  // first line of Review.Diff shown in the review
 	blockModal bool // selected files drifted and --force is off
 
 	hostInput textinput.Model // LIVE gate
@@ -247,13 +255,15 @@ func (m *pushModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.in.Target.Auth = msg.auth
 		m.in.Target.Security = msg.client.Security()
 		m.in.Target.Plaintext = msg.client.Plaintext()
-		m.phase = phasePreparing
 		m.prepNote = "Reading the deploy marker " + m.in.Theme.Glyphs.Ellipsis
-		client, prep, p := m.client, m.in.Prepare, m.conn.bridge.p
-		return m, func() tea.Msg {
-			r, err := prep(context.Background(), client, func(s string) { p.Send(prepareProgressMsg(s)) })
-			return preparedMsg{review: r, err: err}
+		return m, m.prepare()
+	case editedMsg:
+		if msg.err != nil {
+			m.prepareErr = fmt.Errorf("editor: %w", msg.err)
+			return m, tea.Quit
 		}
+		m.prepNote = "Comparing your changes " + m.in.Theme.Glyphs.Ellipsis
+		return m, m.prepare()
 	case prepareProgressMsg:
 		m.prepNote = string(msg)
 		return m, nil
@@ -274,6 +284,9 @@ func (m *pushModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case runDoneMsg:
 		out := deploy.Outcome(msg)
 		m.outcome = &out
+		if m.in.Final != nil && m.in.Final(out) {
+			return m, tea.Quit
+		}
 		m.phase = phaseSummary
 		m.cancel = nil
 		m.conn.busy = false
@@ -289,6 +302,17 @@ func (m *pushModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.key(msg)
 	}
 	return m, nil
+}
+
+// prepare runs Prepare in the background.
+func (m *pushModel) prepare() tea.Cmd {
+	m.phase = phasePreparing
+	m.conn.busy = true
+	client, prep, p := m.client, m.in.Prepare, m.conn.bridge.p
+	return tea.Batch(m.conn.spin.Tick, func() tea.Msg {
+		r, err := prep(context.Background(), client, func(s string) { p.Send(prepareProgressMsg(s)) })
+		return preparedMsg{review: r, err: err}
+	})
 }
 
 func isCancel(err error) bool {
@@ -394,10 +418,34 @@ func (m *pushModel) canRetry() bool {
 }
 
 func (m *pushModel) reviewKey(s string) (tea.Model, tea.Cmd) {
+	if m.review != nil && m.review.Diff != "" {
+		lines := strings.Count(m.review.Diff, "\n") + 1
+		switch s {
+		case "j", "down":
+			m.diffTop = min(m.diffTop+1, max(0, lines-1))
+			return m, nil
+		case "k", "up":
+			m.diffTop = max(0, m.diffTop-1)
+			return m, nil
+		case "pgdown", " ":
+			m.diffTop = min(m.diffTop+10, max(0, lines-1))
+			return m, nil
+		case "pgup":
+			m.diffTop = max(0, m.diffTop-10)
+			return m, nil
+		}
+	}
 	switch s {
 	case "q", "esc", "ctrl+c":
 		m.aborted = true
 		return m, tea.Quit
+	case "e":
+		if m.in.Edit != nil {
+			if cmd := m.in.Edit(); cmd != nil {
+				m.diffTop = 0
+				return m, tea.ExecProcess(cmd, func(err error) tea.Msg { return editedMsg{err} })
+			}
+		}
 	case "j", "down":
 		m.cursor = max(0, min(len(m.rows)-1, m.cursor+1))
 	case "k", "up":
@@ -725,6 +773,13 @@ func (m *pushModel) footerKeys() ([]key.Binding, string) {
 		}
 		return ks, fmt.Sprintf("exit: %d", m.exitCode())
 	}
+	if m.review != nil && m.in.Edit != nil {
+		ks := []key.Binding{b("e", "edit again"), b("q", "quit")}
+		if len(m.rows) > 0 {
+			ks = append([]key.Binding{b("enter", "confirm"), b("j/k", "scroll diff")}, ks...)
+		}
+		return ks, ""
+	}
 	ks := []key.Binding{b("enter", "confirm"), b("space", "toggle"), b("a", "all/none")}
 	if len(m.rows) > m.nUploads {
 		ks = append(ks, b("d", "deletes "+m.armedWord()))
@@ -762,7 +817,11 @@ func (m *pushModel) reviewView(h int) string {
 		if m.review != nil && m.review.Empty != "" {
 			msg = m.review.Empty
 		}
-		return "\n  " + msg + "\n\n  " + st.TextMuted.Render("Press q to quit.")
+		hint := "Press q to quit."
+		if m.in.Edit != nil {
+			hint = "Press e to edit again or q to quit."
+		}
+		return "\n  " + msg + "\n\n  " + st.TextMuted.Render(hint)
 	}
 	ups, dels := m.selection()
 	var bytes int64
@@ -804,6 +863,16 @@ func (m *pushModel) reviewView(h int) string {
 		if d, ok := m.drift(r.item); ok && i == m.cursor {
 			lines = append(lines, "          "+st.TextDanger.Render(truncate(g.Warn+" "+d.Reason+" — v shows the diff", w-12)))
 		}
+	}
+	if m.review != nil && m.review.Diff != "" {
+		lines = append(lines, "", "  "+st.SectionHeader.Render("CHANGES"), "  "+st.Divider.Render(strings.Repeat(g.Rule, max(0, w-4))))
+		diff := strings.Split(strings.ReplaceAll(m.review.Diff, "\t", "    "), "\n")
+		m.diffTop = min(m.diffTop, max(0, len(diff)-1))
+		room := max(1, h-len(lines))
+		for _, l := range diff[m.diffTop:min(len(diff), m.diffTop+room)] {
+			lines = append(lines, "  "+m.colorDiff(truncate(l, w-4)))
+		}
+		return strings.Join(lines, "\n")
 	}
 	return window(lines, cursorLine, h)
 }

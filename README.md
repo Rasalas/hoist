@@ -47,7 +47,8 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | `hoist rollback [backup-id] [--list] [-n] [--yes] [--confirm-host HOST] [--force] [--json]` | Restore the server from a backup. |
 | `hoist clean [remote-dir] [-n] [--yes]` | Remove temp files that interrupted runs left on the server. |
 | `hoist ls [remote-path]` | List a remote directory (paths are relative to the remote root unless they start with `/`). |
-| `hoist browse [remote-path]` | TUI: remote tree, text preview, download to a local path. |
+| `hoist edit <remote-path> [--max-size SIZE] [--yes] [--confirm-host HOST]` | Edit one server file in your editor; uploads it with a backup after a diff and confirmation. |
+| `hoist browse [remote-path]` | TUI: remote tree, text preview, download to a local path, `e` to edit a file. |
 | `hoist init [--from-vscode]` | Create `.hoist/config.toml` and add the private files to `.gitignore`. |
 
 Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that connect over SFTP also take `--trust-host-key`.
@@ -95,13 +96,30 @@ The downloaded originals go to `.hoist/backups/<UTC time>-<target>/` with a `man
 
 ```bash
 hoist rollback --list                 # all backups with state, commit and what undid what
-hoist rollback                        # newest completed push of the target that was not rolled back
+hoist rollback                        # newest completed push or edit of the target that was not rolled back
 hoist rollback 20261210T093000Z-production --confirm-host ssh.example.com
 ```
 
 A rollback puts the originals back, removes the files the push created (and folders that end up empty) and restores the previous marker. It goes through the same check, review and confirmation as a push: if the server's marker belongs to a later deploy, or a file changed since the push, it stops with exit 3 unless `--force`. The rollback takes its own backup, so it can be undone with `hoist rollback <its id>`. Running `hoist rollback` again walks further back.
 
 Backups are local. A rollback works on the machine that pushed, or in CI only if the job kept `.hoist/backups` as an artifact. Such an artifact contains the replaced server files, including any credentials among them; keep its retention short and its access restricted.
+
+### Editing a server file
+
+`hoist edit .htaccess` downloads one file, opens it in `$VISUAL`, `$EDITOR`, `code --wait` (when VS Code is on PATH) or `vi`, and once the editor closes shows a diff and asks before uploading. Paths are relative to the remote root unless they start with `/`. In `hoist browse`, `e` does the same for the file under the cursor.
+
+- The copy lives in a private temp folder (`hoist-edit-*`, readable by you only) that hoist removes when it exits, also after ctrl+c or an editor error.
+- In the review, `e` (TUI) or `e` at the prompt (plain) reopens the editor with your edits.
+- Right before uploading, hoist downloads the file again. If someone changed it since you opened it, nothing is uploaded (exit 3): hoist shows their change and keeps your edited copy in the temp folder so you can merge it.
+- The upload is backed up like a push (kind `edit` in `hoist rollback --list`), so `hoist rollback` undoes it. The deploy marker does not move.
+- If git tracks the file, a later push of it would report drift. hoist says so and offers to write the new content into your working tree too.
+- Refused: directories, files that do not exist yet, binary files, files below `.hoist/`, and files above `--max-size` (default 5 MiB). hoist edit needs a terminal; there is no `--json` mode.
+
+VS Code keeps a local history of every file it saves, including the temp copy. To keep server files (passwords in `wp-config.php`, for example) out of it, add this to your user settings:
+
+```json
+"workbench.localHistory.exclude": { "**/hoist-edit-*/**": true }
+```
 
 ### Two-phase upload
 
@@ -326,6 +344,9 @@ hoist push -u
 
 # Is everything there, and is there anything extra?
 hoist verify --extra
+
+# Fix the server's .htaccess with a backup and a diff
+hoist edit .htaccess
 
 # What is on the server?
 hoist ls wp-content/plugins

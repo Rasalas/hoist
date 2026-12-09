@@ -3,9 +3,11 @@ package tui
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -35,6 +37,9 @@ type BrowseInput struct {
 	Connect ConnectFunc
 	// LocalPath maps a remote path to a suggested local download path.
 	LocalPath func(remotePath string) string
+	// Edit runs hoist edit for a file while the TUI is suspended; it returns a
+	// one-line result for the footer.
+	Edit func(c remote.Client, remotePath string) (string, error)
 }
 
 // BrowseOutcome is returned when the browser closes.
@@ -69,6 +74,19 @@ type downloadedMsg struct {
 }
 
 type toastClearMsg struct{ id int }
+
+type browseEditedMsg struct {
+	path, note string
+	err        error
+}
+
+// funcExec runs a Go function as a tea.ExecCommand, with the terminal released.
+type funcExec struct{ run func() error }
+
+func (f funcExec) Run() error        { return f.run() }
+func (funcExec) SetStdin(io.Reader)  {}
+func (funcExec) SetStdout(io.Writer) {}
+func (funcExec) SetStderr(io.Writer) {}
 
 type browseModel struct {
 	in   BrowseInput
@@ -175,6 +193,27 @@ func (m *browseModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case previewMsg:
 		m.setPreview(msg)
 		return m, nil
+	case browseEditedMsg:
+		dir := path.Dir(msg.path)
+		delete(m.children, dir)
+		cmds := []tea.Cmd{m.list(dir)}
+		if msg.err != nil {
+			m.errLine = "edit: " + msg.err.Error()
+		} else if msg.note != "" {
+			m.errLine = ""
+			m.toastID++
+			m.toast = m.in.Theme.Glyphs.OK + " " + truncate(msg.note, max(12, m.ch.width-4))
+			id := m.toastID
+			cmds = append(cmds, tea.Tick(4*time.Second, func(time.Time) tea.Msg { return toastClearMsg{id} }))
+		}
+		if m.previewPath == msg.path {
+			for _, n := range m.visible {
+				if n.entry.Path == msg.path {
+					cmds = append(cmds, m.loadPreview(n.entry))
+				}
+			}
+		}
+		return m, tea.Batch(cmds...)
 	case downloadedMsg:
 		if msg.err != nil {
 			m.errLine = "download: " + msg.err.Error()
@@ -266,6 +305,8 @@ func (m *browseModel) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "g":
 			return m, m.openDownload()
+		case "e":
+			return m, m.edit()
 		}
 		var cmd tea.Cmd
 		m.preview, cmd = m.preview.Update(k)
@@ -337,6 +378,8 @@ func (m *browseModel) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "g":
 		return m, m.openDownload()
+	case "e":
+		return m, m.edit()
 	case "R":
 		dir := m.in.Start
 		if n, ok := m.current(); ok {
@@ -349,6 +392,32 @@ func (m *browseModel) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.list(dir)
 	}
 	return m, nil
+}
+
+// edit suspends the TUI and runs the edit flow for the file under the cursor
+// (or in the preview).
+func (m *browseModel) edit() tea.Cmd {
+	if m.in.Edit == nil {
+		return nil
+	}
+	p := m.previewPath
+	if !m.focusPreview {
+		n, ok := m.current()
+		if !ok || n.entry.IsDir {
+			m.errLine = "e edits a file; move the cursor to one"
+			return nil
+		}
+		p = n.entry.Path
+	}
+	if p == "" {
+		return nil
+	}
+	var note string
+	c, edit := m.client, m.in.Edit
+	return tea.Exec(funcExec{func() (err error) {
+		note, err = edit(c, p)
+		return err
+	}}, func(err error) tea.Msg { return browseEditedMsg{path: p, note: note, err: err} })
 }
 
 func (m *browseModel) move(d int) {
@@ -732,11 +801,14 @@ func (m *browseModel) footerLine(wide bool) string {
 	case m.dlOpen:
 		keys = []key.Binding{b("enter", "save"), b("esc", "cancel")}
 	case m.focusPreview && !wide:
-		keys = []key.Binding{b("j/k", "scroll"), b("pgup/pgdn", "page"), b("g", "download"), b("esc/h", "back to tree"), b("q", "quit")}
+		keys = []key.Binding{b("j/k", "scroll"), b("pgup/pgdn", "page"), b("g", "download"), b("e", "edit"), b("esc/h", "back to tree"), b("q", "quit")}
 	case m.focusPreview:
-		keys = []key.Binding{b("j/k", "scroll"), b("tab", "tree"), b("g", "download"), b("q", "quit")}
+		keys = []key.Binding{b("j/k", "scroll"), b("tab", "tree"), b("g", "download"), b("e", "edit"), b("q", "quit")}
 	default:
-		keys = []key.Binding{b("j/k", "move"), b("enter/l", "open"), b("h", "collapse"), b("tab", "preview"), b("g", "download"), b("R", "refresh"), b("q", "quit")}
+		keys = []key.Binding{b("j/k", "move"), b("enter/l", "open"), b("h", "collapse"), b("tab", "preview"), b("g", "download"), b("e", "edit"), b("R", "refresh"), b("q", "quit")}
+	}
+	if m.in.Edit == nil {
+		keys = slices.DeleteFunc(keys, func(k key.Binding) bool { return k.Help().Key == "e" })
 	}
 	if m.toast != "" {
 		return " " + m.in.Theme.Styles.TextSuccess.Render(m.toast)

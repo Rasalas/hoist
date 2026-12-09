@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -160,5 +162,36 @@ func TestIncludeFilesGetTheirOwnGroup(t *testing.T) {
 	}
 	if ups, _ := m.selection(); len(ups) != 3 {
 		t.Errorf("include files are selected like other uploads, got %d", len(ups))
+	}
+}
+
+func TestEditReviewShowsTheDiffAndReopensTheEditor(t *testing.T) {
+	var diff strings.Builder
+	diff.WriteString("--- a.php (server)\n+++ a.php (edited)\n@@ -1,40 +1,41 @@\n")
+	for i := range 40 {
+		fmt.Fprintf(&diff, " line %d\n", i)
+	}
+	diff.WriteString("+added at the end")
+	r := &Review{Uploads: testReview().Uploads[:1], Diff: diff.String()}
+	m := newTestModel(false, false, r)
+	opened := 0
+	m.in.Edit = func() *exec.Cmd { opened++; return exec.Command("true") }
+
+	v := m.View()
+	for _, want := range []string{"CHANGES", "+++ a.php (edited)", "e edit again"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("view lacks %q:\n%s", want, v)
+		}
+	}
+	if strings.Contains(v, "+added at the end") {
+		t.Error("the end of a long diff should need scrolling")
+	}
+	keys(m, "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j", "j")
+	if v := m.View(); !strings.Contains(v, "+added at the end") || m.cursor != 0 {
+		t.Errorf("j should scroll the diff, not move the cursor:\n%s", v)
+	}
+	keys(m, "e")
+	if opened != 1 {
+		t.Errorf("editor opened %d times", opened)
 	}
 }

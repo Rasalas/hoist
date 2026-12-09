@@ -35,8 +35,8 @@ var rollbackCmd = &cobra.Command{
 	Short: "Undo a push from its backup in .hoist/backups",
 	Long: `Put back the server files a push replaced or deleted, remove the files it
 created and restore the previous deploy marker. Without an id, hoist picks the
-newest completed push to the target that was not rolled back yet, so repeated
-rollbacks walk back through the history.
+newest completed push or hoist edit to the target that was not rolled back yet,
+so repeated rollbacks walk back through the history.
 
 A rollback is checked and confirmed like a push: hoist first compares the
 server with what the push wrote and stops (exit 3) if files changed since,

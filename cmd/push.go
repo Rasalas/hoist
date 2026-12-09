@@ -150,7 +150,7 @@ func refuseUnconfirmed(command string, live bool, host string, yes bool) error {
 // confirmPlain asks on the terminal.
 func confirmPlain(live bool, host, verb string) error {
 	if live {
-		answer, err := prompt.Line(fmt.Sprintf("LIVE target. Type the host name (%s) to %s: ", host, verb))
+		answer, err := promptLine(fmt.Sprintf("LIVE target. Type the host name (%s) to %s: ", host, verb))
 		if err != nil {
 			return usageErr(err)
 		}
@@ -160,7 +160,7 @@ func confirmPlain(live bool, host, verb string) error {
 		}
 		return nil
 	}
-	ok, err := prompt.YesNo(fmt.Sprintf("%s on %s?", strings.ToUpper(verb[:1])+verb[1:], host), false)
+	ok, err := promptYesNo(fmt.Sprintf("%s on %s?", strings.ToUpper(verb[:1])+verb[1:], host), false)
 	if err != nil {
 		return usageErr(err)
 	}
@@ -422,6 +422,8 @@ func executePlain(ctx context.Context, o *op, ups, dels []deploy.Item, clean boo
 			fmt.Fprintf(term.W, "Deploy marker updated. Backup: %s (hoist rollback %s)\n", o.backupID, o.backupID)
 		} else if o.kind == deploy.KindDeploy {
 			fmt.Fprintf(term.W, "Deploy marker not updated (partial deploy). Backup: %s\n", o.backupID)
+		} else {
+			fmt.Fprintf(term.W, "Backup: %s (hoist rollback %s)\n", o.backupID, o.backupID)
 		}
 	case deploy.Unchanged:
 		word := "FAILED"

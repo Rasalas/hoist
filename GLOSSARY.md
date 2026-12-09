@@ -65,6 +65,10 @@ _Avoid_: conflict, divergence
 The local copy of every server file a run replaced or deleted, with a manifest of what the run did.
 _Avoid_: snapshot, archive
 
+**Edit**:
+A change to one server file made with `hoist edit`: downloaded, changed in the user's editor, checked for drift against the downloaded version and uploaded with a backup. It never moves the deploy marker.
+_Avoid_: hotfix, remote save
+
 **Rollback**:
 A run that restores a backup: original files back, created files removed, previous deploy marker restored.
 _Avoid_: revert, undo deploy

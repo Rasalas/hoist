@@ -195,6 +195,7 @@ func runBrowseTUI(s *session, dir string) error {
 			}
 			return filepath.Join(local, filepath.FromSlash(rel))
 		},
+		Edit: browseEdit(s),
 	})
 	if out.Client != nil {
 		defer out.Client.Close()

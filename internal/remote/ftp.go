@@ -1,0 +1,255 @@
+package remote
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/textproto"
+	"path"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/jlaffaye/ftp"
+	"github.com/rasalas/hoist/internal/config"
+)
+
+type ftpClient struct {
+	mu        sync.Mutex
+	conn      *ftp.ServerConn
+	security  string
+	plaintext bool
+	made      map[string]bool
+}
+
+type tlsMode int
+
+const (
+	tlsNone tlsMode = iota
+	tlsExplicit
+	tlsImplicit
+)
+
+func dialFTP(ctx context.Context, o Options) (Client, error) {
+	t := o.Target
+	addr := net.JoinHostPort(t.Host, strconv.Itoa(t.EffectivePort()))
+	verify := t.VerifyTLS()
+
+	var (
+		conn     *ftp.ServerConn
+		err      error
+		security string
+		plain    bool
+	)
+	switch t.Protocol {
+	case config.FTPSImplicit:
+		conn, err = ftpConnect(ctx, addr, o, tlsImplicit, verify)
+		security = tlsLabel("implicit TLS", verify)
+	case config.FTPS:
+		conn, err = ftpConnect(ctx, addr, o, tlsExplicit, verify)
+		security = tlsLabel("explicit TLS", verify)
+	default:
+		// Plain "ftp" in the config: try TLS anyway, then degrade with a warning.
+		conn, err = ftpConnect(ctx, addr, o, tlsExplicit, verify)
+		security = tlsLabel("explicit TLS", verify)
+		if err != nil && verify && isCertError(err) {
+			o.Warn(fmt.Sprintf("%s: TLS certificate not valid (%s); continuing with an unverified TLS connection", t.Host, certReason(err)))
+			conn, err = ftpConnect(ctx, addr, o, tlsExplicit, false)
+			security = tlsLabel("explicit TLS", false)
+		}
+		if err != nil && isTLSRefused(err) {
+			o.Warn(fmt.Sprintf("%s does not support TLS; falling back to plaintext FTP. Password and files travel unencrypted.", t.Host))
+			conn, err = ftpConnect(ctx, addr, o, tlsNone, false)
+			security, plain = "FTP (plaintext)", true
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	pw := ""
+	if o.Password != nil {
+		if pw, err = o.Password(); err != nil {
+			_ = conn.Quit()
+			return nil, err
+		}
+	}
+	if err := conn.Login(t.User, pw); err != nil {
+		_ = conn.Quit()
+		return nil, &AuthError{Err: err}
+	}
+	return &ftpClient{conn: conn, security: security, plaintext: plain, made: map[string]bool{}}, nil
+}
+
+// AuthError means the server rejected the credentials.
+type AuthError struct{ Err error }
+
+func (e *AuthError) Error() string { return "login failed: " + e.Err.Error() }
+func (e *AuthError) Unwrap() error { return e.Err }
+
+func tlsLabel(kind string, verified bool) string {
+	if verified {
+		return "FTP over " + kind + " (verified)"
+	}
+	return "FTP over " + kind + " (certificate not verified)"
+}
+
+func ftpConnect(ctx context.Context, addr string, o Options, mode tlsMode, verify bool) (*ftp.ServerConn, error) {
+	opts := []ftp.DialOption{ftp.DialWithContext(ctx), ftp.DialWithTimeout(o.Timeout)}
+	if mode != tlsNone {
+		cfg := &tls.Config{
+			ServerName:         o.Target.Host,
+			InsecureSkipVerify: !verify, //nolint:gosec // only when the user disabled verification or after a warning
+			MinVersion:         tls.VersionTLS12,
+			// Many servers (ProFTPD, vsftpd) require the data channel to resume the control session.
+			ClientSessionCache: tls.NewLRUClientSessionCache(8),
+			RootCAs:            o.RootCAs,
+		}
+		if mode == tlsImplicit {
+			opts = append(opts, ftp.DialWithTLS(cfg))
+		} else {
+			opts = append(opts, ftp.DialWithExplicitTLS(cfg))
+		}
+	}
+	conn, err := ftp.Dial(addr, opts...)
+	if err != nil {
+		return nil, err
+	}
+	if mode == tlsExplicit {
+		// The TLS handshake is lazy; force it before any credentials are sent.
+		// Any FTP reply (servers may answer 530 before login) means TLS is up.
+		var te *textproto.Error
+		if err := conn.NoOp(); err != nil && !errors.As(err, &te) {
+			_ = conn.Quit()
+			return nil, err
+		}
+	}
+	return conn, nil
+}
+
+func isCertError(err error) bool {
+	var cv *tls.CertificateVerificationError
+	return errors.As(err, &cv)
+}
+
+func certReason(err error) string {
+	var cv *tls.CertificateVerificationError
+	if errors.As(err, &cv) {
+		return cv.Err.Error()
+	}
+	return err.Error()
+}
+
+// isTLSRefused reports whether the server rejected AUTH TLS.
+func isTLSRefused(err error) bool {
+	var te *textproto.Error
+	return errors.As(err, &te) && te.Code >= 500
+}
+
+func (c *ftpClient) Security() string { return c.security }
+func (c *ftpClient) Plaintext() bool  { return c.plaintext }
+
+func (c *ftpClient) List(dir string) ([]Entry, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if dir == "" {
+		dir = "."
+	}
+	items, err := c.conn.List(dir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Entry, 0, len(items))
+	for _, it := range items {
+		if it.Name == "." || it.Name == ".." || it.Name == "" {
+			continue
+		}
+		// Some LIST implementations return full paths.
+		name := path.Base(it.Name)
+		out = append(out, Entry{
+			Name:    name,
+			Path:    path.Join(dir, name),
+			Size:    int64(it.Size),
+			ModTime: it.Time,
+			IsDir:   it.Type == ftp.EntryTypeFolder,
+			IsLink:  it.Type == ftp.EntryTypeLink,
+		})
+	}
+	return out, nil
+}
+
+func (c *ftpClient) MkdirAll(dir string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	dir = path.Clean(dir)
+	if dir == "." || dir == "/" || c.made[dir] {
+		return nil
+	}
+	parts := strings.Split(strings.TrimPrefix(dir, "/"), "/")
+	cur := ""
+	if strings.HasPrefix(dir, "/") {
+		cur = "/"
+	}
+	for _, p := range parts {
+		cur = path.Join(cur, p)
+		if c.made[cur] {
+			continue
+		}
+		// MKD fails for existing directories; a missing one surfaces on upload.
+		_ = c.conn.MakeDir(cur)
+		c.made[cur] = true
+	}
+	return nil
+}
+
+func (c *ftpClient) Upload(r io.Reader, remotePath string, temp bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !temp {
+		return c.conn.Stor(remotePath, r)
+	}
+	tmp := tempName(remotePath)
+	if err := c.conn.Stor(tmp, r); err != nil {
+		_ = c.conn.Delete(tmp)
+		return err
+	}
+	return replace(c.conn.Rename, c.conn.Delete, tmp, remotePath)
+}
+
+func (c *ftpClient) Download(remotePath string, w io.Writer, limit int64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	resp, err := c.conn.Retr(remotePath)
+	if err != nil {
+		return err
+	}
+	if limit > 0 {
+		_, err = io.CopyN(w, resp, limit)
+		if errors.Is(err, io.EOF) {
+			err = nil
+		}
+		// Closing early aborts the transfer; the server may answer 426.
+		_ = resp.Close()
+		return err
+	}
+	if _, err := io.Copy(w, resp); err != nil {
+		_ = resp.Close()
+		return err
+	}
+	return resp.Close()
+}
+
+func (c *ftpClient) Remove(remotePath string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.conn.Delete(remotePath)
+}
+
+func (c *ftpClient) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.conn.Quit()
+}

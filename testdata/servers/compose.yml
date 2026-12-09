@@ -1,0 +1,14 @@
+# Local test servers for `go test -tags integration ./...`. Never point tests at real hosts.
+name: hoist-test
+services:
+  ftps:
+    build: ./ftp
+    environment: { FTP_TLS: "1", FTP_PORT: "2121", PASV_MIN: "30000", PASV_MAX: "30009" }
+    ports: ["127.0.0.1:2121:2121", "127.0.0.1:30000-30009:30000-30009"]
+  ftp:
+    build: ./ftp
+    environment: { FTP_TLS: "0", FTP_PORT: "2122", PASV_MIN: "30010", PASV_MAX: "30019" }
+    ports: ["127.0.0.1:2122:2122", "127.0.0.1:30010-30019:30010-30019"]
+  sftp:
+    build: ./sftp
+    ports: ["127.0.0.1:2222:22"]

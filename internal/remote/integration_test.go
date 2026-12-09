@@ -1,0 +1,306 @@
+//go:build integration
+
+// Integration tests against local Docker servers from testdata/servers.
+// Run: go test -tags integration ./internal/remote/
+// Set HOIST_KEEP_SERVERS=1 to leave the containers running afterwards.
+package remote
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rasalas/hoist/internal/config"
+	"golang.org/x/crypto/ssh"
+)
+
+var composeFile = filepath.Join("..", "..", "testdata", "servers", "compose.yml")
+
+func TestMain(m *testing.M) {
+	if out, err := exec.Command("docker", "compose", "-f", composeFile, "up", "-d", "--build").CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "docker compose up: %v\n%s", err, out)
+		os.Exit(1)
+	}
+	for _, addr := range []string{"127.0.0.1:2121", "127.0.0.1:2122", "127.0.0.1:2222"} {
+		if err := waitBanner(addr); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	code := m.Run()
+	if os.Getenv("HOIST_KEEP_SERVERS") == "" {
+		_ = exec.Command("docker", "compose", "-f", composeFile, "down", "-v").Run()
+	}
+	os.Exit(code)
+}
+
+func waitBanner(addr string) error {
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		c, err := net.DialTimeout("tcp", addr, time.Second)
+		if err == nil {
+			_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			buf := make([]byte, 8)
+			n, _ := c.Read(buf)
+			c.Close()
+			if n > 0 {
+				return nil
+			}
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return fmt.Errorf("server %s did not come up", addr)
+}
+
+func target(proto string, port int) *config.Target {
+	return &config.Target{Name: "test", Protocol: proto, Host: "localhost", Port: port, User: "hoist", RemoteRoot: "www"}
+}
+
+func password(pw string) (SecretFunc, *int) {
+	n := 0
+	return func() (string, error) { n++; return pw, nil }, &n
+}
+
+func trustAll(t *testing.T) *HostKeys {
+	return &HostKeys{SaveTo: filepath.Join(t.TempDir(), "known_hosts"), TrustNew: true}
+}
+
+func containerCert(t *testing.T) *x509.CertPool {
+	t.Helper()
+	out, err := exec.Command("docker", "compose", "-f", composeFile, "exec", "-T", "ftps", "cat", "/etc/ssl/private/cert.pem").Output()
+	if err != nil {
+		t.Fatalf("read cert: %v", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(out) {
+		t.Fatal("bad cert")
+	}
+	return pool
+}
+
+// exercise runs the common client contract: nested upload, overwrite, list, download, remove.
+func exercise(t *testing.T, c Client) {
+	t.Helper()
+	dir := fmt.Sprintf("www/run-%d/a/b", time.Now().UnixNano())
+	if err := c.MkdirAll(dir); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	file := dir + "/index.php"
+	for _, content := range []string{"<?php echo 1;", "<?php echo 2; // overwritten"} {
+		if err := c.Upload(strings.NewReader(content), file, true); err != nil {
+			t.Fatalf("Upload: %v", err)
+		}
+	}
+	if err := c.Upload(strings.NewReader(""), dir+"/empty.txt", false); err != nil {
+		t.Fatalf("Upload empty without temp: %v", err)
+	}
+	entries, err := c.List(dir)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	names := map[string]int64{}
+	for _, e := range entries {
+		names[e.Name] = e.Size
+	}
+	if len(entries) != 2 || names["index.php"] != int64(len("<?php echo 2; // overwritten")) {
+		t.Fatalf("unexpected listing (temp files left behind?): %+v", entries)
+	}
+	var buf bytes.Buffer
+	if err := c.Download(file, &buf, 0); err != nil || buf.String() != "<?php echo 2; // overwritten" {
+		t.Fatalf("Download = %q, %v", buf.String(), err)
+	}
+	buf.Reset()
+	if err := c.Download(file, &buf, 5); err != nil || buf.String() != "<?php" {
+		t.Fatalf("Download limited = %q, %v", buf.String(), err)
+	}
+	if err := c.Remove(file); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	entries, _ = c.List(dir)
+	if len(entries) != 1 {
+		t.Fatalf("after remove: %+v", entries)
+	}
+	// The connection must still work after a limited download.
+	if _, err := c.List("www"); err != nil {
+		t.Fatalf("List after partial download: %v", err)
+	}
+}
+
+func TestSFTPPassword(t *testing.T) {
+	pw, asked := password("hoistpw")
+	c, err := Dial(context.Background(), Options{Target: target(config.SFTP, 2222), Password: pw, HostKeys: trustAll(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if *asked != 1 || c.Security() != "SFTP" || c.Plaintext() {
+		t.Errorf("asked=%d security=%q", *asked, c.Security())
+	}
+	exercise(t, c)
+}
+
+func TestSFTPWrongPassword(t *testing.T) {
+	pw, _ := password("wrong")
+	_, err := Dial(context.Background(), Options{Target: target(config.SFTP, 2222), Password: pw, HostKeys: trustAll(t)})
+	var ae *AuthError
+	if !errors.As(err, &ae) {
+		t.Fatalf("expected AuthError, got %v", err)
+	}
+}
+
+func TestSFTPHostKeys(t *testing.T) {
+	kh := filepath.Join(t.TempDir(), "known_hosts")
+	pw, _ := password("hoistpw")
+	tg := target(config.SFTP, 2222)
+
+	// Unknown key without a way to ask is rejected.
+	if _, err := Dial(context.Background(), Options{Target: tg, Password: pw, HostKeys: &HostKeys{SaveTo: kh}}); err == nil || !strings.Contains(err.Error(), "unknown host key") {
+		t.Fatalf("expected unknown host key error, got %v", err)
+	}
+	// Confirming saves it.
+	var seen HostKeyQuestion
+	hk := &HostKeys{SaveTo: kh, Confirm: func(q HostKeyQuestion) (bool, error) { seen = q; return true, nil }}
+	c, err := Dial(context.Background(), Options{Target: tg, Password: pw, HostKeys: hk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if !strings.HasPrefix(seen.Fingerprint, "SHA256:") {
+		t.Errorf("question = %+v", seen)
+	}
+	// Known now: no question.
+	hk.Confirm = func(HostKeyQuestion) (bool, error) { t.Fatal("asked again"); return false, nil }
+	c, err = Dial(context.Background(), Options{Target: tg, Password: pw, HostKeys: hk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	// A different recorded key is a hard failure.
+	_, other, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ := ssh.NewSignerFromKey(other)
+	line := fmt.Sprintf("[localhost]:2222 %s", strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey()))))
+	if err := os.WriteFile(kh, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Dial(context.Background(), Options{Target: tg, Password: pw, HostKeys: &HostKeys{SaveTo: kh, TrustNew: true}})
+	var changed *HostKeyChangedError
+	if !errors.As(err, &changed) {
+		t.Fatalf("expected HostKeyChangedError, got %v", err)
+	}
+}
+
+func TestSFTPEncryptedKeyDoesNotAskPassword(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	block, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte("phrase"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(t.TempDir(), "id_ed25519")
+	if err := os.WriteFile(keyFile, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sshPub, _ := ssh.NewPublicKey(pub)
+	authorized := string(ssh.MarshalAuthorizedKey(sshPub))
+	cmd := exec.Command("docker", "compose", "-f", composeFile, "exec", "-T", "sftp", "sh", "-c",
+		"cat > /home/hoist/.ssh/authorized_keys && chown hoist /home/hoist/.ssh/authorized_keys && chmod 600 /home/hoist/.ssh/authorized_keys")
+	cmd.Stdin = strings.NewReader(authorized)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("install key: %v %s", err, out)
+	}
+	tg := target(config.SFTP, 2222)
+	tg.PrivateKey = keyFile
+	pw, asked := password("never-used")
+	phrase, phraseAsked := password("phrase")
+	c, err := Dial(context.Background(), Options{Target: tg, Password: pw, Passphrase: phrase, HostKeys: trustAll(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if *asked != 0 || *phraseAsked != 1 {
+		t.Errorf("password asked %d times, passphrase %d times", *asked, *phraseAsked)
+	}
+}
+
+func TestFTPSVerified(t *testing.T) {
+	pw, _ := password("hoistpw")
+	var warns []string
+	c, err := Dial(context.Background(), Options{Target: target(config.FTPS, 2121), Password: pw, RootCAs: containerCert(t), Warn: func(s string) { warns = append(warns, s) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.Security() != "FTP over explicit TLS (verified)" || len(warns) != 0 {
+		t.Errorf("security=%q warns=%v", c.Security(), warns)
+	}
+	exercise(t, c)
+}
+
+func TestFTPSRejectsUntrustedCert(t *testing.T) {
+	pw, asked := password("hoistpw")
+	_, err := Dial(context.Background(), Options{Target: target(config.FTPS, 2121), Password: pw})
+	if err == nil || !isCertError(err) {
+		t.Fatalf("expected certificate error, got %v", err)
+	}
+	if *asked != 0 {
+		t.Error("password must not be requested before TLS is established")
+	}
+}
+
+func TestFTPSRequiredFailsOnPlainServer(t *testing.T) {
+	pw, _ := password("hoistpw")
+	if _, err := Dial(context.Background(), Options{Target: target(config.FTPS, 2122), Password: pw}); err == nil {
+		t.Fatal("expected failure: ftps must not fall back to plaintext")
+	}
+}
+
+func TestFTPPrefersTLS(t *testing.T) {
+	pw, _ := password("hoistpw")
+	var warns []string
+	c, err := Dial(context.Background(), Options{Target: target(config.FTP, 2121), Password: pw, Warn: func(s string) { warns = append(warns, s) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if c.Plaintext() || !strings.Contains(c.Security(), "not verified") {
+		t.Errorf("security = %q", c.Security())
+	}
+	if len(warns) != 1 || !strings.Contains(warns[0], "certificate") {
+		t.Errorf("warns = %v", warns)
+	}
+	exercise(t, c)
+}
+
+func TestFTPFallsBackToPlaintextWithWarning(t *testing.T) {
+	pw, _ := password("hoistpw")
+	var warns []string
+	c, err := Dial(context.Background(), Options{Target: target(config.FTP, 2122), Password: pw, Warn: func(s string) { warns = append(warns, s) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if !c.Plaintext() || len(warns) != 1 || !strings.Contains(warns[0], "plaintext") {
+		t.Errorf("plaintext=%v warns=%v", c.Plaintext(), warns)
+	}
+	exercise(t, c)
+}
+
+func TestFTPWrongPassword(t *testing.T) {
+	pw, _ := password("wrong")
+	_, err := Dial(context.Background(), Options{Target: target(config.FTPS, 2121), Password: pw, RootCAs: containerCert(t)})
+	var ae *AuthError
+	if !errors.As(err, &ae) {
+		t.Fatalf("expected AuthError, got %v", err)
+	}
+}

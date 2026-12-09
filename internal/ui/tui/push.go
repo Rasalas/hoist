@@ -117,6 +117,7 @@ type pushModel struct {
 	blockModal bool // selected files drifted and --force is off
 
 	hostInput textinput.Model // LIVE gate
+	hostErr   string          // why enter did not unlock the gate
 	dockOK    bool            // STAGING dock: focus on Upload
 
 	client   remote.Client
@@ -171,7 +172,7 @@ func newPushModel(in PushInput, b *Bridge) *pushModel {
 	m := &pushModel{in: in, ch: chrome{th: in.Theme}, help: theme.NewHelp(in.Theme), armed: in.DeletesArmed}
 	m.hostInput = textinput.New()
 	theme.ApplyTextInput(in.Theme, &m.hostInput)
-	m.hostInput.Placeholder = in.Target.Host
+	// No placeholder: textinput shows only its first character at Width 0, which reads as typed input.
 	m.conn = newConnector(in.Theme, b, in.Connect)
 	m.bar = theme.NewProgress(in.Theme, 40)
 	m.diffView = viewport.New(0, 0)
@@ -362,10 +363,15 @@ func (m *pushModel) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.hostInput.Blur()
 					return m, m.startRun()
 				}
+				m.hostErr = "Host name does not match"
+				if strings.TrimSpace(m.hostInput.Value()) == "" {
+					m.hostErr = "Type the host name first"
+				}
 				return m, nil
 			}
 			var cmd tea.Cmd
 			m.hostInput, cmd = m.hostInput.Update(k)
+			m.hostErr = ""
 			return m, cmd
 		}
 		switch s {
@@ -511,6 +517,7 @@ func (m *pushModel) reviewKey(s string) (tea.Model, tea.Cmd) {
 		m.dockOK = false
 		if m.in.Target.Live {
 			m.hostInput.SetValue("")
+			m.hostErr = ""
 			return m, m.hostInput.Focus()
 		}
 	}
@@ -1018,9 +1025,16 @@ func (m *pushModel) liveModal() string {
 	}
 	b.WriteString("Live files are replaced once every upload has arrived;\nthe originals are kept in .hoist/backups for hoist rollback.\nType the host name to unlock:\n\n")
 	fmt.Fprintf(&b, "Host name: %s\n", lipgloss.NewStyle().Bold(true).Render(m.in.Target.Host))
-	in := m.hostInput.View()
-	if matched {
+	hi := m.hostInput
+	if m.hostErr != "" {
+		hi.PromptStyle, hi.TextStyle = st.TextDanger, st.TextDanger
+	}
+	in := hi.View()
+	switch {
+	case matched:
 		in += "  " + st.TextSuccess.Render(th.Glyphs.OK+" host matches")
+	case m.hostErr != "":
+		in += "  " + st.TextDanger.Render(th.Glyphs.Fail+" "+m.hostErr)
 	}
 	b.WriteString(in + "\n\n")
 	label := fmt.Sprintf("%s %s %d %s", th.Glyphs.Up, m.in.Verb, len(ups), pl(len(ups), "file"))

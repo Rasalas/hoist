@@ -24,6 +24,8 @@ func keys(m *pushModel, ks ...string) {
 			msg = tea.KeyMsg{Type: tea.KeyEsc}
 		case "tab":
 			msg = tea.KeyMsg{Type: tea.KeyTab}
+		case "backspace":
+			msg = tea.KeyMsg{Type: tea.KeyBackspace}
 		case " ":
 			msg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune(" ")}
 		default:
@@ -193,5 +195,29 @@ func TestEditReviewShowsTheDiffAndReopensTheEditor(t *testing.T) {
 	keys(m, "e")
 	if opened != 1 {
 		t.Errorf("editor opened %d times", opened)
+	}
+}
+
+func TestLiveGateExplainsWhyEnterDoesNothing(t *testing.T) {
+	m := testModel(true)
+	keys(m, "enter")
+	if v := m.liveModal(); strings.Contains(v, "> w") {
+		t.Errorf("placeholder fragment looks like typed input:\n%s", v)
+	}
+	keys(m, "enter")
+	if m.phase != phaseGate || !strings.Contains(m.liveModal(), "Type the host name first") {
+		t.Fatalf("empty enter: phase %v, modal:\n%s", m.phase, m.liveModal())
+	}
+	keys(m, "x", "enter")
+	if !strings.Contains(m.liveModal(), "Host name does not match") {
+		t.Fatalf("wrong host gives no hint:\n%s", m.liveModal())
+	}
+	keys(m, "backspace")
+	if strings.Contains(m.liveModal(), "does not match") {
+		t.Error("hint should clear once the user edits the input")
+	}
+	keys(m, "esc", "enter")
+	if strings.Contains(m.liveModal(), "does not match") {
+		t.Error("hint should not survive reopening the gate")
 	}
 }

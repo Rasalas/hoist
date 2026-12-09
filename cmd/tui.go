@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
@@ -96,5 +97,31 @@ func runPushTUI(pl *planned) error {
 }
 
 func runBrowseTUI(s *session, dir string) error {
-	return usagef("browse: not implemented yet")
+	t := s.target
+	local := t.LocalDir(s.project.Root)
+	out, err := tui.RunBrowse(tui.BrowseInput{
+		Theme: term.T, Target: targetInfo(s), Start: dir,
+		Connect: tuiConnect(t, remoteFlags.trustHost),
+		LocalPath: func(remotePath string) string {
+			// Suggest the matching local file when the path lies below the remote root.
+			rel, ok := remote.Rel(t.RemoteRoot, remotePath)
+			if !ok {
+				return ""
+			}
+			return filepath.Join(local, filepath.FromSlash(rel))
+		},
+	})
+	if out.Client != nil {
+		defer out.Client.Close()
+	}
+	if err != nil {
+		return failure(err)
+	}
+	if out.ConnectErr != nil {
+		if errors.Is(out.ConnectErr, tui.ErrCancelled) {
+			return silentExit(exitAbort)
+		}
+		return failure(out.ConnectErr)
+	}
+	return nil
 }

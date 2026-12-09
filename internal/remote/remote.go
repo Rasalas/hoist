@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/rasalas/hoist/internal/config"
@@ -82,6 +83,21 @@ func Join(root, rel string) string {
 		return path.Clean(rel)
 	}
 	return path.Join(root, rel)
+}
+
+// Rel returns p relative to root, or false when p lies outside it.
+func Rel(root, p string) (string, bool) {
+	root, p = path.Clean(root), path.Clean(p)
+	if root == "." || root == "" {
+		if strings.HasPrefix(p, "/") || p == "." {
+			return "", false
+		}
+		return p, true
+	}
+	if !strings.HasPrefix(p, root+"/") {
+		return "", false
+	}
+	return strings.TrimPrefix(p, root+"/"), true
 }
 
 func tempName(remotePath string) string {

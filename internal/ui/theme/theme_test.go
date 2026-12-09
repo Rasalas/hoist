@@ -1,0 +1,67 @@
+package theme
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+func TestNoColorUsesNoColorEverywhere(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	th := Default()
+	if !th.NoColor {
+		t.Fatal("empty NO_COLOR must disable colors")
+	}
+	for name, c := range map[string]lipgloss.TerminalColor{"Primary": th.Palette.Primary, "Danger": th.Palette.Danger, "Surface": th.Palette.Surface} {
+		if _, ok := c.(lipgloss.NoColor); !ok {
+			t.Errorf("%s = %T, want NoColor", name, c)
+		}
+	}
+}
+
+func TestSchemeOverride(t *testing.T) {
+	t.Setenv("HOIST_COLOR_SCHEME", "light")
+	th := New(Options{})
+	if th.NoColor {
+		t.Skip("NO_COLOR set in environment")
+	}
+	if c, ok := th.Palette.Primary.(lipgloss.Color); !ok || c != "#0369A1" {
+		t.Errorf("light Primary = %#v", th.Palette.Primary)
+	}
+	t.Setenv("HOIST_COLOR_SCHEME", "bogus")
+	if _, ok := New(Options{}).Palette.Primary.(lipgloss.AdaptiveColor); !ok {
+		t.Error("invalid scheme must fall back to adaptive colors")
+	}
+}
+
+func TestASCIIGlyphs(t *testing.T) {
+	t.Setenv("HOIST_ASCII", "1")
+	g := Default().Glyphs
+	for _, s := range []string{g.Cursor, g.OK, g.Fail, g.Up, g.Delete, g.Bar, g.Rule, g.Sep, g.PasswordMask} {
+		for _, r := range s {
+			if r > 127 {
+				t.Errorf("glyph %q is not ASCII", s)
+			}
+		}
+	}
+}
+
+func TestPlainEmitsNoEscapes(t *testing.T) {
+	th := New(Options{Plain: true})
+	out := th.Styles.BadgeLive.Render("LIVE") + th.Styles.DiffAdd.Render("A") + th.Styles.TargetBannerLive.Render("x")
+	if strings.Contains(out, "\x1b[") {
+		t.Errorf("plain output contains escape codes: %q", out)
+	}
+	if !th.ASCII {
+		t.Error("plain implies ASCII glyphs")
+	}
+}
+
+func TestEveryTokenHasBothVariants(t *testing.T) {
+	for name, p := range tokens {
+		if len(p.light) != 7 || len(p.dark) != 7 {
+			t.Errorf("%s: bad hex pair %+v", name, p)
+		}
+	}
+}

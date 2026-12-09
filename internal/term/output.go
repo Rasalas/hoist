@@ -1,45 +1,47 @@
+// Package term writes line-oriented output through the shared theme.
 package term
 
 import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/rasalas/hoist/internal/ui/theme"
 )
 
-// W is the output writer, defaults to stdout.
-var W io.Writer = os.Stdout
+// W receives normal output, E warnings and errors. Tests swap them.
+var (
+	W io.Writer = os.Stdout
+	E io.Writer = os.Stderr
+)
+
+// T is the active theme. Setup replaces it once flags are parsed.
+var T = theme.New(theme.Options{Plain: true})
+
+// Setup selects plain (no escape codes, ASCII glyphs) or styled output.
+func Setup(plain bool) { T = theme.New(theme.Options{Plain: plain}) }
 
 // Header prints a section header.
 func Header(title string) {
-	fmt.Fprintf(W, "\n  %s%s%s\n\n", Bold, title, Reset)
+	fmt.Fprintf(W, "%s\n", T.Styles.SectionHeader.Render(title))
 }
 
-// Pass prints a passing check line.
+// Pass prints a success line.
 func Pass(msg string) {
-	fmt.Fprintf(W, "  %s✓%s %s\n", Green, Reset, msg)
+	fmt.Fprintf(W, "%s %s\n", T.Styles.TextSuccess.Render(T.Glyphs.OK), msg)
 }
 
-// Fail prints a failing check line.
+// Fail prints a failure line to E.
 func Fail(msg string) {
-	fmt.Fprintf(W, "  %s✗%s %s\n", Red, Reset, msg)
+	fmt.Fprintf(E, "%s %s\n", T.Styles.TextDanger.Render(T.Glyphs.Fail), msg)
 }
 
-// FailDetail prints a failing check with extra detail.
-func FailDetail(key, detail string) {
-	fmt.Fprintf(W, "  %s✗%s %s %s— %s%s\n", Red, Reset, key, Dim, detail, Reset)
-}
-
-// Warn prints a warning line.
+// Warn prints a warning to E.
 func Warn(msg string) {
-	fmt.Fprintf(W, "  %s!%s %s\n", Yellow, Reset, msg)
+	fmt.Fprintf(E, "%s %s\n", T.Styles.TextWarning.Render("warning:"), msg)
 }
 
-// WarnDetail prints a warning with extra detail.
-func WarnDetail(key, detail string) {
-	fmt.Fprintf(W, "  %s!%s %s %s— %s%s\n", Yellow, Reset, key, Dim, detail, Reset)
-}
-
-// Info prints an informational line.
+// Info prints a muted informational line.
 func Info(msg string) {
-	fmt.Fprintf(W, "  %s%s%s\n", Dim, msg, Reset)
+	fmt.Fprintf(W, "%s\n", T.Styles.TextMuted.Render(msg))
 }

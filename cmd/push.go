@@ -19,13 +19,13 @@ import (
 )
 
 var pushFlags struct {
-	delete      bool
-	dryRun      bool
-	yes         bool
-	confirmHost string
-	trustHost   bool
-	force       bool
-	showDiff    bool
+	delete       bool
+	dryRun       bool
+	yes          bool
+	confirmHost  string
+	trustHost    bool
+	force        bool
+	showDiff     bool
 	clean        bool
 	json         bool
 	withIncludes bool

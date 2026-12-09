@@ -33,7 +33,7 @@ var initCmd = &cobra.Command{
 	Use:   "init",
 	Short: "Create .hoist/config.toml in the current directory",
 	Long: `Create .hoist/config.toml in the current directory and add
-.hoist/config.local.toml and .hoist/backups/ to .gitignore.
+.hoist/config.local.toml, .hoist/backups/ and .hoist/snapshots/ to .gitignore.
 
 With --from-vscode, convert .vscode/sftp.json. Plaintext passwords are not
 copied: the target gets password = "keychain:hoist/<user>@<host>" and, when run
@@ -163,8 +163,8 @@ func writeConfig(dest string, f *config.File) error {
 	return nil
 }
 
-// gitignoreEntries keep personal overrides and backups out of the repository.
-var gitignoreEntries = []string{"/.hoist/config.local.toml", "/.hoist/backups/"}
+// gitignoreEntries keep personal overrides, backups and snapshots out of the repository.
+var gitignoreEntries = []string{"/.hoist/config.local.toml", "/.hoist/backups/", "/.hoist/snapshots/"}
 
 // ensureGitignore appends the entries that .gitignore does not list yet.
 func ensureGitignore(dir string) error {
@@ -195,14 +195,14 @@ func ensureGitignore(dir string) error {
 	if len(data) > 0 {
 		b.WriteString("\n")
 	}
-	b.WriteString("# hoist: personal overrides and deploy backups\n")
+	b.WriteString("# hoist: personal overrides, deploy backups and snapshots\n")
 	for _, e := range add {
 		b.WriteString(e + "\n")
 	}
 	if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
 		return err
 	}
-	term.Info("Added " + strings.Join(add, " and ") + " to .gitignore")
+	term.Info("Added " + strings.Join(add, ", ") + " to .gitignore")
 	return nil
 }
 

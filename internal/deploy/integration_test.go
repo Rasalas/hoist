@@ -1,0 +1,279 @@
+//go:build integration
+
+// Engine tests against the Docker servers in testdata/servers.
+// Run: go test -tags integration -p 1 ./...
+package deploy
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/remote/remotetest"
+	"github.com/rasalas/hoist/internal/remote/testservers"
+)
+
+func TestMain(m *testing.M) { testservers.Main(m) }
+
+// live is a local tree, a fresh remote root on one server and a backup folder.
+type live struct {
+	t      *testing.T
+	c      remote.Client
+	root   string
+	local  string
+	backup string
+}
+
+func newLive(t *testing.T, s testservers.Server, local, server map[string]string) *live {
+	l := &live{t: t, root: testservers.Root(t), local: t.TempDir(), backup: t.TempDir()}
+	l.c = s.Dial(t, l.root)
+	writeFiles(t, l.local, local)
+	for rel, content := range server {
+		p := remote.Join(l.root, rel)
+		if err := l.c.MkdirAll(filepathDir(p)); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.c.Upload(strings.NewReader(content), p, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return l
+}
+
+func filepathDir(p string) string { return p[:strings.LastIndex(p, "/")] }
+
+func (l *live) up(rel string, kind gitdiff.Kind) Item {
+	p := filepath.Join(l.local, filepath.FromSlash(rel))
+	fi, err := os.Stat(p)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return Item{Op: Upload, Kind: kind, Rel: rel, Local: p, Remote: remote.Join(l.root, rel), Size: fi.Size()}
+}
+
+func (l *live) del(rel string) Item {
+	return Item{Op: Delete, Kind: gitdiff.Deleted, Rel: rel, Remote: remote.Join(l.root, rel)}
+}
+
+func (l *live) job(c remote.Client, ups, dels []Item, base BaseFunc) *Job {
+	l.t.Helper()
+	in, err := Inspect(context.Background(), c, l.root, append(append([]Item{}, ups...), dels...), base, l.backup, nil)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	_, raw, err := ReadMarker(c, l.root)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return &Job{RemoteRoot: l.root, Uploads: ups, Deletes: dels, Temp: true, Inspection: in, BackupDir: l.backup,
+		Manifest: &Manifest{ID: "it", Kind: KindDeploy, Target: "it", RemoteRoot: l.root, HadMarker: raw != nil, PreviousMarker: raw},
+		Marker:   (&Marker{Schema: 1, Commit: sha1, Target: "it"}).Encode()}
+}
+
+// files downloads everything below the root, by relative path.
+func (l *live) files() map[string]string {
+	l.t.Helper()
+	out := map[string]string{}
+	err := remote.Walk(l.c, l.root, func(e remote.Entry) error {
+		if e.IsDir {
+			return nil
+		}
+		var buf bytes.Buffer
+		if err := l.c.Download(e.Path, &buf, 0); err != nil {
+			return err
+		}
+		out[strings.TrimPrefix(e.Path, l.root+"/")] = buf.String()
+		return nil
+	})
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return out
+}
+
+func (l *live) dirExists(rel string) bool {
+	_, err := l.c.List(remote.Join(l.root, rel))
+	return err == nil
+}
+
+var (
+	itLocal  = map[string]string{"index.php": "v2", ".htaccess": "H2", "sub dir/new.css": "N"}
+	itServer = map[string]string{"index.php": "v1", ".htaccess": "H1", "old.php": "O", "keep.txt": "K"}
+)
+
+func (l *live) items() ([]Item, []Item) {
+	return []Item{l.up(".htaccess", gitdiff.Modified), l.up("index.php", gitdiff.Modified), l.up("sub dir/new.css", gitdiff.Added)},
+		[]Item{l.del("old.php")}
+}
+
+func TestLivePhase1FailureChangesNothing(t *testing.T) {
+	testservers.Each(t, func(t *testing.T, s testservers.Server) {
+		l := newLive(t, s, itLocal, itServer)
+		before := l.files()
+		fc := &remotetest.Faults{Client: l.c, OnUpload: func(p string) error {
+			if strings.Contains(p, ".new.css.hoist-") {
+				return remotetest.ErrInjected
+			}
+			return nil
+		}}
+		ups, dels := l.items()
+		out := Execute(context.Background(), fc, l.job(fc, ups, dels, nil), nil)
+		if out.State != Unchanged || out.Stage != StageUpload {
+			t.Fatalf("outcome = %+v", out)
+		}
+		if got := l.files(); !reflect.DeepEqual(got, before) {
+			t.Errorf("server changed (temp files left?):\nbefore %v\nafter  %v", before, got)
+		}
+		if l.dirExists("sub dir") {
+			t.Error("folder created for the temp file is still there")
+		}
+	})
+}
+
+func TestLivePhase2FailureRestores(t *testing.T) {
+	testservers.Each(t, func(t *testing.T, s testservers.Server) {
+		l := newLive(t, s, itLocal, itServer)
+		before := l.files()
+		fc := &remotetest.Faults{Client: l.c, OnRename: func(from, to string) error {
+			if strings.HasSuffix(to, "/new.css") {
+				return remotetest.ErrInjected
+			}
+			return nil
+		}}
+		ups, dels := l.items()
+		out := Execute(context.Background(), fc, l.job(fc, ups, dels, nil), nil)
+		if out.State != Restored || out.Stage != StageSwap || len(out.RestoreErrs) != 0 {
+			t.Fatalf("outcome = %+v", out)
+		}
+		if got := l.files(); !reflect.DeepEqual(got, before) {
+			t.Errorf("not restored:\nbefore %v\nafter  %v", before, got)
+		}
+	})
+}
+
+func TestLiveDeployVerifyRollback(t *testing.T) {
+	testservers.Each(t, func(t *testing.T, s testservers.Server) {
+		ctx := context.Background()
+		l := newLive(t, s, itLocal, itServer)
+		before := l.files()
+		ups, dels := l.items()
+		job := l.job(l.c, ups, dels, baseOf(map[string]string{"index.php": "v1", ".htaccess": "H1", "old.php": "O"}))
+		if d := job.Inspection.Drifted(append(append([]Item{}, ups...), dels...)); len(d) != 0 {
+			t.Fatalf("unexpected drift: %+v", d)
+		}
+		out := Execute(ctx, l.c, job, nil)
+		if out.State != Complete {
+			t.Fatalf("deploy: %+v", out)
+		}
+		got := l.files()
+		want := map[string]string{"index.php": "v2", ".htaccess": "H2", "sub dir/new.css": "N", "keep.txt": "K"}
+		for k, v := range want {
+			if got[k] != v {
+				t.Errorf("%s = %q, want %q", k, got[k], v)
+			}
+		}
+		if _, ok := got["old.php"]; ok {
+			t.Error("old.php should be deleted")
+		}
+		for p := range got {
+			if remote.IsLeftover(filepath.Base(p)) {
+				t.Errorf("temp file left: %s", p)
+			}
+		}
+		m, _, err := ReadMarker(l.c, l.root)
+		if err != nil || m == nil || m.Commit != sha1 {
+			t.Fatalf("marker = %+v, %v", m, err)
+		}
+		if !strings.Contains(got[".hoist/.htaccess"], "Require all denied") {
+			t.Error("marker folder is not protected")
+		}
+
+		// verify: everything matches, by content and by size.
+		var wants []Want
+		for _, it := range ups {
+			data, _ := os.ReadFile(it.Local)
+			wants = append(wants, Want{Rel: it.Rel, Remote: it.Remote, Size: it.Size, Content: func() ([]byte, error) { return data, nil }})
+		}
+		wants = append(wants, Want{Rel: "old.php", Remote: remote.Join(l.root, "old.php"), Absent: true})
+		for _, fast := range []bool{false, true} {
+			checks, err := Verify(ctx, l.c, wants, fast, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, ch := range checks {
+				if ch.Status != VerifyOK {
+					t.Errorf("verify fast=%v: %+v", fast, ch)
+				}
+			}
+		}
+		extra, err := Extra(l.c, l.root, l.root, map[string]bool{wants[0].Remote: true, wants[1].Remote: true, wants[2].Remote: true}, func(string, bool) bool { return false })
+		if err != nil || len(extra) != 1 || extra[0].Rel != "keep.txt" {
+			t.Errorf("extra = %+v, %v", extra, err)
+		}
+
+		// rollback: the server is back where it started, marker removed.
+		rp, err := PlanRollback(job.Manifest, l.backup)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rb := t.TempDir()
+		items := append(append([]Item{}, rp.Uploads...), rp.Deletes...)
+		in, err := Inspect(ctx, l.c, l.root, items, func(it Item) (Expect, error) { return rp.Expect[it.Remote], nil }, rb, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := in.Drifted(items); len(d) != 0 {
+			t.Fatalf("rollback drift: %+v", d)
+		}
+		out = Execute(ctx, l.c, &Job{RemoteRoot: l.root, Uploads: rp.Uploads, Deletes: rp.Deletes, Temp: true, Inspection: in,
+			BackupDir: rb, Manifest: &Manifest{ID: "rb", Kind: KindRollback}, Marker: rp.Marker, RemoveMarker: rp.RemoveMarker, RemoveDirs: rp.RemoveDirs}, nil)
+		if out.State != Complete {
+			t.Fatalf("rollback: %+v", out)
+		}
+		after := l.files()
+		delete(after, ".hoist/.htaccess")
+		if !reflect.DeepEqual(after, before) {
+			t.Errorf("rollback did not restore:\nbefore %v\nafter  %v", before, after)
+		}
+		if l.dirExists("sub dir") {
+			t.Error("folder the deploy created should be gone")
+		}
+	})
+}
+
+func TestLiveDriftAndVerifyMismatch(t *testing.T) {
+	testservers.Each(t, func(t *testing.T, s testservers.Server) {
+		ctx := context.Background()
+		l := newLive(t, s, itLocal, map[string]string{"index.php": "hotfix", "keep.txt": "K"})
+		ups, _ := l.items()
+		in, err := Inspect(ctx, l.c, l.root, ups, baseOf(map[string]string{"index.php": "v1", ".htaccess": "H1"}), l.backup, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		drift := map[string]string{}
+		for _, st := range in.Drifted(ups) {
+			drift[st.Item.Rel] = st.Drift
+		}
+		if drift["index.php"] != "changed on the server since the base" || len(drift) != 1 {
+			t.Errorf("drift = %v", drift)
+		}
+		data, _ := os.ReadFile(filepath.Join(l.backup, "files", "index.php"))
+		if string(data) != "hotfix" {
+			t.Errorf("backup copy = %q", data)
+		}
+		// Same size, different content: only the content check notices.
+		want := []Want{{Rel: "keep.txt", Remote: remote.Join(l.root, "keep.txt"), Size: 1, Content: func() ([]byte, error) { return []byte("X"), nil }}}
+		if ch, _ := Verify(ctx, l.c, want, false, nil); ch[0].Status != VerifyDiffers {
+			t.Errorf("content check = %+v", ch)
+		}
+		if ch, _ := Verify(ctx, l.c, want, true, nil); ch[0].Status != VerifyOK || !ch[0].SizeOnly {
+			t.Errorf("--fast = %+v", ch)
+		}
+	})
+}

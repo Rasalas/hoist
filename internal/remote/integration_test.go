@@ -350,3 +350,40 @@ func TestFTPWrongPassword(t *testing.T) {
 		t.Fatalf("expected AuthError, got %v", err)
 	}
 }
+
+// TestFTPReconnectsAfterServerDropsSession kills the server side of the
+// session, as an idle timeout would, and expects browse reads to recover.
+func TestFTPReconnectsAfterServerDropsSession(t *testing.T) {
+	for _, svc := range []struct {
+		name string
+		port int
+	}{{"ftp", 2122}, {"ftps", 2121}} {
+		t.Run(svc.name, func(t *testing.T) {
+			pw, _ := password("hoistpw")
+			opts := Options{Target: target(config.FTP, svc.port), Password: pw, Warn: func(string) {}}
+			c, err := Dial(context.Background(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dials := 0
+			rc := Reconnecting(c, func(ctx context.Context) (Client, error) { dials++; return Dial(ctx, opts) })
+			defer rc.Close()
+			if _, err := rc.List("www"); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command("docker", "compose", "-f", composeFile, "exec", "-T", svc.name, "pkill", "-P", "1").CombinedOutput(); err != nil {
+				t.Fatalf("drop sessions: %v\n%s", err, out)
+			}
+			time.Sleep(200 * time.Millisecond)
+			if _, err := rc.List("www"); err != nil {
+				t.Fatalf("List after the server dropped the session: %v", err)
+			}
+			if _, err := rc.Stat("www"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("Stat after reconnect: %v", err)
+			}
+			if dials != 1 {
+				t.Errorf("redials = %d, want 1", dials)
+			}
+		})
+	}
+}

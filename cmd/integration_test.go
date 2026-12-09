@@ -1,0 +1,146 @@
+//go:build integration
+
+// End-to-end runs of the hoist commands against the Docker servers.
+// Run: go test -tags integration -p 1 ./...
+package cmd
+
+import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/remote/testservers"
+)
+
+func TestMain(m *testing.M) { testservers.Main(m) }
+
+func liveProject(t *testing.T, s testservers.Server) (dir, root string) {
+	t.Helper()
+	dir, root = t.TempDir(), testservers.Root(t)
+	git(t, dir, "init", "-q", "-b", "main")
+	write(t, dir, "index.php", "v1")
+	write(t, dir, "old.php", "x")
+	write(t, dir, ".gitignore", "/vendor/\n")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-qm", "base")
+	cfg := fmt.Sprintf("[targets.it]\nprotocol = %q\nhost = \"localhost\"\nport = %d\nuser = %q\nremote_root = %q\npassword = \"env:HOIST_IT_PASSWORD\"\nenv = \"staging\"\ninclude = [\"/vendor/\"]\n",
+		s.Protocol, s.Port, testservers.User, root)
+	if s.Protocol == "ftps" {
+		cfg += "tls_verify = false\n"
+	}
+	write(t, dir, ".hoist/config.toml", cfg)
+	t.Setenv("HOIST_IT_PASSWORD", testservers.Password)
+	t.Setenv("HOIST_KNOWN_HOSTS", filepath.Join(t.TempDir(), "known_hosts"))
+	return dir, root
+}
+
+func TestLiveCommands(t *testing.T) {
+	testservers.Each(t, func(t *testing.T, s testservers.Server) {
+		dir, root := liveProject(t, s)
+		h := "--trust-host-key"
+		expect := func(code, want int, out, errOut string) {
+			t.Helper()
+			if code != want {
+				t.Fatalf("exit %d, want %d\nstdout:\n%s\nstderr:\n%s", code, want, out, errOut)
+			}
+		}
+
+		// First deploy: no marker yet, so --since remote stops; --all uploads everything.
+		out, errOut, code := run(t, dir, "push", "--yes", h, "--since", "remote")
+		expect(code, exitUsage, out, errOut)
+		if !strings.Contains(errOut, "no deploy marker") {
+			t.Errorf("stderr: %s", errOut)
+		}
+		out, errOut, code = run(t, dir, "push", "--yes", h, "--all")
+		expect(code, 0, out, errOut)
+
+		// The marker is now the base: nothing to do.
+		out, errOut, code = run(t, dir, "status", h)
+		expect(code, 0, out, errOut)
+		if !strings.Contains(out, "deployed:") || !strings.Contains(out, "Nothing to hoist") {
+			t.Errorf("status:\n%s", out)
+		}
+
+		// A change with a delete and an include-only file, pushed as JSON.
+		write(t, dir, "index.php", "v2")
+		write(t, dir, "vendor/lib.php", "lib")
+		git(t, dir, "rm", "-q", "old.php")
+		git(t, dir, "commit", "-qam", "change")
+		out, errOut, code = run(t, dir, "push", "--yes", h, "--delete", "--json", "--since", "remote")
+		expect(code, 0, out, errOut)
+		var doc struct {
+			Result    string `json:"result"`
+			MarkerSet bool   `json:"marker_written"`
+			Files     []struct{ Path, Status string }
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Result != "complete" || !doc.MarkerSet || len(doc.Files) != 2 {
+			t.Fatalf("json: %v\n%s", err, out)
+		}
+
+		out, errOut, code = run(t, dir, "push", "--yes", h, "vendor/lib.php")
+		expect(code, 0, out, errOut)
+		out, errOut, code = run(t, dir, "verify", h, "--extra")
+		expect(code, 0, out, errOut)
+		if !strings.Contains(errOut+out, "All 3 files match") {
+			t.Errorf("verify:\n%s\n%s", out, errOut)
+		}
+
+		// Someone edits the server: verify and push notice.
+		edit := liveClient(t, s, root)
+		if err := edit.Upload(strings.NewReader("hotfix"), edit.root+"/index.php", false); err != nil {
+			t.Fatal(err)
+		}
+		out, errOut, code = run(t, dir, "verify", h)
+		expect(code, exitDrift, out, errOut)
+		write(t, dir, "index.php", "v3")
+		git(t, dir, "commit", "-qam", "v3")
+		out, errOut, code = run(t, dir, "push", "--yes", h)
+		expect(code, exitDrift, out, errOut)
+		if !strings.Contains(out+errOut, "index.php") {
+			t.Errorf("drift report:\n%s\n%s", out, errOut)
+		}
+		if err := edit.Upload(strings.NewReader("v2"), edit.root+"/index.php", false); err != nil {
+			t.Fatal(err)
+		}
+		out, errOut, code = run(t, dir, "push", "--yes", h)
+		expect(code, 0, out, errOut)
+
+		// Roll back the v3 push, then the include push is next in line.
+		out, errOut, code = run(t, dir, "rollback", "--yes", h)
+		expect(code, 0, out, errOut)
+		if got := edit.get(t, "index.php"); got != "v2" {
+			t.Errorf("after rollback index.php = %q", got)
+		}
+		out, errOut, code = run(t, dir, "rollback", "--list")
+		expect(code, 0, out, errOut)
+		if strings.Count(out, "\n") != 6 || strings.Count(out, " - ") != 1 { // header, 4 pushes (one of explicit paths), 1 rollback
+			t.Errorf("backups:\n%s", out)
+		}
+		out, errOut, code = run(t, dir, "clean", "--yes", h)
+		expect(code, 0, out, errOut)
+		if !strings.Contains(out, "No leftover temp files") {
+			t.Errorf("clean:\n%s", out)
+		}
+	})
+}
+
+type liveConn struct {
+	remote.Client
+	root string
+}
+
+func liveClient(t *testing.T, s testservers.Server, root string) *liveConn {
+	return &liveConn{Client: s.Dial(t, root), root: root}
+}
+
+func (c *liveConn) get(t *testing.T, rel string) string {
+	t.Helper()
+	var b strings.Builder
+	if err := c.Download(c.root+"/"+rel, &b, 0); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}

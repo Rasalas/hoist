@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rasalas/hoist/internal/remote"
 )
@@ -21,11 +22,13 @@ type Mem struct {
 	mu    sync.Mutex
 	Files map[string][]byte
 	Dirs  map[string]bool
+	Times map[string]time.Time // modification times; each write advances a fake clock by a minute
+	clock time.Time
 }
 
 // NewMem returns an empty server with the given files.
 func NewMem(files map[string]string) *Mem {
-	m := &Mem{Files: map[string][]byte{}, Dirs: map[string]bool{}}
+	m := &Mem{Files: map[string][]byte{}, Dirs: map[string]bool{}, Times: map[string]time.Time{}, clock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	for p, c := range files {
 		m.put(clean(p), []byte(c))
 	}
@@ -41,6 +44,7 @@ func clean(p string) string {
 
 func (m *Mem) put(p string, data []byte) {
 	m.Files[p] = data
+	m.touch(p)
 	for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
 		m.Dirs[d] = true
 	}
@@ -66,6 +70,11 @@ func (m *Mem) Paths() []string {
 	return out
 }
 
+func (m *Mem) touch(p string) {
+	m.clock = m.clock.Add(time.Minute)
+	m.Times[p] = m.clock
+}
+
 func (m *Mem) dirExists(d string) bool { return d == "." || d == "/" || m.Dirs[d] }
 
 func (m *Mem) List(dir string) ([]remote.Entry, error) {
@@ -79,7 +88,7 @@ func (m *Mem) List(dir string) ([]remote.Entry, error) {
 	child := func(p string) bool { return path.Dir(p) == dir }
 	for p, b := range m.Files {
 		if child(p) {
-			out = append(out, remote.Entry{Name: path.Base(p), Path: p, Size: int64(len(b))})
+			out = append(out, remote.Entry{Name: path.Base(p), Path: p, Size: int64(len(b)), ModTime: m.Times[p]})
 		}
 	}
 	for d := range m.Dirs {
@@ -96,7 +105,7 @@ func (m *Mem) Stat(p string) (remote.Entry, error) {
 	defer m.mu.Unlock()
 	p = clean(p)
 	if b, ok := m.Files[p]; ok {
-		return remote.Entry{Name: path.Base(p), Path: p, Size: int64(len(b))}, nil
+		return remote.Entry{Name: path.Base(p), Path: p, Size: int64(len(b)), ModTime: m.Times[p]}, nil
 	}
 	if m.Dirs[p] {
 		return remote.Entry{Name: path.Base(p), Path: p, IsDir: true}, nil
@@ -128,6 +137,7 @@ func (m *Mem) Upload(r io.Reader, p string, temp bool) error {
 		return &fs.PathError{Op: "upload", Path: p, Err: fs.ErrNotExist}
 	}
 	m.Files[p] = data
+	m.touch(p)
 	return nil
 }
 
@@ -153,6 +163,7 @@ func (m *Mem) Remove(p string) error {
 		return &fs.PathError{Op: "remove", Path: p, Err: fs.ErrNotExist}
 	}
 	delete(m.Files, p)
+	delete(m.Times, p)
 	return nil
 }
 
@@ -169,6 +180,8 @@ func (m *Mem) Rename(from, to string) error {
 	}
 	delete(m.Files, from)
 	m.Files[to] = b
+	m.Times[to] = m.Times[from]
+	delete(m.Times, from)
 	return nil
 }
 

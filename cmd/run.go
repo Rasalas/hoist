@@ -31,6 +31,7 @@ type op struct {
 	backupID  string
 	backupDir string
 	executed  bool
+	marked    bool // the run wrote or removed the deploy marker
 	kept      bool
 
 	// manifest fields
@@ -122,7 +123,9 @@ func (o *op) execute(ctx context.Context, ups, dels []deploy.Item, clean bool, o
 	if clean {
 		job.Leftovers = o.insp.Leftovers
 	}
-	return deploy.Execute(ctx, o.client, job, on), job.Marker
+	out := deploy.Execute(ctx, o.client, job, on)
+	o.marked = out.State == deploy.Complete && (job.Marker != nil || job.RemoveMarker)
+	return out, job.Marker
 }
 
 // finish removes the backup unless a run changed the server.

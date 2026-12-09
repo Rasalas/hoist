@@ -874,7 +874,7 @@ func (m *pushModel) dockView() string {
 	if m.in.Target.Live {
 		style = st.TargetBannerLive
 	}
-	text := fmt.Sprintf("%d %s (%s) %s %d deletes %s %s (%s)", len(ups), pl(len(ups), "upload"), format.Size(bytes), th.Glyphs.Sep, len(dels), "→", m.in.Target.Host, env)
+	text := fmt.Sprintf("%d %s (%s) %s %d %s %s %s (%s)", len(ups), pl(len(ups), "upload"), format.Size(bytes), th.Glyphs.Sep, len(dels), pl(len(dels), "delete"), "→", m.in.Target.Host, env)
 	var right string
 	if m.phase == phaseGate {
 		cancel, upload := st.ButtonPrimary.Render("Cancel"), st.ButtonNeutral.Render(th.Glyphs.Up+" "+m.in.Verb)
@@ -910,8 +910,11 @@ func (m *pushModel) blockView() string {
 	n := m.blocked()
 	var b strings.Builder
 	b.WriteString(st.TextDanger.Bold(true).Render(th.Glyphs.Fail+" Changed on the server") + "\n\n")
-	fmt.Fprintf(&b, "%d selected %s differ from what hoist expected on the server:\n", n, pl(n, "file"))
-	fmt.Fprintf(&b, "someone edited them there, or an added file already exists.\n\n")
+	if n == 1 {
+		b.WriteString("1 selected file is not what hoist expected on the server:\nsomeone edited it there, or it already existed.\n\n")
+	} else {
+		fmt.Fprintf(&b, "%d selected files are not what hoist expected on the server:\nsomeone edited them there, or they already existed.\n\n", n)
+	}
 	b.WriteString("Deselect them with space, look at the changes with v,\nor quit and re-run with --force to overwrite them.\n\n")
 	b.WriteString(st.ButtonPrimary.Render("Back to the list"))
 	return st.ModalDanger.Width(min(64, m.ch.width-4)).Render(b.String())
@@ -927,7 +930,7 @@ func (m *pushModel) liveModal() string {
 	}
 	changes := fmt.Sprintf("%d uploads (%s)", len(ups), format.Size(bytes))
 	if len(dels) > 0 {
-		changes += fmt.Sprintf(" %s %s", th.Glyphs.Sep, st.DiffDelete.Render(fmt.Sprintf("%d remote deletes ARMED", len(dels))))
+		changes += fmt.Sprintf(" %s %s", th.Glyphs.Sep, st.DiffDelete.Render(fmt.Sprintf("%d remote %s ARMED", len(dels), pl(len(dels), "delete"))))
 	}
 	matched := hostOK(m.hostInput.Value(), m.in.Target.Host)
 	var b strings.Builder

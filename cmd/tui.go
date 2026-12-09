@@ -167,6 +167,9 @@ func finishTUI(res tui.PushOutcome, err error, o *op, verb string) error {
 	fmt.Fprintf(term.W, "%s: %d uploaded (%s), %d deleted, %d failed in %s → %s\n",
 		out.State, sum.Uploaded, format.Size(sum.Bytes), sum.Deleted, sum.Failed, format.Duration(out.Took), o.sess.target.Host)
 	if out.Live() {
+		if o.marked {
+			fmt.Fprint(term.W, "Deploy marker updated. ")
+		}
 		fmt.Fprintf(term.W, "Backup: %s (hoist rollback %s)\n", o.backupID, o.backupID)
 	}
 	if code := exitCode(out, res.Aborted); code != exitOK {

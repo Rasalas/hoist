@@ -53,8 +53,8 @@ func TestPushWritesMarkerThatBecomesTheBase(t *testing.T) {
 		t.Error("old.php should be deleted")
 	}
 	m, err := deploy.ParseMarker([]byte(mustGet(t, mem, "/www/.hoist/deployed.json")))
-	if err != nil || m.Target != "web" || m.Backup == "" {
-		t.Fatalf("marker %+v, %v", m, err)
+	if err != nil || m.Target != "web" || m.Backup == "" || m.Uncommitted {
+		t.Fatalf("marker %+v, %v (the untracked .hoist/config.toml must not count as an uncommitted edit)", m, err)
 	}
 	if !strings.Contains(mustGet(t, mem, "/www/.hoist/.htaccess"), "Deny from all") {
 		t.Error(".htaccess should deny access")
@@ -66,7 +66,7 @@ func TestPushWritesMarkerThatBecomesTheBase(t *testing.T) {
 	}
 
 	out, errOut, code = run(t, dir, "status")
-	if code != 0 || !strings.Contains(out, "deployed:") || !strings.Contains(out, "Nothing to hoist") {
+	if code != 0 || !strings.Contains(out, "deployed:") || !strings.Contains(out, "Nothing to hoist") || strings.Contains(out, "uncommitted") {
 		t.Errorf("status after push: code %d\n%s\n%s", code, out, errOut)
 	}
 }

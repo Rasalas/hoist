@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/rasalas/hoist/internal/deploy"
@@ -111,6 +112,7 @@ func (pl *planned) build() error {
 			return usageErr(err)
 		}
 		pl.plan, pl.mode = p, modeAll
+		pl.countDirty()
 		return nil
 	case pl.pathsOnly():
 		p, err := m.FromPaths(pl.paths)
@@ -118,6 +120,7 @@ func (pl *planned) build() error {
 			return usageErr(err)
 		}
 		pl.plan, pl.mode = p, modePaths
+		pl.countDirty()
 		return nil
 	}
 	if pl.repo == nil {
@@ -168,20 +171,36 @@ func (pl *planned) build() error {
 			return usageErr(err)
 		}
 	}
-	if dirty, err := repo.Dirty(); err == nil {
-		inPlan := map[string]bool{}
-		for _, it := range pl.plan.Uploads {
-			inPlan[filepath.Join(m.LocalDir, filepath.FromSlash(it.Rel))] = true
-		}
-		for _, d := range dirty {
-			if inPlan[filepath.Join(repo.Root, filepath.FromSlash(d))] {
-				pl.dirtyPlanned++
-			} else if !planFlags.uncommitted {
-				pl.dirty = append(pl.dirty, d)
-			}
+	pl.countDirty()
+	return nil
+}
+
+// countDirty sorts uncommitted files into planned ones and deployable ones
+// the plan leaves out. Files hoist never deploys (.hoist/, ignored) are skipped.
+func (pl *planned) countDirty() {
+	if pl.repo == nil {
+		return
+	}
+	dirty, err := pl.repo.Dirty()
+	if err != nil {
+		return
+	}
+	m := pl.mapper
+	inPlan := map[string]bool{}
+	for _, it := range pl.plan.Uploads {
+		inPlan[filepath.Join(m.LocalDir, filepath.FromSlash(it.Rel))] = true
+	}
+	for _, d := range dirty {
+		abs := filepath.Join(pl.repo.Root, filepath.FromSlash(d))
+		rel, err := filepath.Rel(m.LocalDir, abs)
+		switch {
+		case inPlan[abs]:
+			pl.dirtyPlanned++
+		case err != nil || strings.HasPrefix(rel, ".."), m.Excluded(abs, false):
+		case !planFlags.uncommitted && pl.mode != modeAll && pl.mode != modePaths:
+			pl.dirty = append(pl.dirty, d)
 		}
 	}
-	return nil
 }
 
 func (pl *planned) markerRange() (gitdiff.Range, error) {
@@ -260,11 +279,6 @@ func (pl *planned) newMarker(backupID string) ([]byte, bool) {
 		return nil, false
 	}
 	dirty := planFlags.uncommitted || pl.dirtyPlanned > 0
-	if pl.mode == modeAll {
-		if d, err := pl.repo.Dirty(); err == nil && len(d) > 0 {
-			dirty = true
-		}
-	}
 	m := &deploy.Marker{
 		Schema: deploy.MarkerSchema, Commit: head, Branch: pl.repo.Branch(), DeployedAt: time.Now().UTC().Truncate(time.Second),
 		User: localUser(), HoistVersion: Version, Target: pl.sess.target.Name, Uncommitted: dirty, Backup: backupID,

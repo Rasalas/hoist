@@ -282,6 +282,8 @@ func TestBlobsAndTree(t *testing.T) {
 		{"HEAD", "new dir/ä.php", "new", true},
 		{"HEAD", "new", "", false}, // a tree, not a file
 		{"HEAD", "keep.php", "keep", true},
+		{"HEAD", "new dir/not there.php", "", false}, // the reply repeats the path with its space
+		{"HEAD", "edit.php", "v2", true},
 	} {
 		data, ok, err := b.Get(c.rev, c.path)
 		if err != nil || ok != c.ok || string(data) != c.want {

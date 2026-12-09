@@ -238,10 +238,11 @@ func (b *Blobs) Get(rev, path string) (data []byte, ok bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	f := strings.Fields(header)
-	if len(f) == 2 && f[1] == "missing" {
+	// "<rev>:<path> missing" repeats the path, which may contain spaces.
+	if strings.HasSuffix(strings.TrimRight(header, "\n"), " missing") {
 		return nil, false, nil
 	}
+	f := strings.Fields(header)
 	if len(f) != 3 {
 		return nil, false, fmt.Errorf("git cat-file: unexpected reply %q", strings.TrimSpace(header))
 	}

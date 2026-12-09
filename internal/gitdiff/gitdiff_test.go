@@ -196,3 +196,111 @@ func TestParseNameStatus(t *testing.T) {
 		t.Error("expected truncation error")
 	}
 }
+
+func TestResolveExactSkipsMergeBase(t *testing.T) {
+	dir, r := newRepo(t)
+	first := run(t, dir, "rev-parse", "HEAD~1")
+	rg, err := r.ResolveExact(first, "deployed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rg.Exact || rg.Base != first || rg.Commits != 1 || rg.BaseRef != "deployed" {
+		t.Errorf("range = %+v", rg)
+	}
+	// A commit on another branch is diffed directly, not via its merge-base.
+	run(t, dir, "checkout", "-q", "-b", "side", first)
+	write(t, dir, "side.php", "s")
+	run(t, dir, "add", "-A")
+	run(t, dir, "commit", "-qm", "side")
+	side := run(t, dir, "rev-parse", "HEAD")
+	run(t, dir, "checkout", "-q", "main")
+	rg, err = r.ResolveExact(side, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, err := r.Changes(rg, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range ch {
+		if c.Path == "side.php" && c.Kind == Deleted {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("side.php should be deleted when going from side to main: %+v", ch)
+	}
+	if _, err := r.ResolveExact("0123456789abcdef0123456789abcdef01234567", ""); err == nil {
+		t.Error("expected unknown commit error")
+	}
+}
+
+func TestCommitBefore(t *testing.T) {
+	dir := t.TempDir()
+	run(t, dir, "init", "-q", "-b", "main")
+	var shas []string
+	for i, date := range []string{"2026-01-10T12:00:00Z", "2026-02-10T12:00:00Z", "2026-03-10T12:00:00Z"} {
+		write(t, dir, "f.txt", strings.Repeat("x", i+1))
+		run(t, dir, "add", "-A")
+		cmd := exec.Command("git", "commit", "-qm", "c")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t",
+			"GIT_COMMITTER_EMAIL=t@example.invalid", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		shas = append(shas, run(t, dir, "rev-parse", "HEAD"))
+	}
+	r, _ := Open(dir)
+	cases := map[string]string{"2026-02-15": shas[1], "2026-03-11": shas[2], "2026-02-10T11:00:00Z": shas[0]}
+	for date, want := range cases {
+		got, err := r.CommitBefore(date)
+		if err != nil || got != want {
+			t.Errorf("CommitBefore(%q) = %s, %v; want %s", date, Short(got), err, Short(want))
+		}
+	}
+	if _, err := r.CommitBefore("2025-12-31"); err == nil || !strings.Contains(err.Error(), "no commit") {
+		t.Errorf("before the first commit: %v", err)
+	}
+}
+
+func TestBlobsAndTree(t *testing.T) {
+	dir, r := newRepo(t)
+	b, err := r.OpenBlobs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	for _, c := range []struct {
+		rev, path, want string
+		ok              bool
+	}{
+		{"HEAD", "edit.php", "v2", true},
+		{"HEAD~1", "edit.php", "v1", true},
+		{"HEAD", "gone.php", "", false},
+		{"HEAD", "new dir/ä.php", "new", true},
+		{"HEAD", "new", "", false}, // a tree, not a file
+		{"HEAD", "keep.php", "keep", true},
+	} {
+		data, ok, err := b.Get(c.rev, c.path)
+		if err != nil || ok != c.ok || string(data) != c.want {
+			t.Errorf("Get(%s, %s) = %q, %v, %v", c.rev, c.path, data, ok, err)
+		}
+	}
+	files, err := r.Tree("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, f := range files {
+		got[f.Path] = f.Size
+	}
+	if len(got) != 4 || got["edit.php"] != 2 || got["new dir/ä.php"] != 3 {
+		t.Errorf("tree = %v", got)
+	}
+	if HasCommit := r.HasCommit("HEAD"); !HasCommit || r.HasCommit("deadbeef") {
+		t.Error("HasCommit")
+	}
+	_ = dir
+}

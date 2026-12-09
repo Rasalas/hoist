@@ -2,9 +2,12 @@
 package gitdiff
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -33,9 +36,10 @@ type Change struct {
 // Range is the resolved comparison.
 type Range struct {
 	BaseRef string // what the user or the default picked, e.g. origin/main
-	Base    string // merge-base commit
+	Base    string // merge-base commit, or the exact base commit
 	Head    string // HEAD commit
 	Commits int    // commits in Base..HEAD
+	Exact   bool   // Base is used as given, not as a merge-base
 }
 
 // Short returns an abbreviated commit id.
@@ -97,6 +101,167 @@ func (r *Repo) Resolve(since string) (Range, error) {
 		rg.Commits, _ = strconv.Atoi(strings.TrimSpace(n))
 	}
 	return rg, nil
+}
+
+// ResolveExact compares the commit ref names directly with HEAD, without a
+// merge-base, so the diff turns that exact tree into HEAD. label is shown as BaseRef.
+func (r *Repo) ResolveExact(ref, label string) (Range, error) {
+	head, err := git(r.Root, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return Range{}, errors.New("HEAD has no commits yet")
+	}
+	base, err := git(r.Root, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	if err != nil {
+		return Range{}, fmt.Errorf("unknown commit %q", ref)
+	}
+	if label == "" {
+		label = ref
+	}
+	rg := Range{BaseRef: label, Base: strings.TrimSpace(base), Head: strings.TrimSpace(head), Exact: true}
+	if n, err := git(r.Root, "rev-list", "--count", rg.Base+"..HEAD"); err == nil {
+		rg.Commits, _ = strconv.Atoi(strings.TrimSpace(n))
+	}
+	return rg, nil
+}
+
+// CommitBefore returns the last commit on the current branch before date,
+// in any format git's --before accepts.
+func (r *Repo) CommitBefore(date string) (string, error) {
+	if strings.TrimSpace(date) == "" {
+		return "", errors.New("empty date")
+	}
+	out, err := git(r.Root, "rev-list", "-1", "--before="+date, "HEAD")
+	if err != nil {
+		return "", err
+	}
+	sha := strings.TrimSpace(out)
+	if sha == "" {
+		return "", fmt.Errorf("no commit on the current branch before %q", date)
+	}
+	return sha, nil
+}
+
+// HasCommit reports whether sha names a commit in this repository.
+func (r *Repo) HasCommit(sha string) bool {
+	if sha == "" {
+		return false
+	}
+	_, err := git(r.Root, "cat-file", "-e", sha+"^{commit}")
+	return err == nil
+}
+
+// Describe returns "<short> <date> <subject>" for a commit.
+func (r *Repo) Describe(sha string) string {
+	out, err := git(r.Root, "log", "-1", "--format=%h %cs %s", sha)
+	if err != nil {
+		return Short(sha)
+	}
+	return strings.TrimSpace(out)
+}
+
+// Branch returns the checked-out branch, falling back to the CI's ref name
+// on a detached HEAD.
+func (r *Repo) Branch() string {
+	if out, err := git(r.Root, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
+		return strings.TrimSpace(out)
+	}
+	for _, env := range []string{"GITHUB_REF_NAME", "CI_COMMIT_REF_NAME"} {
+		if v := os.Getenv(env); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// TreeFile is a regular file in a commit.
+type TreeFile struct {
+	Path string // relative to the repository root
+	Size int64
+}
+
+// Tree lists regular files in rev; symlinks and submodules are left out.
+func (r *Repo) Tree(rev string) ([]TreeFile, error) {
+	out, err := git(r.Root, "ls-tree", "-r", "-l", "-z", "--full-tree", rev)
+	if err != nil {
+		return nil, err
+	}
+	var files []TreeFile
+	for _, rec := range splitZ(out) {
+		meta, path, ok := strings.Cut(rec, "\t")
+		if !ok {
+			continue
+		}
+		f := strings.Fields(meta)
+		if len(f) != 4 || f[1] != "blob" || f[0] == "120000" {
+			continue
+		}
+		size, _ := strconv.ParseInt(f[3], 10, 64)
+		files = append(files, TreeFile{Path: path, Size: size})
+	}
+	return files, nil
+}
+
+// Blobs reads file contents from commits through one `git cat-file --batch`.
+type Blobs struct {
+	cmd *exec.Cmd
+	in  io.WriteCloser
+	out *bufio.Reader
+}
+
+// OpenBlobs starts the reader. Close it when done.
+func (r *Repo) OpenBlobs() (*Blobs, error) {
+	cmd := exec.Command("git", "-C", r.Root, "cat-file", "--batch")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &Blobs{cmd: cmd, in: in, out: bufio.NewReader(out)}, nil
+}
+
+// Get returns the content of path at rev; ok is false when it does not exist there.
+func (b *Blobs) Get(rev, path string) (data []byte, ok bool, err error) {
+	if strings.ContainsAny(path, "\n\r") {
+		return nil, false, fmt.Errorf("unsupported file name %q", path)
+	}
+	if _, err := fmt.Fprintf(b.in, "%s:%s\n", rev, path); err != nil {
+		return nil, false, err
+	}
+	header, err := b.out.ReadString('\n')
+	if err != nil {
+		return nil, false, err
+	}
+	f := strings.Fields(header)
+	if len(f) == 2 && f[1] == "missing" {
+		return nil, false, nil
+	}
+	if len(f) != 3 {
+		return nil, false, fmt.Errorf("git cat-file: unexpected reply %q", strings.TrimSpace(header))
+	}
+	size, err := strconv.ParseInt(f[2], 10, 64)
+	if err != nil {
+		return nil, false, err
+	}
+	data = make([]byte, size+1) // content plus the trailing newline
+	if _, err := io.ReadFull(b.out, data); err != nil {
+		return nil, false, err
+	}
+	if f[1] != "blob" {
+		return nil, false, nil
+	}
+	return data[:size], true, nil
+}
+
+// Close stops the reader.
+func (b *Blobs) Close() error {
+	_ = b.in.Close()
+	return b.cmd.Wait()
 }
 
 // Changes lists committed changes in rg. With uncommitted, staged, unstaged

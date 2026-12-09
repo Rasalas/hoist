@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -464,5 +465,30 @@ func TestRollbackRestoresOriginalState(t *testing.T) {
 	}
 	if _, err := PlanRollback(job2.Manifest, job2.BackupDir); err == nil || !strings.Contains(err.Error(), "damaged") {
 		t.Errorf("damaged backup: %v", err)
+	}
+}
+
+func TestBackupsAreOwnerOnly(t *testing.T) {
+	b := Backups{Dir: filepath.Join(t.TempDir(), "backups")}
+	if err := os.MkdirAll(b.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, dir, err := b.Create(time.Now(), "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := remotetest.NewMem(map[string]string{"www/App/Config.php": "secret"})
+	dest := filepath.Join(dir, "files", "App", "Config.php")
+	if _, _, err := download(srv, "www/App/Config.php", dest); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]fs.FileMode{b.Dir: 0o700, dir: 0o700, filepath.Dir(dest): 0o700, dest: 0o600} {
+		st, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != want {
+			t.Errorf("%s: mode %v, want %v", p, st.Mode().Perm(), want)
+		}
 	}
 }

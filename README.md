@@ -88,7 +88,7 @@ Before anything changes, hoist downloads every server file the push will overwri
 
 ### Backups and rollback
 
-The downloaded originals go to `.hoist/backups/<UTC time>-<target>/` with a `manifest.json` that records, per file, whether it existed, its size and SHA-256, whether the push overwrote, created or deleted it, the hash it wrote, and the previous deploy marker. Backups of runs that changed nothing are removed again. The folder is gitignored.
+The downloaded originals go to `.hoist/backups/<UTC time>-<target>/` with a `manifest.json` that records, per file, whether it existed, its size and SHA-256, whether the push overwrote, created or deleted it, the hash it wrote, and the previous deploy marker. Backups of runs that changed nothing are removed again. The folder is gitignored. Backups can contain credentials (`.env`, config files), so hoist keeps the folder readable by your user only (0700, files 0600).
 
 ```bash
 hoist rollback --list                 # all backups with state, commit and what undid what
@@ -98,7 +98,7 @@ hoist rollback 20261210T093000Z-production --confirm-host ssh.example.com
 
 A rollback puts the originals back, removes the files the push created (and folders that end up empty) and restores the previous marker. It goes through the same check, review and confirmation as a push: if the server's marker belongs to a later deploy, or a file changed since the push, it stops with exit 3 unless `--force`. The rollback takes its own backup, so it can be undone with `hoist rollback <its id>`. Running `hoist rollback` again walks further back.
 
-Backups are local. A rollback works on the machine that pushed, or in CI only if the job kept `.hoist/backups` as an artifact.
+Backups are local. A rollback works on the machine that pushed, or in CI only if the job kept `.hoist/backups` as an artifact. Such an artifact contains the replaced server files, including any credentials among them; keep its retention short and its access restricted.
 
 ### Two-phase upload
 

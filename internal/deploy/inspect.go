@@ -176,10 +176,10 @@ func inspectOne(c remote.Client, it Item, base BaseFunc, dir string) (State, err
 
 func download(c remote.Client, remotePath, dest string) (int64, [32]byte, error) {
 	var sum [32]byte
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return 0, sum, err
 	}
-	f, err := os.Create(dest)
+	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return 0, sum, err
 	}

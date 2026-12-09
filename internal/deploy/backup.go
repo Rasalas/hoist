@@ -86,7 +86,11 @@ var slugRE = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
 
 // Create makes a new, empty backup folder and returns its id and path.
 func (b Backups) Create(now time.Time, target string) (string, string, error) {
-	if err := os.MkdirAll(b.Dir, 0o755); err != nil {
+	// Backups can hold credentials (.env, config files): owner only, also for older folders.
+	if err := os.MkdirAll(b.Dir, 0o700); err != nil {
+		return "", "", err
+	}
+	if err := os.Chmod(b.Dir, 0o700); err != nil {
 		return "", "", err
 	}
 	// Backups hold server files; never let them reach git, even without hoist init.
@@ -98,7 +102,7 @@ func (b Backups) Create(now time.Time, target string) (string, string, error) {
 	id := base
 	for i := 2; ; i++ {
 		dir := filepath.Join(b.Dir, id)
-		err := os.Mkdir(dir, 0o755)
+		err := os.Mkdir(dir, 0o700)
 		if err == nil {
 			return id, dir, nil
 		}
@@ -186,7 +190,7 @@ func SaveManifest(dir string, m *Manifest) error {
 		return err
 	}
 	tmp := filepath.Join(dir, ".manifest.json.tmp")
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(dir, "manifest.json"))

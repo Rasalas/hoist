@@ -53,6 +53,7 @@ func init() {
 	pf.StringVarP(&flags.target, "target", "t", "", "target name from the config (default: the default or only target)")
 	pf.StringVarP(&flags.config, "config", "c", "", "config file (default: .hoist/config.toml or .vscode/sftp.json, searched upward)")
 	pf.BoolVar(&flags.plain, "plain", false, "plain output without colors or TUI")
+	rootCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageErr(err) })
 }
 
 // Exit codes.

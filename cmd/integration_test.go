@@ -80,11 +80,23 @@ func TestLiveCommands(t *testing.T) {
 			t.Fatalf("json: %v\n%s", err, out)
 		}
 
-		out, errOut, code = run(t, dir, "push", "--yes", h, "vendor/lib.php")
+		// The range left vendor/ out: push says so, --with-includes uploads it.
+		out, errOut, code = run(t, dir, "push", "--yes", h)
+		expect(code, 0, out, errOut)
+		if !strings.Contains(out, "1 include file (/vendor/) differs") {
+			t.Errorf("include hint missing:\n%s", out)
+		}
+		out, errOut, code = run(t, dir, "push", "--yes", h, "--with-includes")
+		expect(code, 0, out, errOut)
+		if !strings.Contains(out, "INCLUDE FILES (1 file") {
+			t.Errorf("include group missing:\n%s", out)
+		}
+		write(t, dir, "vendor/extra.php", "extra")
+		out, errOut, code = run(t, dir, "push", "--yes", h, "vendor/extra.php")
 		expect(code, 0, out, errOut)
 		out, errOut, code = run(t, dir, "verify", h, "--extra")
 		expect(code, 0, out, errOut)
-		if !strings.Contains(errOut+out, "All 3 files match") {
+		if !strings.Contains(errOut+out, "All 4 files match") {
 			t.Errorf("verify:\n%s\n%s", out, errOut)
 		}
 
@@ -116,7 +128,7 @@ func TestLiveCommands(t *testing.T) {
 		}
 		out, errOut, code = run(t, dir, "rollback", "--list")
 		expect(code, 0, out, errOut)
-		if strings.Count(out, "\n") != 6 || strings.Count(out, " - ") != 1 { // header, 4 pushes (one of explicit paths), 1 rollback
+		if strings.Count(out, "\n") != 7 || strings.Count(out, " - ") != 1 { // header, 5 pushes (one of explicit paths), 1 rollback
 			t.Errorf("backups:\n%s", out)
 		}
 		out, errOut, code = run(t, dir, "clean", "--yes", h)

@@ -39,6 +39,9 @@ type Item struct {
 	Local  string       // absolute local path (uploads)
 	Remote string       // remote path
 	Size   int64
+	// Include marks a file deployed through an include pattern: git has no
+	// history for it, so it is never drift-checked.
+	Include bool
 }
 
 // Skip is a change that will not be deployed.
@@ -301,6 +304,31 @@ func (m *Mapper) FromPaths(paths []string) (Plan, error) {
 	}
 	sortPlan(&p)
 	return p, nil
+}
+
+// Includes lists the files deployed only because an include pattern overrides
+// the ignore file, limited to paths when given.
+func (m *Mapper) Includes(paths []string) ([]Item, error) {
+	if m.include == nil {
+		return nil, nil
+	}
+	all, err := m.All()
+	if err != nil {
+		return nil, err
+	}
+	if len(paths) > 0 {
+		if all, err = m.Restrict(all, paths); err != nil {
+			return nil, err
+		}
+	}
+	var out []Item
+	for _, it := range all.Uploads {
+		if m.Included(it.Local) {
+			it.Include = true
+			out = append(out, it)
+		}
+	}
+	return out, nil
 }
 
 // Restrict keeps only items at or below one of the given paths.

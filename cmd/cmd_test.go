@@ -32,6 +32,7 @@ func run(t *testing.T, dir string, args ...string) (stdout, stderr string, code 
 	planFlags.since, planFlags.sinceDate, planFlags.uncommitted, planFlags.all = "", "", false, false
 	pushFlags.delete, pushFlags.dryRun, pushFlags.yes, pushFlags.confirmHost, pushFlags.trustHost = false, false, false, "", false
 	pushFlags.force, pushFlags.showDiff, pushFlags.clean, pushFlags.json = false, false, false, false
+	pushFlags.withIncludes, pushFlags.fast = false, false
 	statusFlags.porcelain, statusFlags.offline, statusFlags.json = false, false, false
 	rollbackFlags = struct {
 		list        bool

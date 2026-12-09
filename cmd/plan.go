@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/user"
@@ -55,6 +56,11 @@ type planned struct {
 
 	dirty        []string // uncommitted paths that are not part of the plan
 	dirtyPlanned int      // planned uploads whose working-tree copy differs from HEAD
+
+	// includes are include-pattern files that join a range push; includeChanges
+	// counts those that differ from the server by size.
+	includes       []deploy.Item
+	includeChanges int
 }
 
 func newPlanned(paths []string) (*planned, error) {
@@ -173,6 +179,65 @@ func (pl *planned) build() error {
 	}
 	pl.countDirty()
 	return nil
+}
+
+// empty reports whether there is nothing to upload or delete, include files counted.
+func (pl *planned) empty() bool { return pl.plan.Empty() && len(pl.includes) == 0 }
+
+// checkIncludes compares include files with the server on range pushes, which
+// otherwise leave them out. With upload set, missing and changed files join
+// the run; files of equal size join too unless fast, and the inspection drops
+// those the server already has. Without upload only the count is kept, for a hint.
+func (pl *planned) checkIncludes(ctx context.Context, c remote.Client, upload, fast bool) error {
+	pl.includes, pl.includeChanges = nil, 0
+	if pl.rng == nil || len(pl.sess.target.Include) == 0 {
+		return nil
+	}
+	files, err := pl.mapper.Includes(pl.paths)
+	if err != nil {
+		return err
+	}
+	inPlan := map[string]bool{}
+	for _, it := range append(append([]deploy.Item{}, pl.plan.Uploads...), pl.plan.Deletes...) {
+		inPlan[it.Rel] = true
+	}
+	var cand []deploy.Item
+	var wants []deploy.Want
+	for _, it := range files {
+		if !inPlan[it.Rel] {
+			cand = append(cand, it)
+			wants = append(wants, deploy.Want{Rel: it.Rel, Remote: it.Remote, Size: it.Size})
+		}
+	}
+	checks, err := deploy.Verify(ctx, c, wants, true, nil)
+	if err != nil {
+		return fmt.Errorf("compare include files: %w", err)
+	}
+	for i, ch := range checks {
+		it := cand[i]
+		it.Kind = gitdiff.Modified
+		switch ch.Status {
+		case deploy.VerifyMissing:
+			it.Kind = gitdiff.Added
+		case deploy.VerifyOK:
+			if upload && !fast {
+				pl.includes = append(pl.includes, it)
+			}
+			continue
+		}
+		pl.includeChanges++
+		if upload {
+			pl.includes = append(pl.includes, it)
+		}
+	}
+	return nil
+}
+
+// includeHint suggests --with-includes when include files differ by size.
+func includeHint(pl *planned) string {
+	n := pl.includeChanges
+	return fmt.Sprintf("%d include %s (%s) %s from the server by size; push --with-includes uploads them",
+		n, plural(n, "file"), strings.Join(pl.sess.target.Include, ", "), plural(n, "differs", "differ"))
 }
 
 // countDirty sorts uncommitted files into planned ones and deployable ones

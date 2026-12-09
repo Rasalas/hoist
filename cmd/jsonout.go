@@ -80,12 +80,17 @@ type jsonPlan struct {
 	Uploads       []jsonFile     `json:"uploads"`
 	Deletes       []jsonFile     `json:"deletes"`
 	Skipped       []jsonSkip     `json:"skipped"`
+	// Includes are include-pattern files a range push uploads (--with-includes).
+	Includes []jsonFile `json:"includes"`
+	// IncludeChanges counts include files whose size differs from the server.
+	IncludeChanges int `json:"include_changes,omitempty"`
 }
 
 func planJSON(command string, pl *planned) jsonPlan {
 	out := jsonPlan{Schema: jsonSchema, Command: command, Target: targetJSON(pl.sess.target), MarkerChecked: pl.markerRead, Marker: pl.marker,
-		Uploads: []jsonFile{}, Deletes: []jsonFile{}, Skipped: []jsonSkip{}}
+		Uploads: []jsonFile{}, Deletes: []jsonFile{}, Skipped: []jsonSkip{}, IncludeChanges: pl.includeChanges}
 	out.Base = &jsonBase{Mode: pl.mode}
+	out.Includes = filesJSON(pl.includes)
 	if r := pl.rng; r != nil {
 		out.Base.Ref, out.Base.Commit, out.Base.Head, out.Base.Commits, out.Base.Exact = r.BaseRef, r.Base, r.Head, r.Commits, r.Exact
 	}
@@ -134,16 +139,17 @@ type jsonDrift struct {
 }
 
 type jsonOutcome struct {
-	Path   string `json:"path"`
-	Op     string `json:"op"`     // upload, delete
-	Status string `json:"status"` // done, failed, skipped, rolled-back
-	Error  string `json:"error,omitempty"`
+	Path    string `json:"path"`
+	Op      string `json:"op"`     // upload, delete
+	Status  string `json:"status"` // done, failed, skipped, rolled-back
+	Error   string `json:"error,omitempty"`
+	Include bool   `json:"include,omitempty"` // deployed through an include pattern
 }
 
 func outcomeJSON(rs []deploy.Result) []jsonOutcome {
 	out := []jsonOutcome{}
 	for _, r := range rs {
-		o := jsonOutcome{Path: r.Item.Rel, Op: "upload", Status: statusWord(r.Status)}
+		o := jsonOutcome{Path: r.Item.Rel, Op: "upload", Status: statusWord(r.Status), Include: r.Item.Include}
 		if r.Item.Op == deploy.Delete {
 			o.Op = "delete"
 		}

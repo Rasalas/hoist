@@ -67,6 +67,9 @@ func (o *op) inspect(ctx context.Context, progress func(done, total int)) error 
 	for _, it := range o.uploads {
 		if st, _ := in.State(it.Remote); st.Same {
 			o.identical = append(o.identical, it)
+			if st.Saved != "" {
+				_ = os.Remove(filepath.Join(dir, filepath.FromSlash(st.Saved))) // unchanged, not worth keeping
+			}
 			continue
 		}
 		ups = append(ups, it)
@@ -118,7 +121,7 @@ func (o *op) execute(ctx context.Context, ups, dels []deploy.Item, clean bool, o
 	job := &deploy.Job{RemoteRoot: t.RemoteRoot, Uploads: ups, Deletes: dels, Temp: t.TempFile(), Inspection: o.insp,
 		BackupDir: o.backupDir, Manifest: m, RemoveMarker: o.removeMarker, RemoveDirs: o.removeDirs}
 	if o.marker != nil {
-		job.Marker = o.marker(len(ups)+len(o.identical), o.backupID)
+		job.Marker = o.marker(fromGit(ups)+fromGit(o.identical), o.backupID)
 	}
 	if clean {
 		job.Leftovers = o.insp.Leftovers
@@ -126,6 +129,18 @@ func (o *op) execute(ctx context.Context, ups, dels []deploy.Item, clean bool, o
 	out := deploy.Execute(ctx, o.client, job, on)
 	o.marked = out.State == deploy.Complete && (job.Marker != nil || job.RemoveMarker)
 	return out, job.Marker
+}
+
+// fromGit counts items that are not include-pattern files; only those decide
+// whether a push deployed its whole range.
+func fromGit(items []deploy.Item) int {
+	n := 0
+	for _, it := range items {
+		if !it.Include {
+			n++
+		}
+	}
+	return n
 }
 
 // finish removes the backup unless a run changed the server.

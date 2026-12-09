@@ -26,8 +26,10 @@ var pushFlags struct {
 	trustHost   bool
 	force       bool
 	showDiff    bool
-	clean       bool
-	json        bool
+	clean        bool
+	json         bool
+	withIncludes bool
+	fast         bool
 }
 
 var pushCmd = &cobra.Command{
@@ -50,7 +52,14 @@ and the deploy marker. hoist rollback undoes a push from its backup.
 
 Targets are LIVE unless marked env = "staging" or "dev": LIVE targets need the
 host name typed (or --confirm-host HOST); others accept --yes. Remote deletes
-only happen with --delete.`,
+only happen with --delete.
+
+Files deployed through include patterns (vendor/, dist/) are not in git, so a
+range push leaves them out. --with-includes (or include_with_ranges = true in
+the target) compares them with the server and uploads the missing and changed
+ones: sizes first, then the content of equal-sized files unless --fast. They
+are backed up but never drift-checked. Without it, push mentions include files
+whose size differs from the server.`,
 	Example: `  hoist push
   hoist push --dry-run
   hoist push wp-content/themes/acme/style.css
@@ -72,6 +81,8 @@ func init() {
 	f.BoolVar(&pushFlags.showDiff, "show-diff", false, "print a unified diff for files changed on the server")
 	f.BoolVar(&pushFlags.clean, "clean", false, "remove temp files of interrupted runs found next to the uploads")
 	f.BoolVar(&pushFlags.json, "json", false, "print the result as JSON (no prompts, no TUI)")
+	f.BoolVar(&pushFlags.withIncludes, "with-includes", false, "also upload include-pattern files that differ from the server (range pushes)")
+	f.BoolVar(&pushFlags.fast, "fast", false, "with --with-includes: compare include files by size only")
 	rootCmd.AddCommand(pushCmd)
 }
 
@@ -114,6 +125,9 @@ func dryRun(pl *planned) error {
 	}
 	printHeader("push (dry run)", pl)
 	printPlan(pl.plan, pushFlags.delete)
+	if withIncludes(pl) && pl.rng != nil && len(pl.sess.target.Include) > 0 {
+		term.Info("include files are compared with the server only when hoist connects; the dry run leaves them out")
+	}
 	fmt.Fprintln(term.W, "Dry run: nothing was uploaded or deleted.")
 	return nil
 }
@@ -157,6 +171,11 @@ func confirmPlain(live bool, host, verb string) error {
 	return nil
 }
 
+// withIncludes reports whether a range push also deploys include files.
+func withIncludes(pl *planned) bool {
+	return pushFlags.withIncludes || pl.sess.target.IncludeWithRanges
+}
+
 // pushOp prepares a push: connect, read the marker, plan, inspect.
 func pushOp(ctx context.Context, pl *planned, c remote.Client, inspectDeletes bool, progress func(done, total int)) (*op, error) {
 	if err := pl.readMarker(c); err != nil {
@@ -165,8 +184,11 @@ func pushOp(ctx context.Context, pl *planned, c remote.Client, inspectDeletes bo
 	if err := pl.build(); err != nil {
 		return nil, err
 	}
+	if err := pl.checkIncludes(ctx, c, withIncludes(pl), pushFlags.fast); err != nil {
+		return nil, failure(err)
+	}
 	o := newOp(pl.sess, c, deploy.KindDeploy)
-	o.uploads = pl.plan.Uploads
+	o.uploads = append(append([]deploy.Item{}, pl.plan.Uploads...), pl.includes...)
 	if inspectDeletes {
 		o.deletes = pl.plan.Deletes
 	}
@@ -193,11 +215,17 @@ func pushOp(ctx context.Context, pl *planned, c remote.Client, inspectDeletes bo
 		m, _ := pl.newMarker(backupID)
 		return m
 	}
-	if pl.plan.Empty() {
+	if pl.empty() {
 		return o, nil
 	}
 	if err := o.inspect(ctx, progress); err != nil {
 		return nil, failure(err)
+	}
+	pl.includes = nil
+	for _, it := range o.uploads {
+		if it.Include {
+			pl.includes = append(pl.includes, it)
+		}
 	}
 	return o, nil
 }
@@ -226,8 +254,11 @@ func pushPlain(pl *planned, preconfirmed bool) error {
 	rep.refresh(pl)
 	printHeader("push", pl)
 	fmt.Fprintf(term.W, "%s %s via %s, auth: %s\n\n", term.T.Styles.TextMuted.Render("connected"), t.Host, client.Security(), conn.AuthSource())
-	if pl.plan.Empty() {
+	if pl.empty() {
 		printPlan(pl.plan, false)
+		if pl.includeChanges > 0 && !withIncludes(pl) {
+			term.Info(includeHint(pl))
+		}
 		rep.Result = "nothing"
 		return rep.done(nil)
 	}
@@ -244,6 +275,9 @@ func pushPlain(pl *planned, preconfirmed bool) error {
 		shown.Deletes = nil
 	}
 	printPlan(shown, pushFlags.delete)
+	if pl.includeChanges > 0 && !withIncludes(pl) {
+		term.Info(includeHint(pl))
+	}
 	if n := len(o.identical); n > 0 {
 		term.Info(fmt.Sprintf("%d %s already identical on the server; not uploaded", n, plural(n, "file is", "files are")))
 		for _, it := range o.identical {

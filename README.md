@@ -42,7 +42,7 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | Command | What it does |
 | --- | --- |
 | `hoist status [--since REF \| --since-date DATE] [-u] [--offline] [--porcelain] [--json] [paths...]` | List added (A), modified (M), deleted (D) and renamed (R) files after ignore rules. |
-| `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [-n] [--yes] [--confirm-host HOST] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
+| `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [--with-includes [--fast]] [-n] [--yes] [--confirm-host HOST] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
 | `hoist verify [--since REF \| --since-date DATE] [--ref REF] [--extra] [--fast] [--json] [paths...]` | Compare the server with the files of HEAD. |
 | `hoist rollback [backup-id] [--list] [-n] [--yes] [--confirm-host HOST] [--force] [--json]` | Restore the server from a backup. |
 | `hoist clean [remote-dir] [-n] [--yes]` | Remove temp files that interrupted runs left on the server. |
@@ -66,7 +66,10 @@ Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that c
 - **Paths.** `hoist push style.css templates/` uploads exactly those files or directories (recursively, ignore rules applied). Combined with `--since`, `--since-date` or `-u`, paths narrow the git changes instead.
 - **`--all`** uploads every deployable file below the local root. Files that are already identical on the server are skipped.
 - **Ignore rules**, gitignore syntax: `.git`, `.vscode` and `.hoist` always; the ignore file (`.gitignore` by default, `ignore_file`/`ignoreFile` to change it); the target's `ignore` patterns, relative to its local root.
-- **Include patterns** (`include = ["/vendor/", "/dist/", "/config.production.php"]`) deploy files the ignore file excludes, such as Composer dependencies or built assets. They apply to explicit paths, `--all` and `verify`; a range only contains files git tracks. The target's own `ignore` patterns still win over `include`.
+- **Include patterns** (`include = ["/vendor/", "/dist/", "/config.production.php"]`) deploy files the ignore file excludes, such as Composer dependencies or built assets. They apply to explicit paths, `--all` and `verify`. A range only contains files git tracks, so after a rebuild a plain `push` would leave a stale `dist/` on the server:
+  - `push --with-includes` (or `include_with_ranges = true` in the target) compares every include file with the server and uploads the missing and changed ones, shown as a separate group. Sizes decide first; files of equal size are compared by content (the download doubles as their backup), or skipped with `--fast`. They are backed up like everything else but never drift-checked, and leaving them out does not make a push partial.
+  - Without it, `push` compares sizes from the directory listings and prints a one-line hint when include files differ.
+  - The target's own `ignore` patterns still win over `include`.
 - **Renames** upload the new path; the old path becomes a remote delete candidate.
 
 ### The deploy marker
@@ -189,6 +192,7 @@ ignore = ["/tests", "*.md"]
 | `passphrase` | — | Reference for an encrypted key. |
 | `ignore` | — | gitignore-style patterns relative to `local_root`. |
 | `include` | — | gitignore-style patterns for files to deploy although the ignore file excludes them. |
+| `include_with_ranges` | `false` | Compare include files with the server on every range push and upload the changed ones, as with `--with-includes`. |
 | `ignore_file` | `.gitignore` | Ignore file relative to the project root. |
 | `use_temp_file` | `true` | Upload everything to temp names first, then rename (two-phase upload). |
 | `tls_verify` | `true` | Verify FTPS certificates. |
@@ -237,7 +241,7 @@ Target names: the slugged `name` (or `default`), `config-N` for unnamed array en
 - Piped, `TERM=dumb` or `--plain`: plain lines without escape codes, ASCII symbols; prompts fall back to the terminal (`/dev/tty`) when one exists.
 - `NO_COLOR` (even empty) removes colors but keeps bold/reverse. `HOIST_COLOR_SCHEME=light|dark` overrides detection. `HOIST_ASCII=1` forces ASCII symbols.
 - `hoist status --porcelain` prints `KIND<TAB>PATH` (renames: `R<TAB>OLD<TAB>NEW`).
-- `--json` on `status`, `push`, `verify` and `rollback` prints one JSON document on stdout and moves everything else to stderr. Prompts and the TUI are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`; verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. New fields may appear; existing ones keep their names and meaning within a schema version.
+- `--json` on `status`, `push`, `verify` and `rollback` prints one JSON document on stdout and moves everything else to stderr. Prompts and the TUI are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; `files` entries for them carry `"include": true`) and `include_changes` (include files that differ by size, present when non-zero); verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. New fields may appear; existing ones keep their names and meaning within a schema version.
 
 ## CI
 

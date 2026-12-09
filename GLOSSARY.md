@@ -33,8 +33,12 @@ The uploads and delete candidates derived from a range or from explicit paths, a
 _Avoid_: changeset
 
 **Include pattern**:
-A target pattern that deploys files the ignore file excludes, such as built assets or `vendor/`; git has no history for them.
+A target pattern that deploys files the ignore file excludes, such as built assets or `vendor/`; git has no history for them, so ranges leave them out unless the push compares them with the server (`--with-includes`).
 _Avoid_: whitelist, force-add
+
+**Include file**:
+A file deployed only because of an include pattern. Backed up like any other file, never drift-checked.
+_Avoid_: vendored file, build artifact
 
 **Delete candidate**:
 A remote file whose local counterpart was deleted or renamed away; removed only when deletes are armed.

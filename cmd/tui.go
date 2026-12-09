@@ -99,7 +99,10 @@ func runPushTUI(pl *planned) error {
 			if pl.dirtyPlanned > 0 {
 				r.Notices = append(r.Notices, fmt.Sprintf("%d planned %s uncommitted edits; the working-tree version is uploaded", pl.dirtyPlanned, plural(pl.dirtyPlanned, "file has", "files have")))
 			}
-			if pl.plan.Empty() {
+			if pl.includeChanges > 0 && !withIncludes(pl) {
+				r.Notices = append(r.Notices, includeHint(pl))
+			}
+			if pl.empty() {
 				r.Empty = "Nothing to hoist: no changes in " + rangeLabel(pl) + "."
 			} else if len(o.uploads)+len(o.deletes) == 0 {
 				r.Empty = "Nothing to hoist: the server already has every planned file."

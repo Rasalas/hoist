@@ -243,7 +243,7 @@ func rollbackPlain(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, preco
 	defer stop()
 	t := s.target
 	rep := newRunReport("rollback", nil)
-	rep.jsonPlan = jsonPlan{Schema: jsonSchema, Command: "rollback", Target: targetJSON(t), Uploads: filesJSON(rp.Uploads), Deletes: filesJSON(rp.Deletes), Skipped: []jsonSkip{}}
+	rep.jsonPlan = jsonPlan{Schema: jsonSchema, Command: "rollback", Target: targetJSON(t), Uploads: filesJSON(rp.Uploads), Deletes: filesJSON(rp.Deletes), Skipped: []jsonSkip{}, Includes: []jsonFile{}}
 	rep.RollsBack = m.ID
 	client, err := newConnector(t, rollbackFlags.trustHost).dial(ctx)
 	if err != nil {

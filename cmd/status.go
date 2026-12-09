@@ -195,9 +195,24 @@ func printPlan(p deploy.Plan, deleteArmed bool) {
 			width = n
 		}
 	}
-	if len(p.Uploads) > 0 {
-		fmt.Fprintln(term.W, st.SectionHeader.Render(fmt.Sprintf("UPLOAD (%d %s, %s):", len(p.Uploads), plural(len(p.Uploads), "file"), format.Size(p.UploadBytes()))))
-		for _, it := range p.Uploads {
+	var git, inc deploy.Plan
+	for _, it := range p.Uploads {
+		if it.Include {
+			inc.Uploads = append(inc.Uploads, it)
+		} else {
+			git.Uploads = append(git.Uploads, it)
+		}
+	}
+	for _, g := range []struct {
+		title string
+		p     deploy.Plan
+	}{{"UPLOAD (%d %s, %s):", git}, {"INCLUDE FILES (%d %s, %s; not in git, not drift-checked):", inc}} {
+		n := len(g.p.Uploads)
+		if n == 0 {
+			continue
+		}
+		fmt.Fprintln(term.W, st.SectionHeader.Render(fmt.Sprintf(g.title, n, plural(n, "file"), format.Size(g.p.UploadBytes()))))
+		for _, it := range g.p.Uploads {
 			fmt.Fprintf(term.W, "  %s  %-*s  %9s\n", kindStyle(it.Kind), width, displayPath(it), format.Size(it.Size))
 		}
 		fmt.Fprintln(term.W)

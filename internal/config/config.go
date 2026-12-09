@@ -46,22 +46,24 @@ var ErrNotFound = errors.New("no .hoist/config.toml or .vscode/sftp.json found")
 
 // Target is one deploy destination.
 type Target struct {
-	Name        string   `toml:"-"`
-	Env         string   `toml:"env,omitempty"`
-	Protocol    string   `toml:"protocol"`
-	Host        string   `toml:"host"`
-	Port        int      `toml:"port,omitempty"`
-	User        string   `toml:"user"`
-	Password    string   `toml:"password,omitempty"` // secret reference, never plaintext
-	PrivateKey  string   `toml:"private_key,omitempty"`
-	Passphrase  string   `toml:"passphrase,omitempty"` // secret reference
-	RemoteRoot  string   `toml:"remote_root"`
-	LocalRoot   string   `toml:"local_root,omitempty"`
-	Ignore      []string `toml:"ignore,omitempty"`
-	Include     []string `toml:"include,omitempty"` // deployed even when the ignore file excludes them
-	IgnoreFile  string   `toml:"ignore_file,omitempty"`
-	UseTempFile *bool    `toml:"use_temp_file,omitempty"`
-	TLSVerify   *bool    `toml:"tls_verify,omitempty"`
+	Name       string   `toml:"-"`
+	Env        string   `toml:"env,omitempty"`
+	Protocol   string   `toml:"protocol"`
+	Host       string   `toml:"host"`
+	Port       int      `toml:"port,omitempty"`
+	User       string   `toml:"user"`
+	Password   string   `toml:"password,omitempty"` // secret reference, never plaintext
+	PrivateKey string   `toml:"private_key,omitempty"`
+	Passphrase string   `toml:"passphrase,omitempty"` // secret reference
+	RemoteRoot string   `toml:"remote_root"`
+	LocalRoot  string   `toml:"local_root,omitempty"`
+	Ignore     []string `toml:"ignore,omitempty"`
+	Include    []string `toml:"include,omitempty"` // deployed even when the ignore file excludes them
+	// IncludeWithRanges compares include files with the server on every range push.
+	IncludeWithRanges bool   `toml:"include_with_ranges,omitempty"`
+	IgnoreFile        string `toml:"ignore_file,omitempty"`
+	UseTempFile       *bool  `toml:"use_temp_file,omitempty"`
+	TLSVerify         *bool  `toml:"tls_verify,omitempty"`
 
 	// Only set when read from sftp.json; never written back.
 	PlainPassword   string `toml:"-"`

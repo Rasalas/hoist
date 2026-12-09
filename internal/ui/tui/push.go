@@ -783,6 +783,12 @@ func (m *pushModel) reviewView(h int) string {
 	lines = append(lines, head, "  "+st.Divider.Render(strings.Repeat(g.Rule, max(0, w-4))))
 	pathW := max(10, w-2-2-3-2-1-2-9-4-3)
 	for i, r := range m.rows {
+		if i < m.nUploads && r.item.Include && (i == 0 || !m.rows[i-1].item.Include) {
+			if i > 0 {
+				lines = append(lines, "")
+			}
+			lines = append(lines, "  "+st.SectionHeader.Render("INCLUDE FILES")+st.TextMuted.Render("   (not in git — backed up, never drift-checked)"))
+		}
 		if i == m.nUploads {
 			lines = append(lines, "")
 			if m.armed {

@@ -148,3 +148,17 @@ func TestRollbackArmsDeletes(t *testing.T) {
 		t.Fatal("rollback removes created files without arming")
 	}
 }
+
+func TestIncludeFilesGetTheirOwnGroup(t *testing.T) {
+	r := testReview()
+	r.Uploads = append(r.Uploads, deploy.Item{Op: deploy.Upload, Kind: gitdiff.Modified, Rel: "dist/app.js", Remote: "/www/dist/app.js", Include: true})
+	m := newTestModel(false, false, r)
+	v := m.View()
+	inc, upl := strings.Index(v, "INCLUDE FILES"), strings.Index(v, "FILES TO UPLOAD")
+	if inc < 0 || upl < 0 || inc > strings.Index(v, "dist/app.js") || upl > inc {
+		t.Fatalf("include group missing or out of order:\n%s", v)
+	}
+	if ups, _ := m.selection(); len(ups) != 3 {
+		t.Errorf("include files are selected like other uploads, got %d", len(ups))
+	}
+}

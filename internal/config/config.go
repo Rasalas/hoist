@@ -1,4 +1,4 @@
-// Package config loads hoist targets from hoist.toml or .vscode/sftp.json.
+// Package config loads hoist targets from .hoist/config.toml or .vscode/sftp.json.
 package config
 
 import (
@@ -13,8 +13,15 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// FileName is hoist's own project config file.
-const FileName = "hoist.toml"
+// Dir holds hoist's project files. It is never uploaded.
+const Dir = ".hoist"
+
+// Project-relative paths inside Dir.
+var (
+	FileName      = filepath.Join(Dir, "config.toml")       // committed, references only
+	LocalFileName = filepath.Join(Dir, "config.local.toml") // gitignored personal overrides
+	BackupsDir    = filepath.Join(Dir, "backups")           // gitignored deploy backups
+)
 
 // VSCodeFile is the VS Code SFTP extension config, relative to the project root.
 var VSCodeFile = filepath.Join(".vscode", "sftp.json")
@@ -34,8 +41,8 @@ const (
 	EnvDev     = "dev"
 )
 
-// ErrNotFound means neither hoist.toml nor .vscode/sftp.json was found.
-var ErrNotFound = errors.New("no hoist.toml or .vscode/sftp.json found")
+// ErrNotFound means neither .hoist/config.toml nor .vscode/sftp.json was found.
+var ErrNotFound = errors.New("no .hoist/config.toml or .vscode/sftp.json found")
 
 // Target is one deploy destination.
 type Target struct {
@@ -51,6 +58,7 @@ type Target struct {
 	RemoteRoot  string   `toml:"remote_root"`
 	LocalRoot   string   `toml:"local_root,omitempty"`
 	Ignore      []string `toml:"ignore,omitempty"`
+	Include     []string `toml:"include,omitempty"` // deployed even when the ignore file excludes them
 	IgnoreFile  string   `toml:"ignore_file,omitempty"`
 	UseTempFile *bool    `toml:"use_temp_file,omitempty"`
 	TLSVerify   *bool    `toml:"tls_verify,omitempty"`
@@ -62,7 +70,7 @@ type Target struct {
 	DisplayName     string `toml:"-"`
 }
 
-// File is the on-disk shape of hoist.toml.
+// File is the on-disk shape of .hoist/config.toml.
 type File struct {
 	Default string             `toml:"default,omitempty"`
 	Targets map[string]*Target `toml:"targets"`
@@ -70,8 +78,9 @@ type File struct {
 
 // Project is a loaded configuration.
 type Project struct {
-	Root     string // absolute directory holding the config
+	Root     string // absolute project directory (parent of .hoist)
 	Source   string // config path relative to Root
+	Local    string // merged override file relative to Root, if any
 	Default  string
 	Targets  []*Target
 	Warnings []string
@@ -164,19 +173,11 @@ func (t *Target) Validate() error {
 	return nil
 }
 
-// ParseTOML decodes hoist.toml content.
+// ParseTOML decodes and validates config.toml content.
 func ParseTOML(data []byte) (*File, error) {
-	var f File
-	md, err := toml.Decode(string(data), &f)
+	f, err := decodeStrict(data)
 	if err != nil {
 		return nil, err
-	}
-	if und := md.Undecoded(); len(und) > 0 {
-		keys := make([]string, len(und))
-		for i, k := range und {
-			keys[i] = k.String()
-		}
-		return nil, fmt.Errorf("unknown keys: %s", strings.Join(keys, ", "))
 	}
 	for name, t := range f.Targets {
 		if t == nil {
@@ -194,14 +195,62 @@ func ParseTOML(data []byte) (*File, error) {
 	if f.Default != "" && f.Targets[f.Default] == nil {
 		return nil, fmt.Errorf("default target %q is not defined", f.Default)
 	}
+	return f, nil
+}
+
+// decodeStrict decodes without validating targets but rejects unknown keys.
+func decodeStrict(data []byte) (*File, error) {
+	var f File
+	md, err := toml.Decode(string(data), &f)
+	if err != nil {
+		return nil, err
+	}
+	if und := md.Undecoded(); len(und) > 0 {
+		keys := make([]string, len(und))
+		for i, k := range und {
+			keys[i] = k.String()
+		}
+		return nil, fmt.Errorf("unknown keys: %s", strings.Join(keys, ", "))
+	}
 	return &f, nil
+}
+
+// MergeTOML overlays local onto base: tables merge key by key, any other value
+// (including arrays) from local replaces the one in base.
+func MergeTOML(base, local []byte) ([]byte, error) {
+	var b, l map[string]any
+	if _, err := toml.Decode(string(base), &b); err != nil {
+		return nil, err
+	}
+	if _, err := toml.Decode(string(local), &l); err != nil {
+		return nil, err
+	}
+	mergeMaps(b, l)
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(b); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func mergeMaps(dst, src map[string]any) {
+	for k, v := range src {
+		sm, sok := v.(map[string]any)
+		dm, dok := dst[k].(map[string]any)
+		if sok && dok {
+			mergeMaps(dm, sm)
+			continue
+		}
+		dst[k] = v
+	}
 }
 
 // Encode renders a File as TOML with a short header.
 func Encode(f *File) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteString("# hoist deploy targets. See https://github.com/rasalas/hoist#configuration\n")
-	buf.WriteString("# Passwords are references only: keychain:<service>/<account>, pass://<vault>/<item>/<field> or env:VAR.\n\n")
+	buf.WriteString("# Passwords are references only: keychain:<service>/<account>, pass://<vault>/<item>/<field> or env:VAR.\n")
+	buf.WriteString("# Personal overrides go in .hoist/config.local.toml (gitignored).\n\n")
 	enc := toml.NewEncoder(&buf)
 	enc.Indent = ""
 	if err := enc.Encode(f); err != nil {
@@ -210,9 +259,10 @@ func Encode(f *File) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// Load finds and parses the config. With explicit set, only that file is read.
-// Otherwise it searches dir and its parents for hoist.toml, then .vscode/sftp.json,
-// stopping at the first directory that contains a .git entry.
+// Load finds and parses the config. With explicit set, only that file is read
+// (plus config.local.toml next to it when it is a .hoist/config.toml).
+// Otherwise it searches dir and its parents for .hoist/config.toml, then
+// .vscode/sftp.json, stopping at the first directory that contains a .git entry.
 func Load(dir, explicit string) (*Project, error) {
 	if explicit != "" {
 		abs, err := filepath.Abs(explicit)
@@ -220,7 +270,7 @@ func Load(dir, explicit string) (*Project, error) {
 			return nil, err
 		}
 		root := filepath.Dir(abs)
-		if filepath.Base(root) == ".vscode" {
+		if b := filepath.Base(root); b == ".vscode" || b == Dir {
 			root = filepath.Dir(root)
 		}
 		return loadFile(root, abs)
@@ -258,17 +308,41 @@ func loadFile(root, path string) (*Project, error) {
 		rel = path
 	}
 	p := &Project{Root: root, Source: rel}
+	localPath := filepath.Join(root, LocalFileName)
+	_, localErr := os.Stat(localPath)
+	hasLocal := localErr == nil
 	if filepath.Base(path) == "sftp.json" || strings.HasSuffix(path, ".json") {
 		targets, def, warns, err := ParseVSCode(data)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", rel, err)
 		}
 		p.Targets, p.Default, p.Warnings = targets, def, warns
+		if hasLocal {
+			p.Warnings = append(p.Warnings, LocalFileName+" is ignored without "+FileName)
+		}
 		return p, nil
+	}
+	if _, err := decodeStrict(data); err != nil {
+		return nil, fmt.Errorf("%s: %w", rel, err)
+	}
+	src := rel
+	if hasLocal && path == filepath.Join(root, FileName) {
+		local, err := os.ReadFile(localPath)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := decodeStrict(local); err != nil {
+			return nil, fmt.Errorf("%s: %w", LocalFileName, err)
+		}
+		if data, err = MergeTOML(data, local); err != nil {
+			return nil, fmt.Errorf("%s: %w", LocalFileName, err)
+		}
+		p.Local = LocalFileName
+		src = rel + " + " + LocalFileName
 	}
 	f, err := ParseTOML(data)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", rel, err)
+		return nil, fmt.Errorf("%s: %w", src, err)
 	}
 	p.Default = f.Default
 	names := make([]string, 0, len(f.Targets))
@@ -315,7 +389,7 @@ func DefaultKeychainRef(t *Target) string {
 	return "keychain:hoist/" + t.User + "@" + t.Host
 }
 
-// ToFile converts loaded targets for writing to hoist.toml. Plaintext secrets
+// ToFile converts loaded targets for writing to config.toml. Plaintext secrets
 // are dropped; a plaintext password becomes a Keychain reference.
 func ToFile(p *Project) *File {
 	f := &File{Default: p.Default, Targets: map[string]*Target{}}

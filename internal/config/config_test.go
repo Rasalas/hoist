@@ -191,13 +191,13 @@ func TestLoadPrefersHoistTOMLAndSearchesUpward(t *testing.T) {
 		t.Fatalf("expected sftp.json, got %s", p.Source)
 	}
 
-	must(t, os.WriteFile(filepath.Join(root, FileName), []byte("[targets.x]\nprotocol=\"sftp\"\nhost=\"t.test\"\nuser=\"u\"\n"), 0o644))
+	writeCfg(t, root, FileName, "[targets.x]\nprotocol=\"sftp\"\nhost=\"t.test\"\nuser=\"u\"\n")
 	p, err = Load(filepath.Join(root, "a"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.Source != FileName || p.Root != root {
-		t.Fatalf("expected hoist.toml at root, got %s in %s", p.Source, p.Root)
+		t.Fatalf("expected .hoist/config.toml at root, got %s in %s", p.Source, p.Root)
 	}
 	tg, err := p.Target("")
 	if err != nil || tg.Name != "x" {
@@ -210,7 +210,7 @@ func TestLoadPrefersHoistTOMLAndSearchesUpward(t *testing.T) {
 
 func TestLoadStopsAtGitRoot(t *testing.T) {
 	outer := t.TempDir()
-	must(t, os.WriteFile(filepath.Join(outer, FileName), []byte("[targets.x]\nprotocol=\"sftp\"\nhost=\"h\"\nuser=\"u\"\n"), 0o644))
+	writeCfg(t, outer, FileName, "[targets.x]\nprotocol=\"sftp\"\nhost=\"h\"\nuser=\"u\"\n")
 	repo := filepath.Join(outer, "repo")
 	must(t, os.MkdirAll(filepath.Join(repo, ".git"), 0o755))
 	if _, err := Load(repo, ""); err != ErrNotFound {
@@ -253,5 +253,83 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func writeCfg(t *testing.T, root, name, content string) {
+	t.Helper()
+	p := filepath.Join(root, name)
+	must(t, os.MkdirAll(filepath.Dir(p), 0o755))
+	must(t, os.WriteFile(p, []byte(content), 0o644))
+}
+
+func TestLocalOverridesMergeOverConfig(t *testing.T) {
+	root := t.TempDir()
+	writeCfg(t, root, FileName, `default = "prod"
+[targets.prod]
+protocol = "sftp"
+host = "h.test"
+user = "deploy"
+remote_root = "/var/www"
+password = "keychain:hoist/deploy@h.test"
+ignore = ["/tests"]
+include = ["vendor/**"]
+`)
+	writeCfg(t, root, LocalFileName, `default = "mine"
+[targets.prod]
+password = "env:MY_PW"
+ignore = ["*.md"]
+
+[targets.mine]
+env = "dev"
+protocol = "ftp"
+host = "dev.test"
+user = "me"
+`)
+	p, err := Load(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Local != LocalFileName || p.Default != "mine" || len(p.Targets) != 2 {
+		t.Fatalf("project = %+v", p)
+	}
+	prod, _ := p.Target("prod")
+	if prod.Password != "env:MY_PW" || prod.User != "deploy" || prod.RemoteRoot != "/var/www" {
+		t.Errorf("scalar merge wrong: %+v", prod)
+	}
+	if strings.Join(prod.Ignore, ",") != "*.md" || strings.Join(prod.Include, ",") != "vendor/**" {
+		t.Errorf("arrays must be replaced, not appended: ignore=%v include=%v", prod.Ignore, prod.Include)
+	}
+	// An explicit --config pointing at the committed file still merges the local one.
+	p, err = Load(t.TempDir(), filepath.Join(root, FileName))
+	if err != nil || p.Root != root || p.Local == "" {
+		t.Fatalf("explicit load: %+v, %v", p, err)
+	}
+}
+
+func TestLocalOverrideErrorsNameTheFile(t *testing.T) {
+	root := t.TempDir()
+	writeCfg(t, root, FileName, "[targets.a]\nprotocol=\"sftp\"\nhost=\"h\"\nuser=\"u\"\n")
+	writeCfg(t, root, LocalFileName, "[targets.a]\npasword=\"env:X\"\n")
+	if _, err := Load(root, ""); err == nil || !strings.Contains(err.Error(), "config.local.toml") || !strings.Contains(err.Error(), "pasword") {
+		t.Fatalf("err = %v", err)
+	}
+	// A plaintext password introduced by the override is still rejected.
+	writeCfg(t, root, LocalFileName, "[targets.a]\npassword=\"hunter2\"\n")
+	if _, err := Load(root, ""); err == nil || !strings.Contains(err.Error(), "reference") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLocalWithoutConfigIsIgnoredWithWarning(t *testing.T) {
+	root := t.TempDir()
+	writeCfg(t, root, VSCodeFile, `{"host":"v.test","username":"u"}`)
+	writeCfg(t, root, LocalFileName, "[targets.a]\npassword=\"env:X\"\n")
+	p, err := Load(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "ignored") {
+		t.Errorf("warnings = %v", p.Warnings)
 	}
 }

@@ -22,7 +22,7 @@ type Matcher struct {
 }
 
 // AlwaysIgnored lists the names hoist never uploads, at any depth.
-var AlwaysIgnored = []string{".git", ".vscode"}
+var AlwaysIgnored = []string{".git", ".vscode", ".hoist"}
 
 // New returns a matcher with hoist's built-in rules relative to root.
 func New(root string) *Matcher {
@@ -30,7 +30,6 @@ func New(root string) *Matcher {
 	for _, name := range AlwaysIgnored {
 		m.Add(root, name)
 	}
-	m.Add(root, "/hoist.toml")
 	return m
 }
 

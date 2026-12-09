@@ -31,8 +31,9 @@ var initFlags struct {
 
 var initCmd = &cobra.Command{
 	Use:   "init",
-	Short: "Create hoist.toml in the current directory",
-	Long: `Create hoist.toml in the current directory.
+	Short: "Create .hoist/config.toml in the current directory",
+	Long: `Create .hoist/config.toml in the current directory and add
+.hoist/config.local.toml and .hoist/backups/ to .gitignore.
 
 With --from-vscode, convert .vscode/sftp.json. Plaintext passwords are not
 copied: the target gets password = "keychain:hoist/<user>@<host>" and, when run
@@ -47,7 +48,7 @@ in a terminal on macOS, hoist offers to move the password into the Keychain.`,
 func init() {
 	f := initCmd.Flags()
 	f.BoolVar(&initFlags.fromVSCode, "from-vscode", false, "convert .vscode/sftp.json")
-	f.BoolVar(&initFlags.force, "force", false, "overwrite an existing hoist.toml")
+	f.BoolVar(&initFlags.force, "force", false, "overwrite an existing .hoist/config.toml")
 	f.StringVar(&initFlags.name, "name", "production", "target name")
 	f.StringVar(&initFlags.env, "env", "", "live (default), staging or dev")
 	f.StringVar(&initFlags.protocol, "protocol", "sftp", "ftp, ftps, ftps-implicit or sftp")
@@ -67,6 +68,12 @@ func runInit(cmd *cobra.Command, args []string) error {
 	dest := filepath.Join(cwd, config.FileName)
 	if _, err := os.Stat(dest); err == nil && !initFlags.force {
 		return usagef("%s already exists (use --force to overwrite)", config.FileName)
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	if err := ensureGitignore(cwd); err != nil {
+		term.Warn("could not update .gitignore: " + err.Error())
 	}
 	if initFlags.fromVSCode {
 		return initFromVSCode(cwd, dest)
@@ -156,8 +163,52 @@ func writeConfig(dest string, f *config.File) error {
 	return nil
 }
 
+// gitignoreEntries keep personal overrides and backups out of the repository.
+var gitignoreEntries = []string{"/.hoist/config.local.toml", "/.hoist/backups/"}
+
+// ensureGitignore appends the entries that .gitignore does not list yet.
+func ensureGitignore(dir string) error {
+	p := filepath.Join(dir, ".gitignore")
+	data, err := os.ReadFile(p)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	have := map[string]bool{}
+	for _, l := range strings.Split(string(data), "\n") {
+		l = strings.TrimSpace(l)
+		have[l], have["/"+l] = true, true
+	}
+	var add []string
+	for _, e := range gitignoreEntries {
+		if !have[e] {
+			add = append(add, e)
+		}
+	}
+	if len(add) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	b.Write(data)
+	if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
+		b.WriteString("\n")
+	}
+	if len(data) > 0 {
+		b.WriteString("\n")
+	}
+	b.WriteString("# hoist: personal overrides and deploy backups\n")
+	for _, e := range add {
+		b.WriteString(e + "\n")
+	}
+	if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+		return err
+	}
+	term.Info("Added " + strings.Join(add, " and ") + " to .gitignore")
+	return nil
+}
+
 const initTemplate = `# hoist deploy targets. See https://github.com/rasalas/hoist#configuration
 # Passwords are references only: keychain:<service>/<account>, pass://<vault>/<item>/<field> or env:VAR.
+# Personal overrides go in .hoist/config.local.toml (gitignored).
 
 # default = "production"
 
@@ -173,6 +224,7 @@ remote_root = ""              # e.g. "/var/www/html" or "httpdocs" (relative to 
 # private_key = "~/.ssh/id_ed25519"   # sftp only
 # passphrase = "env:KEY_PASSPHRASE"
 # ignore = ["/tests", "*.md"]
+# include = ["vendor/**", "dist/**"]   # deploy these even though .gitignore excludes them
 # ignore_file = ".gitignore"  # default
 # use_temp_file = true        # upload to a temp name, then rename
 # tls_verify = true           # ftp/ftps certificate verification

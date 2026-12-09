@@ -5,7 +5,7 @@ Go CLI/TUI that deploys git-changed files to web servers reachable only over FTP
 ## Layout
 
 - `cmd/` — Cobra commands; `session.go` loads config and dials, `tui.go` bridges to the TUI.
-- `internal/config` — hoist.toml and .vscode/sftp.json (JSONC, object/array, profiles).
+- `internal/config` — .hoist/config.toml (+ config.local.toml merged over it) and .vscode/sftp.json (JSONC, object/array, profiles).
 - `internal/secret` — reference → plaintext → implicit Keychain → prompt (ADR 002).
 - `internal/gitdiff`, `internal/ignore`, `internal/deploy` — range, ignore rules, plan and run.
 - `internal/remote` — FTP/FTPS (jlaffaye/ftp) and SFTP (pkg/sftp) behind `remote.Client`.
@@ -13,7 +13,7 @@ Go CLI/TUI that deploys git-changed files to web servers reachable only over FTP
 
 ## Conventions
 
-- Styling comes only from `internal/ui/theme`; DESIGN.md (owned by the design agent, kept untracked) is the visual spec.
+- Styling comes only from `internal/ui/theme`; DESIGN.md is the visual spec.
 - Line output goes through `term.W` / `term.E` so tests capture it; warnings go to stderr.
 - Exit codes: 0 ok, 1 transfer/connection/auth failure, 2 config/range/missing confirmation, 130 user abort. Return `usageErr`, `failure` or `silentExit` from commands.
 - Secrets reach disk only through the Keychain (`security -i` on stdin). Never log, print or commit a password, host or user from a real sftp.json.

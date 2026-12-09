@@ -33,7 +33,7 @@ var rootCmd = &cobra.Command{
 	Use:   "hoist",
 	Short: "Deploy git changes to FTP, FTPS and SFTP servers",
 	Long: `hoist uploads the files that changed in git to a web server you can only
-reach over FTP, FTPS or SFTP. It reads hoist.toml or an existing
+reach over FTP, FTPS or SFTP. It reads .hoist/config.toml or an existing
 .vscode/sftp.json, shows what will change, asks before touching the server,
 and can browse the remote side.`,
 	SilenceUsage:  true,
@@ -51,7 +51,7 @@ and can browse the remote side.`,
 func init() {
 	pf := rootCmd.PersistentFlags()
 	pf.StringVarP(&flags.target, "target", "t", "", "target name from the config (default: the default or only target)")
-	pf.StringVarP(&flags.config, "config", "c", "", "config file (default: hoist.toml or .vscode/sftp.json, searched upward)")
+	pf.StringVarP(&flags.config, "config", "c", "", "config file (default: .hoist/config.toml or .vscode/sftp.json, searched upward)")
 	pf.BoolVar(&flags.plain, "plain", false, "plain output without colors or TUI")
 }
 

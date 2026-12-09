@@ -90,7 +90,7 @@ func project(t *testing.T, env string) string {
 	if env != "" {
 		cfg += "env = \"" + env + "\"\n"
 	}
-	write(t, dir, "hoist.toml", cfg)
+	write(t, dir, ".hoist/config.toml", cfg)
 	return dir
 }
 
@@ -173,7 +173,14 @@ func TestInitFromVSCodeDropsPlaintextPassword(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d: %s", code, errOut)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "hoist.toml"))
+	data, err := os.ReadFile(filepath.Join(dir, ".hoist", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gi, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil || !strings.Contains(string(gi), "/.hoist/config.local.toml\n") || !strings.Contains(string(gi), "/.hoist/backups/\n") {
+		t.Fatalf(".gitignore = %q, %v", gi, err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +189,7 @@ func TestInitFromVSCodeDropsPlaintextPassword(t *testing.T) {
 		t.Fatal("plaintext password leaked")
 	}
 	if !strings.Contains(s, `password = "keychain:hoist/u@h.example.invalid"`) || !strings.Contains(s, "[targets.shop]") {
-		t.Errorf("hoist.toml:\n%s", s)
+		t.Errorf("config.toml:\n%s", s)
 	}
 	if _, _, code := run(t, dir, "init", "--from-vscode"); code != exitUsage {
 		t.Errorf("second init without --force: code %d", code)
@@ -226,5 +233,19 @@ func TestRemoteDir(t *testing.T) {
 		if got := remoteDir(c.root, c.args); got != c.want {
 			t.Errorf("remoteDir(%q, %v) = %q, want %q", c.root, c.args, got, c.want)
 		}
+	}
+}
+
+func TestEnsureGitignoreIsIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, ".gitignore", "vendor/\n.hoist/backups/")
+	for i := 0; i < 2; i++ {
+		if err := ensureGitignore(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if got := string(data); strings.Count(got, "config.local.toml") != 1 || strings.Count(got, "backups") != 1 || !strings.HasPrefix(got, "vendor/\n") {
+		t.Errorf(".gitignore = %q", got)
 	}
 }

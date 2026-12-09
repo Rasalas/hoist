@@ -83,11 +83,12 @@ func TestExplicitReferences(t *testing.T) {
 	}
 	r, _ := newTest(f, nil, map[string]string{"PW": "env-secret"})
 	ctx := context.Background()
-	for ref, want := range map[string]string{
-		"keychain:hoist/u@h":          "kc-secret",
-		"pass://Work/Server/password": "pp-secret",
-		"env:PW":                      "env-secret",
+	for _, c := range []struct{ ref, want string }{
+		{"keychain:hoist/u@h", "kc-secret"},
+		{"pass://Work/Server/password", "pp-secret"},
+		{"env:PW", "env-secret"},
 	} {
+		ref, want := c.ref, c.want
 		res, err := r.Resolve(ctx, Request{Key: ref, Ref: ref})
 		if err != nil {
 			t.Fatalf("%s: %v", ref, err)

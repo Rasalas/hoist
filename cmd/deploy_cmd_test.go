@@ -238,3 +238,81 @@ func TestRejectedPasswordIsAskedOnce(t *testing.T) {
 		t.Errorf("non-interactive: err %v, tries %v", err, got)
 	}
 }
+
+func TestVerifyReportsMissingDifferentAndExtraFiles(t *testing.T) {
+	dir := project(t, "staging")
+	write(t, dir, "img/logo.svg", "<svg/>")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-qm", "logo")
+	mem := fakeServer(t, map[string]string{
+		"/www/index.php":            "v3", // same size, other content
+		"/www/stray.txt":            "?",
+		"/www/.hoist/deployed.json": "{}",
+	})
+	out, errOut, code := run(t, dir, "verify", "--extra")
+	if code != exitDrift {
+		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
+	}
+	for _, want := range []string{"MISSING ON THE SERVER (1", "img/logo.svg", "DIFFERENT ON THE SERVER (1", "same size, different content", "ONLY ON THE SERVER (1", "stray.txt"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if _, body, _ := strings.Cut(out, "Checking"); strings.Contains(body, ".hoist") {
+		t.Errorf(".hoist must not be reported:\n%s", out)
+	}
+
+	// --fast only compares sizes, so the same-size edit passes.
+	mem.Files["/www/img/logo.svg"] = []byte("<svg/>")
+	mem.Dirs["/www/img"] = true
+	if out, _, code = run(t, dir, "verify", "--fast"); code != 0 {
+		t.Errorf("--fast: code %d\n%s", code, out)
+	}
+	if _, _, code = run(t, dir, "verify"); code != exitDrift {
+		t.Errorf("content check should catch index.php, code %d", code)
+	}
+	mem.Files["/www/index.php"] = []byte("v2")
+	out, errOut, code = run(t, dir, "verify", "--json")
+	if code != 0 {
+		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
+	}
+	var doc struct {
+		Result  string `json:"result"`
+		Checked int    `json:"checked"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Result != "match" || doc.Checked != 2 {
+		t.Errorf("json %+v %v\n%s", doc, err, out)
+	}
+}
+
+func TestVerifySinceChecksDeletesAreGone(t *testing.T) {
+	dir := project(t, "staging")
+	fakeServer(t, map[string]string{"/www/index.php": "v2", "/www/old.php": "x"})
+	out, _, code := run(t, dir, "verify", "--since", "origin/main")
+	if code != exitDrift || !strings.Contains(out, "DELETED LOCALLY, STILL ON THE SERVER (1") {
+		t.Errorf("code %d\n%s", code, out)
+	}
+}
+
+func TestCleanRemovesLeftovers(t *testing.T) {
+	dir := project(t, "staging")
+	mem := fakeServer(t, map[string]string{
+		"/www/index.php":                            "v2",
+		"/www/.index.php.hoist-ab12.tmp":            "half",
+		"/www/sub/.a.css.hoist-ab12.tmp.bak":        "old",
+		"/www/.hoist/.deployed.json.hoist-ab12.tmp": "{}",
+	})
+	out, _, code := run(t, dir, "clean", "--dry-run")
+	if code != 0 || !strings.Contains(out, "3 leftover files") {
+		t.Fatalf("code %d\n%s", code, out)
+	}
+	if _, _, code = run(t, dir, "clean"); code != exitUsage {
+		t.Errorf("non-interactive clean needs --yes, code %d", code)
+	}
+	if _, _, code = run(t, dir, "clean", "--yes"); code != 0 {
+		t.Fatal(code)
+	}
+	if got := mem.Paths(); len(got) != 1 || got[0] != "/www/index.php" {
+		t.Errorf("server after clean: %v", got)
+	}
+}

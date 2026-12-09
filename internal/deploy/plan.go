@@ -178,6 +178,9 @@ func (m *Mapper) enter(dir string) bool {
 	return false
 }
 
+// SkipsDir reports whether nothing below the directory is ever deployed.
+func (m *Mapper) SkipsDir(abs string) bool { return !m.enter(abs) }
+
 // rel maps an absolute path to the local root, or reports it is outside.
 func (m *Mapper) rel(abs string) (string, bool) {
 	r, err := filepath.Rel(m.LocalDir, abs)

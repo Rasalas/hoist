@@ -44,6 +44,8 @@ func run(t *testing.T, dir string, args ...string) (stdout, stderr string, code 
 		json        bool
 	}{}
 	jsonW = nil
+	verifyFlags.ref, verifyFlags.extra, verifyFlags.fast, verifyFlags.json = "", false, false, false
+	cleanFlags.yes, cleanFlags.dryRun = false, false
 	initFlags.fromVSCode, initFlags.force = false, false
 	initFlags.host, initFlags.user, initFlags.name, initFlags.protocol = "", "", "production", "sftp"
 

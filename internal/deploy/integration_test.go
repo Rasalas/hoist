@@ -103,12 +103,12 @@ func (l *live) dirExists(rel string) bool {
 }
 
 var (
-	itLocal  = map[string]string{"index.php": "v2", ".htaccess": "H2", "sub dir/new.css": "N"}
+	itLocal  = map[string]string{"index.php": "v2", ".htaccess": "H2", "sub dir/new.css": "N", "sub dir/grüße ä.txt": "U"}
 	itServer = map[string]string{"index.php": "v1", ".htaccess": "H1", "old.php": "O", "keep.txt": "K"}
 )
 
 func (l *live) items() ([]Item, []Item) {
-	return []Item{l.up(".htaccess", gitdiff.Modified), l.up("index.php", gitdiff.Modified), l.up("sub dir/new.css", gitdiff.Added)},
+	return []Item{l.up(".htaccess", gitdiff.Modified), l.up("index.php", gitdiff.Modified), l.up("sub dir/grüße ä.txt", gitdiff.Added), l.up("sub dir/new.css", gitdiff.Added)},
 		[]Item{l.del("old.php")}
 }
 
@@ -172,7 +172,7 @@ func TestLiveDeployVerifyRollback(t *testing.T) {
 			t.Fatalf("deploy: %+v", out)
 		}
 		got := l.files()
-		want := map[string]string{"index.php": "v2", ".htaccess": "H2", "sub dir/new.css": "N", "keep.txt": "K"}
+		want := map[string]string{"index.php": "v2", ".htaccess": "H2", "sub dir/new.css": "N", "sub dir/grüße ä.txt": "U", "keep.txt": "K"}
 		for k, v := range want {
 			if got[k] != v {
 				t.Errorf("%s = %q, want %q", k, got[k], v)
@@ -212,7 +212,11 @@ func TestLiveDeployVerifyRollback(t *testing.T) {
 				}
 			}
 		}
-		extra, err := Extra(l.c, l.root, l.root, map[string]bool{wants[0].Remote: true, wants[1].Remote: true, wants[2].Remote: true}, func(string, bool) bool { return false })
+		known := map[string]bool{}
+		for _, w := range wants {
+			known[w.Remote] = true
+		}
+		extra, err := Extra(l.c, l.root, l.root, known, func(string, bool) bool { return false })
 		if err != nil || len(extra) != 1 || extra[0].Rel != "keep.txt" {
 			t.Errorf("extra = %+v, %v", extra, err)
 		}

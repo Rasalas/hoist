@@ -34,7 +34,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "docker compose up: %v\n%s", err, out)
 		os.Exit(1)
 	}
-	for _, addr := range []string{"127.0.0.1:2121", "127.0.0.1:2122", "127.0.0.1:2222"} {
+	for _, addr := range []string{"127.0.0.1:2121", "127.0.0.1:2122", "127.0.0.1:2123", "127.0.0.1:2124", "127.0.0.1:2222"} {
 		if err := waitBanner(addr); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -78,9 +78,17 @@ func trustAll(t *testing.T) *HostKeys {
 	return &HostKeys{SaveTo: filepath.Join(t.TempDir(), "known_hosts"), TrustNew: true}
 }
 
-func containerCert(t *testing.T) *x509.CertPool {
+// ftpsServers are the FTP containers that require TLS; "ftp" (2122) is pure-ftpd without TLS.
+var ftpsServers = []struct {
+	service string
+	port    int
+}{{"ftps", 2121}, {"proftpd", 2123}, {"vsftpd", 2124}}
+
+func containerCert(t *testing.T) *x509.CertPool { return serviceCert(t, "ftps") }
+
+func serviceCert(t *testing.T, service string) *x509.CertPool {
 	t.Helper()
-	out, err := exec.Command("docker", "compose", "-f", composeFile, "exec", "-T", "ftps", "cat", "/etc/ssl/private/cert.pem").Output()
+	out, err := exec.Command("docker", "compose", "-f", composeFile, "exec", "-T", service, "cat", "/etc/ssl/private/cert.pem").Output()
 	if err != nil {
 		t.Fatalf("read cert: %v", err)
 	}
@@ -141,26 +149,53 @@ func exercise(t *testing.T, c Client) {
 		t.Fatalf("List after partial download: %v", err)
 	}
 
-	// Dotfiles and spaces: listings must show them, Stat must find them.
+	// Dotfiles, spaces, umlauts and a file named -a (ProFTPD then reads
+	// "LIST -a" as that file): listings must show all, Stat must find them.
 	sp := dir + "/sub dir"
 	if err := c.MkdirAll(sp); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Upload(strings.NewReader("deny"), sp+"/.htaccess", false); err != nil {
+	for _, name := range []string{".htaccess", "-a", "ümlaut ä.txt"} {
+		if err := c.Upload(strings.NewReader("deny"), sp+"/"+name, false); err != nil {
+			t.Fatalf("upload %s: %v", name, err)
+		}
+	}
+	if err := c.MkdirAll(sp + "/empty"); err != nil {
 		t.Fatal(err)
 	}
 	entries, err = c.List(sp)
-	if err != nil || len(entries) != 1 || entries[0].Name != ".htaccess" {
-		t.Fatalf("List with space and dotfile = %+v, %v", entries, err)
+	got := map[string]bool{}
+	for _, e := range entries {
+		got[e.Name] = e.IsDir
 	}
-	if e, err := c.Stat(sp + "/.htaccess"); err != nil || e.Size != 4 {
+	if err != nil || len(entries) != 4 || got[".htaccess"] || got["-a"] || got["ümlaut ä.txt"] || !got["empty"] {
+		t.Fatalf("List with space, dotfile, -a and umlaut = %+v, %v", entries, err)
+	}
+	if e, err := c.Stat(sp + "/.htaccess"); err != nil || e.Size != 4 || e.IsDir {
 		t.Fatalf("Stat = %+v, %v", e, err)
+	}
+	if e, err := c.Stat(sp + "/ümlaut ä.txt"); err != nil || e.Size != 4 {
+		t.Fatalf("Stat umlaut = %+v, %v", e, err)
+	}
+	if e, err := c.Stat(sp); err != nil || !e.IsDir {
+		t.Fatalf("Stat folder = %+v, %v", e, err)
 	}
 	if _, err := c.Stat(sp + "/missing"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("Stat missing = %v", err)
 	}
+	if es, err := c.List(sp + "/empty"); err != nil || len(es) != 0 {
+		t.Fatalf("List empty dir = %+v, %v", es, err)
+	}
 	if _, err := c.List(dir + "/no-such-dir"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("List missing dir = %v", err)
+	}
+	for _, name := range []string{"-a", "ümlaut ä.txt"} {
+		if err := c.Remove(sp + "/" + name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.RemoveDir(sp + "/empty"); err != nil {
+		t.Fatal(err)
 	}
 	// Rename replaces an existing file; RemoveDir removes empty folders only.
 	if err := c.Upload(strings.NewReader("new"), sp+"/.x.hoist-1.tmp", false); err != nil {
@@ -279,18 +314,24 @@ func TestSFTPEncryptedKeyDoesNotAskPassword(t *testing.T) {
 	}
 }
 
+// TestFTPSVerified runs the client contract against pure-ftpd, ProFTPD and vsftpd.
 func TestFTPSVerified(t *testing.T) {
-	pw, _ := password("hoistpw")
-	var warns []string
-	c, err := Dial(context.Background(), Options{Target: target(config.FTPS, 2121), Password: pw, RootCAs: containerCert(t), Warn: func(s string) { warns = append(warns, s) }})
-	if err != nil {
-		t.Fatal(err)
+	for _, srv := range ftpsServers {
+		t.Run(srv.service, func(t *testing.T) {
+			pw, _ := password("hoistpw")
+			var warns []string
+			c, err := Dial(context.Background(), Options{Target: target(config.FTPS, srv.port), Password: pw, RootCAs: serviceCert(t, srv.service), Warn: func(s string) { warns = append(warns, s) }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if c.Security() != "FTP over explicit TLS (verified)" || len(warns) != 0 {
+				t.Errorf("security=%q warns=%v", c.Security(), warns)
+			}
+			exercise(t, c)
+			t.Logf("listing method: %s", c.(*ftpClient).ListMethod())
+		})
 	}
-	defer c.Close()
-	if c.Security() != "FTP over explicit TLS (verified)" || len(warns) != 0 {
-		t.Errorf("security=%q warns=%v", c.Security(), warns)
-	}
-	exercise(t, c)
 }
 
 func TestFTPSRejectsUntrustedCert(t *testing.T) {
@@ -357,7 +398,7 @@ func TestFTPReconnectsAfterServerDropsSession(t *testing.T) {
 	for _, svc := range []struct {
 		name string
 		port int
-	}{{"ftp", 2122}, {"ftps", 2121}} {
+	}{{"ftp", 2122}, {"ftps", 2121}, {"proftpd", 2123}, {"vsftpd", 2124}} {
 		t.Run(svc.name, func(t *testing.T) {
 			pw, _ := password("hoistpw")
 			opts := Options{Target: target(config.FTP, svc.port), Password: pw, Warn: func(string) {}}

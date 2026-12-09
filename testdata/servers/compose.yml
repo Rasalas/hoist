@@ -9,6 +9,12 @@ services:
     build: ./ftp
     environment: { FTP_TLS: "0", FTP_PORT: "2122", PASV_MIN: "30010", PASV_MAX: "30019" }
     ports: ["127.0.0.1:2122:2122", "127.0.0.1:30010-30019:30010-30019"]
+  proftpd:
+    build: ./proftpd
+    ports: ["127.0.0.1:2123:2123", "127.0.0.1:30020-30029:30020-30029"]
+  vsftpd:
+    build: ./vsftpd
+    ports: ["127.0.0.1:2124:2124", "127.0.0.1:30030-30039:30030-30039"]
   sftp:
     build: ./sftp
     ports: ["127.0.0.1:2222:22"]

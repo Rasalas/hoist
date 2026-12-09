@@ -24,17 +24,20 @@ const (
 	Password = "hoistpw"
 )
 
-// Server is one container.
+// Server is one container; Name is its compose service.
 type Server struct {
-	Name     string // ftps, ftp, sftp
+	Name     string
 	Protocol string
 	Port     int
 }
 
-// All lists FTPS (TLS required), plain FTP and SFTP.
+// All lists pure-ftpd with TLS required (ftps) and without TLS (ftp),
+// ProFTPD and vsftpd with TLS required, and an SFTP-only OpenSSH.
 var All = []Server{
 	{"ftps", config.FTPS, 2121},
 	{"ftp", config.FTP, 2122},
+	{"proftpd", config.FTPS, 2123},
+	{"vsftpd", config.FTPS, 2124},
 	{"sftp", config.SFTP, 2222},
 }
 
@@ -97,7 +100,7 @@ func (s Server) Options(t *testing.T, root string) remote.Options {
 		Warn:     func(string) {},
 	}
 	if s.Protocol == config.FTPS {
-		o.RootCAs = CertPool(t)
+		o.RootCAs = CertPool(t, s.Name)
 	}
 	return o
 }
@@ -113,10 +116,10 @@ func (s Server) Dial(t *testing.T, root string) remote.Client {
 	return c
 }
 
-// CertPool trusts the FTPS container's self-signed certificate.
-func CertPool(t *testing.T) *x509.CertPool {
+// CertPool trusts the self-signed certificate of an FTPS container.
+func CertPool(t *testing.T, service string) *x509.CertPool {
 	t.Helper()
-	out, err := exec.Command("docker", "compose", "-f", ComposeFile(), "exec", "-T", "ftps", "cat", "/etc/ssl/private/cert.pem").Output()
+	out, err := exec.Command("docker", "compose", "-f", ComposeFile(), "exec", "-T", service, "cat", "/etc/ssl/private/cert.pem").Output()
 	if err != nil {
 		t.Fatalf("read cert: %v", err)
 	}

@@ -136,21 +136,24 @@ func (r *Repo) Untracked() ([]string, error) {
 	return splitZ(out), nil
 }
 
-// Dirty counts files with uncommitted changes, including untracked ones.
-func (r *Repo) Dirty() (int, error) {
+// Dirty lists paths with uncommitted changes, including untracked files.
+func (r *Repo) Dirty() ([]string, error) {
 	out, err := git(r.Root, "status", "--porcelain", "-z", "--untracked-files=all")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	n := 0
+	var paths []string
 	fields := splitZ(out)
 	for i := 0; i < len(fields); i++ {
-		n++
+		if len(fields[i]) > 3 {
+			paths = append(paths, fields[i][3:])
+		}
 		if strings.HasPrefix(fields[i], "R") || strings.HasPrefix(fields[i], "C") {
 			i++ // rename entries carry the old path as an extra field
 		}
 	}
-	return n, nil
+	sort.Strings(paths)
+	return paths, nil
 }
 
 func parseNameStatus(out string) ([]Change, error) {

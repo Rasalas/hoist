@@ -120,9 +120,9 @@ func TestUncommittedOnlyWithFlag(t *testing.T) {
 	if _, ok := paths["ignored.log"]; ok {
 		t.Error("git-ignored file must not be listed")
 	}
-	n, err := r.Dirty()
-	if err != nil || n != 3 {
-		t.Errorf("Dirty() = %d, %v", n, err)
+	dirty, err := r.Dirty()
+	if err != nil || !reflect.DeepEqual(dirty, []string{".gitignore", "keep.php", "untracked.php"}) {
+		t.Errorf("Dirty() = %q, %v", dirty, err)
 	}
 }
 

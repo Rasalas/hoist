@@ -29,9 +29,21 @@ func run(t *testing.T, dir string, args ...string) (stdout, stderr string, code 
 		config string
 		plain  bool
 	}{}
-	planFlags.since, planFlags.uncommitted = "", false
+	planFlags.since, planFlags.sinceDate, planFlags.uncommitted, planFlags.all = "", "", false, false
 	pushFlags.delete, pushFlags.dryRun, pushFlags.yes, pushFlags.confirmHost, pushFlags.trustHost = false, false, false, "", false
-	statusFlags.porcelain = false
+	pushFlags.force, pushFlags.showDiff, pushFlags.clean, pushFlags.json = false, false, false, false
+	statusFlags.porcelain, statusFlags.offline, statusFlags.json = false, false, false
+	rollbackFlags = struct {
+		list        bool
+		dryRun      bool
+		yes         bool
+		confirmHost string
+		trustHost   bool
+		force       bool
+		showDiff    bool
+		json        bool
+	}{}
+	jsonW = nil
 	initFlags.fromVSCode, initFlags.force = false, false
 	initFlags.host, initFlags.user, initFlags.name, initFlags.protocol = "", "", "production", "sftp"
 

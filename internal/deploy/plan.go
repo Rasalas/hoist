@@ -148,6 +148,12 @@ func (m *Mapper) Excluded(abs string, isDir bool) bool {
 	return !(m.include != nil && m.include.Match(abs, isDir) && !m.targetIg.Match(abs, isDir))
 }
 
+// Included reports whether a file is deployed only because an include
+// pattern overrides the ignore file. git has no history for such files.
+func (m *Mapper) Included(abs string) bool {
+	return m.all.Match(abs, false) && !m.Excluded(abs, false)
+}
+
 // enter reports whether a directory walk has to look inside dir: it is not
 // excluded, or an include pattern may match something below it.
 func (m *Mapper) enter(dir string) bool {

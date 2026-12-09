@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -30,19 +31,29 @@ func keys(m *pushModel, ks ...string) {
 	}
 }
 
-func testModel(live bool) *pushModel {
+func testReview() *Review {
+	return &Review{
+		RangeLabel: "a1b2c3d..HEAD",
+		Uploads:    []deploy.Item{{Op: deploy.Upload, Kind: gitdiff.Modified, Rel: "a.php", Remote: "/www/a.php"}, {Op: deploy.Upload, Kind: gitdiff.Added, Rel: "b.php", Remote: "/www/b.php"}},
+		Deletes:    []deploy.Item{{Op: deploy.Delete, Kind: gitdiff.Deleted, Rel: "old.php", Remote: "/www/old.php"}},
+	}
+}
+
+func newTestModel(live, force bool, r *Review) *pushModel {
 	never := func(context.Context, *Bridge) (remote.Client, string, error) { panic("must not connect") }
 	in := PushInput{
 		Theme:   theme.New(theme.Options{Plain: true}),
 		Target:  TargetInfo{Live: live, EnvLabel: "LIVE", Host: "www.example.invalid", URL: "sftp://u@www.example.invalid:22/www"},
-		Uploads: []deploy.Item{{Op: deploy.Upload, Kind: gitdiff.Modified, Rel: "a.php"}, {Op: deploy.Upload, Kind: gitdiff.Added, Rel: "b.php"}},
-		Deletes: []deploy.Item{{Op: deploy.Delete, Kind: gitdiff.Deleted, Rel: "old.php"}},
+		Force:   force,
 		Connect: never,
 	}
 	m := newPushModel(in, &Bridge{})
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.setReview(r)
 	return m
 }
+
+func testModel(live bool) *pushModel { return newTestModel(live, false, testReview()) }
 
 func TestDeletesStayOffUntilArmed(t *testing.T) {
 	m := testModel(true)
@@ -94,5 +105,46 @@ func TestStagingDockDefaultsToCancel(t *testing.T) {
 	keys(m, "enter", "enter")
 	if m.phase != phaseReview {
 		t.Fatalf("enter twice must land on Cancel, phase = %v", m.phase)
+	}
+}
+
+func TestDriftBlocksUntilDeselected(t *testing.T) {
+	r := testReview()
+	r.Drift = map[string]Drift{"/www/a.php": {Reason: "changed on the server since the base", Diff: "--- base\n+++ server\n-x\n+y\n"}}
+	m := newTestModel(false, false, r)
+	keys(m, "enter")
+	if m.phase != phaseReview || !m.blockModal {
+		t.Fatalf("drifted selection must block, phase=%v modal=%v", m.phase, m.blockModal)
+	}
+	if v := m.View(); !strings.Contains(v, "BLOCKED") && !strings.Contains(v, "changed on the server") {
+		t.Fatalf("view should explain the block:\n%s", v)
+	}
+	keys(m, "esc")
+	keys(m, "v")
+	if !m.diffOpen {
+		t.Fatal("v on a drifted row should open the diff")
+	}
+	keys(m, "esc", "g", " ", "enter")
+	if m.phase != phaseGate {
+		t.Fatalf("deselecting the drifted file should unblock, phase=%v", m.phase)
+	}
+}
+
+func TestForceIgnoresDrift(t *testing.T) {
+	r := testReview()
+	r.Drift = map[string]Drift{"/www/a.php": {Reason: "changed on the server since the base"}}
+	m := newTestModel(false, true, r)
+	keys(m, "enter")
+	if m.phase != phaseGate {
+		t.Fatalf("--force should allow the drifted file, phase=%v", m.phase)
+	}
+}
+
+func TestRollbackArmsDeletes(t *testing.T) {
+	m := newTestModel(false, false, testReview())
+	m.in.DeletesArmed, m.armed = true, true
+	m.setReview(testReview())
+	if _, dels := m.selection(); len(dels) != 1 {
+		t.Fatal("rollback removes created files without arming")
 	}
 }

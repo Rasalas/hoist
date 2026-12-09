@@ -1,34 +1,40 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
-	"path/filepath"
+	"os"
+	"os/signal"
 	"strings"
 
+	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
 	"github.com/rasalas/hoist/internal/ui/format"
 	"github.com/spf13/cobra"
 )
 
-var planFlags struct {
-	since       string
-	uncommitted bool
-}
-
 var statusFlags struct {
 	porcelain bool
+	offline   bool
+	json      bool
 }
 
 var statusCmd = &cobra.Command{
 	Use:   "status [paths...]",
-	Short: "List files that changed since a git ref",
-	Long: `List added, modified, deleted and renamed files between REF and HEAD,
-after applying ignore rules. REF defaults to the merge-base with origin/main or
-origin/master (falling back to local main or master).`,
+	Short: "List files that changed since the deployed commit or a git ref",
+	Long: `List added, modified, deleted and renamed files between the base and HEAD,
+after applying ignore rules.
+
+The base is the commit in the server's deploy marker (.hoist/deployed.json)
+when there is one, so status connects to read it. Without a marker it is the
+merge-base with origin/main or origin/master (falling back to local main or
+master). --since, --since-date and --offline skip the connection.`,
 	Example: `  hoist status
   hoist status --since v1.4.0
+  hoist status --since-date 2026-11-01
   hoist status --uncommitted
   hoist status --porcelain | cut -f2`,
 	RunE: runStatus,
@@ -36,93 +42,56 @@ origin/master (falling back to local main or master).`,
 
 func init() {
 	addPlanFlags(statusCmd)
-	statusCmd.Flags().BoolVar(&statusFlags.porcelain, "porcelain", false, "tab-separated output for scripts: KIND<TAB>PATH[<TAB>NEW PATH]")
+	f := statusCmd.Flags()
+	f.BoolVar(&statusFlags.porcelain, "porcelain", false, "tab-separated output for scripts: KIND<TAB>PATH[<TAB>NEW PATH]")
+	f.BoolVar(&statusFlags.offline, "offline", false, "do not connect to read the deploy marker; use the merge-base default")
+	f.BoolVar(&statusFlags.json, "json", false, "print the result as JSON")
+	f.BoolVar(&remoteFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
 	rootCmd.AddCommand(statusCmd)
 }
 
-func addPlanFlags(c *cobra.Command) {
-	c.Flags().StringVar(&planFlags.since, "since", "", "git ref to compare HEAD with (default: merge-base with origin/main or origin/master)")
-	c.Flags().BoolVarP(&planFlags.uncommitted, "uncommitted", "u", false, "include staged, unstaged and untracked files")
-}
-
-// planned is a plan plus the context needed to describe it.
-type planned struct {
-	sess   *session
-	plan   deploy.Plan
-	mapper *deploy.Mapper
-	rng    *gitdiff.Range // nil when uploading explicit paths only
-	dirty  []string       // uncommitted paths that are not part of the plan's source
-	// dirtyPlanned counts planned uploads whose working-tree copy differs from HEAD.
-	dirtyPlanned int
-}
-
-func buildPlan(paths []string) (*planned, error) {
-	s, err := loadSession()
-	if err != nil {
-		return nil, err
-	}
-	m, err := deploy.NewMapper(s.project.Root, s.target)
-	if err != nil {
-		return nil, usageErr(err)
-	}
-	out := &planned{sess: s, mapper: m}
-
-	if len(paths) > 0 && planFlags.since == "" && !planFlags.uncommitted {
-		p, err := m.FromPaths(paths)
-		if err != nil {
-			return nil, usageErr(err)
-		}
-		out.plan = p
-		return out, nil
-	}
-
-	repo, err := gitdiff.Open(s.project.Root)
-	if err != nil {
-		return nil, usageErr(err)
-	}
-	rng, err := repo.Resolve(planFlags.since)
-	if err != nil {
-		return nil, usageErr(err)
-	}
-	changes, err := repo.Changes(rng, planFlags.uncommitted)
-	if err != nil {
-		return nil, usageErr(err)
-	}
-	out.rng = &rng
-	out.plan = m.FromChanges(repo.Root, changes)
-	if len(paths) > 0 {
-		if out.plan, err = m.Restrict(out.plan, paths); err != nil {
-			return nil, usageErr(err)
-		}
-	}
-	if dirty, err := repo.Dirty(); err == nil {
-		inPlan := map[string]bool{}
-		for _, it := range out.plan.Uploads {
-			inPlan[filepath.Join(m.LocalDir, filepath.FromSlash(it.Rel))] = true
-		}
-		for _, d := range dirty {
-			if inPlan[filepath.Join(repo.Root, filepath.FromSlash(d))] {
-				out.dirtyPlanned++
-			} else if !planFlags.uncommitted {
-				out.dirty = append(out.dirty, d)
-			}
-		}
-	}
-	return out, nil
-}
-
 func runStatus(cmd *cobra.Command, args []string) error {
-	pl, err := buildPlan(args)
+	if statusFlags.json {
+		startJSON()
+	}
+	pl, err := newPlanned(args)
 	if err != nil {
 		return err
 	}
-	if statusFlags.porcelain {
-		printPorcelain(pl.plan)
-		return nil
+	if pl.wantsMarker() && !statusFlags.offline {
+		err := withClient(pl.sess.target, remoteFlags.trustHost, pl.readMarker)
+		if err != nil {
+			if planFlags.since == "remote" {
+				return failure(err)
+			}
+			term.Warn("could not read the deploy marker (" + err.Error() + "); falling back to the merge-base. --offline skips the connection.")
+		}
 	}
-	printHeader("status", pl)
-	printPlan(pl.plan, false)
+	if err := pl.build(); err != nil {
+		return err
+	}
+	switch {
+	case statusFlags.json:
+		emitJSON(planJSON("status", pl))
+	case statusFlags.porcelain:
+		printPorcelain(pl.plan)
+	default:
+		printHeader("status", pl)
+		printPlan(pl.plan, false)
+	}
 	return nil
+}
+
+// withClient connects, runs fn and disconnects.
+func withClient(t *config.Target, trust bool, fn func(remote.Client) error) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	c, err := newConnector(t, trust).dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return fn(c)
 }
 
 func printPorcelain(p deploy.Plan) {
@@ -138,6 +107,29 @@ func printPorcelain(p deploy.Plan) {
 	}
 }
 
+// rangeLabel describes the base and range in one line.
+func rangeLabel(pl *planned) string {
+	r := pl.rng
+	switch pl.mode {
+	case modePaths:
+		return "explicit paths"
+	case modeAll:
+		return "all files below the local root"
+	}
+	what := "HEAD"
+	if planFlags.uncommitted {
+		what = "uncommitted"
+	}
+	n := fmt.Sprintf("%d %s", r.Commits, plural(r.Commits, "commit"))
+	switch pl.mode {
+	case modeMarker:
+		return fmt.Sprintf("%s..%s (%s since the deployed commit)", gitdiff.Short(r.Base), what, n)
+	case modeDate:
+		return fmt.Sprintf("%s..%s (%s; last commit %s: %s)", gitdiff.Short(r.Base), what, n, r.BaseRef, pl.repo.Describe(r.Base))
+	}
+	return fmt.Sprintf("%s..%s (%s, merge-base %s)", r.BaseRef, what, n, gitdiff.Short(r.Base))
+}
+
 // printHeader prints the target block shared by status, push and dry runs.
 func printHeader(title string, pl *planned) {
 	st := term.T.Styles
@@ -149,7 +141,7 @@ func printHeader(title string, pl *planned) {
 	if term.T.Plain {
 		badge = envLabel(t)
 	}
-	label := func(s string) string { return st.TextMuted.Render(fmt.Sprintf("%-8s", s)) }
+	label := func(s string) string { return st.TextMuted.Render(fmt.Sprintf("%-9s", s)) }
 	fmt.Fprintf(term.W, "%s\n", st.AppTitle.Render("hoist "+title))
 	url := t.URL()
 	if t.Protocol == "ftp" {
@@ -158,16 +150,15 @@ func printHeader(title string, pl *planned) {
 	fmt.Fprintf(term.W, "%s %s  %s\n", label("target:"), badge, url)
 	fmt.Fprintf(term.W, "%s %s (%s)\n", label("config:"), t.Name, pl.sess.project.Source)
 	fmt.Fprintf(term.W, "%s %s\n", label("auth:"), authLabel(t))
-	if pl.rng != nil {
-		r := pl.rng
-		what := "uncommitted"
-		if !planFlags.uncommitted {
-			what = "HEAD"
-		}
-		fmt.Fprintf(term.W, "%s %s..%s (%d %s, merge-base %s)\n", label("range:"), r.BaseRef, what, r.Commits, plural(r.Commits, "commit"), gitdiff.Short(r.Base))
-	} else {
-		fmt.Fprintf(term.W, "%s explicit paths\n", label("range:"))
+	switch {
+	case pl.marker != nil:
+		fmt.Fprintf(term.W, "%s %s, %s\n", label("deployed:"), gitdiff.Short(pl.marker.Commit), markerSummary(pl.marker))
+	case pl.markerRead:
+		fmt.Fprintf(term.W, "%s no deploy marker on the server yet\n", label("deployed:"))
+	case pl.mode == modeMergeBase:
+		fmt.Fprintf(term.W, "%s not checked (offline); a deploy marker on the server would change the base\n", label("deployed:"))
 	}
+	fmt.Fprintf(term.W, "%s %s\n", label("range:"), rangeLabel(pl))
 	if len(pl.dirty) > 0 {
 		fmt.Fprintf(term.W, "%s %d uncommitted local files not included (use --uncommitted)\n", label("notice:"), len(pl.dirty))
 	}

@@ -7,20 +7,20 @@ import (
 
 // Styles is the inventory from DESIGN.md §5.3.
 type Styles struct {
-	AppBar, AppTitle, AppMeta                                     lipgloss.Style
-	TargetBannerLive, TargetBannerStaging, TargetHost, TargetMeta lipgloss.Style
-	BadgeLive, BadgeStaging, BadgePlaintext                       lipgloss.Style
-	BadgeSuccess, BadgeError                                      lipgloss.Style
-	NoticeWarning, NoticeInfo, CardSuccess, CardError             lipgloss.Style
-	SectionHeader, Divider                                        lipgloss.Style
-	RowNormal, RowSelected, RowDisabled                           lipgloss.Style
-	PathDir, PathBase                                             lipgloss.Style
-	DiffAdd, DiffModify, DiffDelete, DiffRename                   lipgloss.Style
-	FileSize                                                      lipgloss.Style
-	PaneHeader, PaneHeaderFocused, PaneDivider, LineNumber        lipgloss.Style
-	Modal, ModalDanger                                            lipgloss.Style
-	ButtonPrimary, ButtonDanger, ButtonNeutral, ButtonDisabled    lipgloss.Style
-	Footer, FooterKey, FooterDesc, Spinner                        lipgloss.Style
+	AppBar, AppTitle, AppMeta                                       lipgloss.Style
+	TargetBannerLive, TargetBannerStaging, TargetHost, TargetMeta   lipgloss.Style
+	BadgeLive, BadgeStaging, BadgePlaintext                         lipgloss.Style
+	BadgeSuccess, BadgeError                                        lipgloss.Style
+	NoticeWarning, NoticeInfo, NoticeDanger, CardSuccess, CardError lipgloss.Style
+	SectionHeader, Divider                                          lipgloss.Style
+	RowNormal, RowSelected, RowDisabled                             lipgloss.Style
+	PathDir, PathBase                                               lipgloss.Style
+	DiffAdd, DiffModify, DiffDelete, DiffRename                     lipgloss.Style
+	FileSize                                                        lipgloss.Style
+	PaneHeader, PaneHeaderFocused, PaneDivider, LineNumber          lipgloss.Style
+	Modal, ModalDanger                                              lipgloss.Style
+	ButtonPrimary, ButtonDanger, ButtonNeutral, ButtonDisabled      lipgloss.Style
+	Footer, FooterKey, FooterDesc, Spinner                          lipgloss.Style
 	// Plain-text accents for line output.
 	TextSuccess, TextDanger, TextWarning, TextInfo, TextMuted, TextPrimary lipgloss.Style
 }
@@ -100,6 +100,7 @@ func newStyles(p Palette, noColor bool) Styles {
 		TargetBannerStaging: leftBar(p.Accent).Background(p.Surface).Foreground(p.OnSurface),
 		NoticeWarning:       leftBar(p.Warning).Background(p.SurfaceWarning).Foreground(p.OnSurfaceWarning),
 		NoticeInfo:          leftBar(p.Info),
+		NoticeDanger:        leftBar(p.Danger),
 		CardSuccess:         leftBar(p.Success),
 		CardError:           leftBar(p.Danger).Background(p.SurfaceDanger).Foreground(p.OnSurfaceDanger),
 

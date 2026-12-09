@@ -58,6 +58,10 @@ type Manifest struct {
 	RolledBackBy string          `json:"rolled_back_by,omitempty"`
 	Entries      []ManifestEntry `json:"entries"`
 	CreatedDirs  []string        `json:"created_dirs,omitempty"`
+	// WroteMarker is set when the run wrote (or removed) deployed.json;
+	// WrittenMarker is what it wrote.
+	WroteMarker   bool            `json:"wrote_marker"`
+	WrittenMarker json.RawMessage `json:"written_marker,omitempty"`
 	// HadMarker and PreviousMarker hold deployed.json as it was before the run.
 	HadMarker      bool            `json:"had_marker"`
 	PreviousMarker json.RawMessage `json:"previous_marker,omitempty"`
@@ -247,9 +251,11 @@ func PlanRollback(m *Manifest, dir string) (RollbackPlan, error) {
 		}
 		rp.Expect[remotePath] = after
 	}
-	if m.HadMarker {
+	switch {
+	case !m.WroteMarker: // the run left the marker alone, so does the rollback
+	case m.HadMarker:
 		rp.Marker = []byte(m.PreviousMarker)
-	} else {
+	default:
 		rp.RemoveMarker = true
 	}
 	for i := len(m.CreatedDirs) - 1; i >= 0; i-- {

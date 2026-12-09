@@ -1,0 +1,240 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/remote/remotetest"
+	"github.com/rasalas/hoist/internal/secret"
+)
+
+// fakeServer routes every connection to mem for the duration of the test.
+func fakeServer(t *testing.T, files map[string]string) *remotetest.Mem {
+	t.Helper()
+	mem := remotetest.NewMem(files)
+	old := dialRemote
+	dialRemote = func(context.Context, remote.Options) (remote.Client, error) { return mem, nil }
+	t.Cleanup(func() { dialRemote = old })
+	return mem
+}
+
+// atBase is the server as it looked at the project's base commit.
+func atBase() map[string]string {
+	return map[string]string{"/www/index.php": "v1", "/www/old.php": "x"}
+}
+
+func mustGet(t *testing.T, m *remotetest.Mem, p string) string {
+	t.Helper()
+	s, ok := m.Get(p)
+	if !ok {
+		t.Fatalf("%s missing on the server; have %v", p, m.Paths())
+	}
+	return s
+}
+
+func TestPushWritesMarkerThatBecomesTheBase(t *testing.T) {
+	dir := project(t, "staging")
+	mem := fakeServer(t, atBase())
+	out, errOut, code := run(t, dir, "push", "--yes", "--delete")
+	if code != 0 {
+		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
+	}
+	if got := mustGet(t, mem, "/www/index.php"); got != "v2" {
+		t.Errorf("index.php = %q", got)
+	}
+	if _, ok := mem.Get("/www/old.php"); ok {
+		t.Error("old.php should be deleted")
+	}
+	m, err := deploy.ParseMarker([]byte(mustGet(t, mem, "/www/.hoist/deployed.json")))
+	if err != nil || m.Target != "web" || m.Backup == "" {
+		t.Fatalf("marker %+v, %v", m, err)
+	}
+	if !strings.Contains(mustGet(t, mem, "/www/.hoist/.htaccess"), "Deny from all") {
+		t.Error(".htaccess should deny access")
+	}
+	for _, p := range mem.Paths() {
+		if strings.Contains(p, ".hoist-") {
+			t.Errorf("leftover temp file %s", p)
+		}
+	}
+
+	out, errOut, code = run(t, dir, "status")
+	if code != 0 || !strings.Contains(out, "deployed:") || !strings.Contains(out, "Nothing to hoist") {
+		t.Errorf("status after push: code %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+func TestSinceRemoteWithoutMarkerStops(t *testing.T) {
+	dir := project(t, "staging")
+	fakeServer(t, atBase())
+	_, errOut, code := run(t, dir, "push", "--yes", "--since", "remote")
+	if code != exitUsage || !strings.Contains(errOut, "--since") {
+		t.Errorf("code %d, stderr:\n%s", code, errOut)
+	}
+}
+
+func TestDriftStopsPushUnlessForced(t *testing.T) {
+	dir := project(t, "staging")
+	files := atBase()
+	files["/www/index.php"] = "hotfix on the server"
+	mem := fakeServer(t, files)
+	out, errOut, code := run(t, dir, "push", "--yes", "--show-diff")
+	if code != exitDrift {
+		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
+	}
+	all := out + errOut
+	if !strings.Contains(all, "index.php") || !strings.Contains(all, "+hotfix on the server") {
+		t.Errorf("drift report should name the file and show the diff:\n%s", all)
+	}
+	if got := mustGet(t, mem, "/www/index.php"); got != "hotfix on the server" {
+		t.Error("a blocked push must not touch the server")
+	}
+	if _, ok := mem.Get("/www/.hoist/deployed.json"); ok {
+		t.Error("no marker after a blocked push")
+	}
+	if _, _, code = run(t, dir, "push", "--yes", "--force"); code != 0 {
+		t.Fatalf("--force: code %d", code)
+	}
+	if got := mustGet(t, mem, "/www/index.php"); got != "v2" {
+		t.Errorf("--force should overwrite, got %q", got)
+	}
+}
+
+func TestPushJSON(t *testing.T) {
+	dir := project(t, "staging")
+	fakeServer(t, atBase())
+	out, errOut, code := run(t, dir, "push", "--yes", "--json")
+	if code != 0 {
+		t.Fatalf("code %d\n%s", code, errOut)
+	}
+	var doc struct {
+		Schema    int    `json:"schema"`
+		Command   string `json:"command"`
+		Result    string `json:"result"`
+		ExitCode  int    `json:"exit_code"`
+		Backup    string `json:"backup"`
+		MarkerSet bool   `json:"marker_written"`
+		Base      struct {
+			Mode string `json:"mode"`
+		} `json:"base"`
+		Files []struct {
+			Path, Op, Status string
+		} `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("stdout is not one JSON document: %v\n%s", err, out)
+	}
+	if doc.Schema != 1 || doc.Command != "push" || doc.Result != "complete" || doc.ExitCode != 0 || !doc.MarkerSet || doc.Backup == "" {
+		t.Errorf("unexpected JSON: %+v", doc)
+	}
+	if doc.Base.Mode != "merge-base" || len(doc.Files) != 1 || doc.Files[0].Path != "index.php" || doc.Files[0].Status != "done" {
+		t.Errorf("unexpected JSON files/base: %+v", doc)
+	}
+}
+
+func TestRollbackRestoresThePreviousState(t *testing.T) {
+	dir := project(t, "staging")
+	mem := fakeServer(t, atBase())
+	if _, errOut, code := run(t, dir, "push", "--yes", "--delete"); code != 0 {
+		t.Fatalf("push: %d %s", code, errOut)
+	}
+	out, errOut, code := run(t, dir, "rollback", "--yes")
+	if code != 0 {
+		t.Fatalf("rollback: code %d\n%s\n%s", code, out, errOut)
+	}
+	if got := mustGet(t, mem, "/www/index.php"); got != "v1" {
+		t.Errorf("index.php = %q", got)
+	}
+	if got := mustGet(t, mem, "/www/old.php"); got != "x" {
+		t.Errorf("old.php = %q", got)
+	}
+	if _, ok := mem.Get("/www/.hoist/deployed.json"); ok {
+		t.Error("the marker did not exist before the push and should be gone")
+	}
+	_, errOut, code = run(t, dir, "rollback", "--yes")
+	if code != exitUsage {
+		t.Errorf("a second rollback has nothing left to undo: code %d %s", code, errOut)
+	}
+	out, _, _ = run(t, dir, "rollback", "--list")
+	if !strings.Contains(out, "rolled back by") || !strings.Contains(out, "rollback") {
+		t.Errorf("list:\n%s", out)
+	}
+}
+
+func TestRollbackRefusesWhenSomeoneDeployedSince(t *testing.T) {
+	dir := project(t, "staging")
+	mem := fakeServer(t, atBase())
+	if _, _, code := run(t, dir, "push", "--yes"); code != 0 {
+		t.Fatal(code)
+	}
+	backups, _ := filepath.Glob(filepath.Join(dir, ".hoist/backups/*-web"))
+	if len(backups) != 1 {
+		t.Fatalf("backups: %v", backups)
+	}
+	mem.Files["/www/.hoist/deployed.json"] = []byte(`{"schema":1,"commit":"` + strings.Repeat("a", 40) + `"}`)
+	_, errOut, code := run(t, dir, "rollback", "--yes")
+	if code != exitDrift || !strings.Contains(errOut, "deploy marker") {
+		t.Errorf("code %d: %s", code, errOut)
+	}
+}
+
+func TestSinceDateResolvesACommit(t *testing.T) {
+	dir := project(t, "")
+	out, errOut, code := run(t, dir, "status", "--offline", "--since-date", "2090-01-01")
+	if code != 0 || !strings.Contains(out, "HEAD") {
+		t.Errorf("code %d\n%s\n%s", code, out, errOut)
+	}
+	_, errOut, code = run(t, dir, "status", "--offline", "--since-date", "1990-01-01")
+	if code != exitUsage {
+		t.Errorf("no commit before 1990: code %d %s", code, errOut)
+	}
+}
+
+type scriptedPrompter struct{ asked []string }
+
+func (p *scriptedPrompter) PromptSecret(req secret.Request, checked []secret.Check, canStore bool) (string, bool, error) {
+	p.asked = append(p.asked, req.Key)
+	return "typed-again", false, nil
+}
+
+func TestRejectedPasswordIsAskedOnce(t *testing.T) {
+	t.Setenv("HOIST_TEST_PW", "stale")
+	var got []string
+	old := dialRemote
+	dialRemote = func(_ context.Context, o remote.Options) (remote.Client, error) {
+		pw, err := o.Password()
+		if err != nil {
+			return nil, err
+		}
+		got = append(got, pw)
+		if pw != "typed-again" {
+			return nil, &remote.AuthError{Err: errors.New("530 Login incorrect")}
+		}
+		return remotetest.NewMem(nil), nil
+	}
+	t.Cleanup(func() { dialRemote = old })
+
+	p := &scriptedPrompter{}
+	tg := &config.Target{Name: "web", Protocol: "ftp", Host: "h.example.invalid", User: "u", Password: "env:HOIST_TEST_PW"}
+	c := &connector{target: tg, prompter: p, warn: func(string) {}}
+	if _, err := c.dial(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "stale,typed-again" || len(p.asked) != 1 {
+		t.Errorf("passwords tried %v, prompts %v", got, p.asked)
+	}
+
+	// Without anyone to ask, the rejection is final.
+	got = nil
+	c = &connector{target: tg, warn: func(string) {}}
+	if _, err := c.dial(context.Background()); err == nil || len(got) != 1 {
+		t.Errorf("non-interactive: err %v, tries %v", err, got)
+	}
+}

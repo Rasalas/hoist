@@ -57,10 +57,12 @@ func init() {
 
 // Exit codes.
 const (
-	exitOK      = 0
-	exitFailure = 1   // transfer, connection or auth errors
-	exitUsage   = 2   // config, git range or missing confirmation
-	exitAbort   = 130 // user aborted
+	exitOK           = 0
+	exitFailure      = 1   // transfer, connection or auth errors; the server is unchanged or fully restored
+	exitUsage        = 2   // config, git range or missing confirmation
+	exitDrift        = 3   // server files differ from what hoist expected (push/rollback stopped, verify mismatch)
+	exitInconsistent = 4   // a late failure could not be undone; the server holds a mix of old and new files
+	exitAbort        = 130 // user aborted
 )
 
 type exitError struct {

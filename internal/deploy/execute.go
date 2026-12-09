@@ -126,6 +126,10 @@ func Execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Out
 	if job.Manifest != nil {
 		job.Manifest.State = map[OutcomeState]string{Complete: StateDeployed, MarkerFailed: StateDeployed, Unchanged: StateUnchanged,
 			Restored: StateRestored, Inconsistent: StateInconsistent}[out.State]
+		job.Manifest.WroteMarker = out.State == Complete && (job.Marker != nil || job.RemoveMarker)
+		if job.Manifest.WroteMarker && job.Marker != nil {
+			job.Manifest.WrittenMarker = job.Marker
+		}
 		r.fillNewSums()
 		if err := SaveManifest(job.BackupDir, job.Manifest); err != nil {
 			out.Warnings = append(out.Warnings, "could not update the backup manifest: "+err.Error())

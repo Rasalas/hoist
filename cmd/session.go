@@ -20,7 +20,7 @@ type session struct {
 	target  *config.Target
 }
 
-func loadSession() (*session, error) {
+func loadProject() (*config.Project, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, err
@@ -31,6 +31,14 @@ func loadSession() (*session, error) {
 	}
 	if err != nil {
 		return nil, usageErr(err)
+	}
+	return p, nil
+}
+
+func loadSession() (*session, error) {
+	p, err := loadProject()
+	if err != nil {
+		return nil, err
 	}
 	t, err := p.Target(flags.target)
 	if err != nil {
@@ -69,7 +77,11 @@ type connector struct {
 	resolver *secret.Resolver
 	saves    []func(context.Context) error
 	sources  []string
+	retried  bool
 }
+
+// dialRemote is swapped in tests for an in-memory server.
+var dialRemote = remote.Dial
 
 func newConnector(t *config.Target, trustNew bool) *connector {
 	c := &connector{target: t, warn: term.Warn, trustNew: trustNew}
@@ -102,17 +114,22 @@ func (c *connector) AuthSource() string {
 	return c.sources[0]
 }
 
+// dial connects. When the server rejects a password and someone can be
+// asked, it asks once more. Later calls reuse the secrets of the first.
 func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 	t := c.target
-	c.resolver = secret.NewResolver(c.prompter, c.warn)
+	if c.resolver == nil {
+		c.resolver = secret.NewResolver(c.prompter, c.warn)
+	}
 	id := t.User + "@" + t.Host + ":" + strconv.Itoa(t.EffectivePort())
+	pwKey := "password:" + id
 	hk := remote.DefaultHostKeys()
 	hk.TrustNew = c.trustNew
 	hk.Confirm = c.confirmHK
 	opts := remote.Options{
 		Target: t,
 		Password: c.secretFunc(secret.Request{
-			Key: "password:" + id, Label: "Password for " + t.Protocol + "://" + id,
+			Key: pwKey, Label: "Password for " + t.Protocol + "://" + id,
 			Ref: t.Password, Plain: t.PlainPassword, StoreRef: config.DefaultKeychainRef(t),
 		}),
 		HostKeys: hk,
@@ -124,7 +141,16 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 			Ref: t.Passphrase, Plain: t.PlainPassphrase, StoreRef: config.DefaultKeychainRef(t) + "#passphrase",
 		})
 	}
-	client, err := remote.Dial(ctx, opts)
+	used := len(c.sources)
+	client, err := dialRemote(ctx, opts)
+	var ae *remote.AuthError
+	if err != nil && errors.As(err, &ae) && c.prompter != nil && !c.retried && len(c.sources) > used {
+		c.retried = true
+		c.saves = nil
+		c.resolver.Reject(pwKey, "rejected the password from "+c.sources[len(c.sources)-1])
+		c.sources = c.sources[:used]
+		client, err = dialRemote(ctx, opts)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("connect to %s: %w", t.Host, err)
 	}

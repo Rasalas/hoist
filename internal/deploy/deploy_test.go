@@ -1,19 +1,13 @@
 package deploy
 
 import (
-	"context"
-	"errors"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/gitdiff"
-	"github.com/rasalas/hoist/internal/remote"
 )
 
 func writeFiles(t *testing.T, root string, files map[string]string) {
@@ -215,96 +209,5 @@ func TestIncludeWalkSkipsUnrelatedIgnoredDirs(t *testing.T) {
 		if got := m.enter(filepath.Join(root, c.dir)); got != c.enter {
 			t.Errorf("include %q, dir %q: enter = %v", c.pattern, c.dir, got)
 		}
-	}
-}
-
-// memClient is an in-memory remote.Client.
-type memClient struct {
-	files   map[string]string
-	dirs    map[string]bool
-	failOn  string
-	removed []string
-}
-
-func (m *memClient) List(string) ([]remote.Entry, error) { return nil, nil }
-func (m *memClient) Stat(string) (remote.Entry, error)   { return remote.Entry{}, nil }
-func (m *memClient) MkdirAll(dir string) error           { m.dirs[dir] = true; return nil }
-func (m *memClient) Upload(r io.Reader, p string, temp bool) error {
-	if p == m.failOn {
-		return errors.New("permission denied")
-	}
-	b, err := io.ReadAll(r)
-	m.files[p] = string(b)
-	return err
-}
-func (m *memClient) Download(string, io.Writer, int64) error { return nil }
-func (m *memClient) Remove(p string) error {
-	if p == m.failOn {
-		return &fs.PathError{Op: "remove", Path: p, Err: fs.ErrNotExist}
-	}
-	m.removed = append(m.removed, p)
-	return nil
-}
-func (m *memClient) Rename(string, string) error { return nil }
-func (m *memClient) RemoveDir(string) error      { return nil }
-func (m *memClient) Close() error                { return nil }
-func (m *memClient) Security() string            { return "mem" }
-func (m *memClient) Plaintext() bool             { return false }
-
-func TestRunReportsPerItemAndContinuesAfterFailure(t *testing.T) {
-	root := t.TempDir()
-	writeFiles(t, root, map[string]string{"a.php": "aaa", "b.php": "bb", "c.php": "c"})
-	items := []Item{
-		{Op: Upload, Rel: "a.php", Local: filepath.Join(root, "a.php"), Remote: "/w/x/a.php", Size: 3},
-		{Op: Upload, Rel: "b.php", Local: filepath.Join(root, "b.php"), Remote: "/w/b.php", Size: 2},
-		{Op: Upload, Rel: "c.php", Local: filepath.Join(root, "c.php"), Remote: "/w/c.php", Size: 1},
-		{Op: Delete, Rel: "d.php", Remote: "/w/d.php"},
-	}
-	mc := &memClient{files: map[string]string{}, dirs: map[string]bool{}, failOn: "/w/b.php"}
-	var progress []int64
-	rs := Run(context.Background(), mc, items, true, func(e Event) {
-		if e.Index == 0 && e.Status == Running && e.Bytes > 0 {
-			progress = append(progress, e.Bytes)
-		}
-	})
-	s := Summarize(rs)
-	if s.Uploaded != 2 || s.Deleted != 1 || s.Failed != 1 || s.OK() || s.Bytes != 4 {
-		t.Errorf("summary = %+v", s)
-	}
-	if mc.files["/w/x/a.php"] != "aaa" || !mc.dirs["/w/x"] || !reflect.DeepEqual(mc.removed, []string{"/w/d.php"}) {
-		t.Errorf("client state = %+v", mc)
-	}
-	if rs[1].Err == nil || !strings.Contains(rs[1].Err.Error(), "permission denied") {
-		t.Errorf("failure not reported: %+v", rs[1])
-	}
-	if len(progress) == 0 || progress[len(progress)-1] != 3 {
-		t.Errorf("progress = %v", progress)
-	}
-}
-
-func TestRunStopsAfterCancel(t *testing.T) {
-	root := t.TempDir()
-	writeFiles(t, root, map[string]string{"a": "a", "b": "b"})
-	ctx, cancel := context.WithCancel(context.Background())
-	mc := &memClient{files: map[string]string{}, dirs: map[string]bool{}}
-	items := []Item{
-		{Op: Upload, Local: filepath.Join(root, "a"), Remote: "a"},
-		{Op: Upload, Local: filepath.Join(root, "b"), Remote: "b"},
-	}
-	rs := Run(ctx, mc, items, false, func(e Event) {
-		if e.Index == 0 && e.Status == Done {
-			cancel()
-		}
-	})
-	if rs[0].Status != Done || rs[1].Status != Skipped || Summarize(rs).OK() {
-		t.Errorf("results = %+v", rs)
-	}
-}
-
-func TestDeleteOfMissingFileSucceeds(t *testing.T) {
-	mc := &memClient{files: map[string]string{}, dirs: map[string]bool{}, failOn: "/w/gone.php"}
-	rs := Run(context.Background(), mc, []Item{{Op: Delete, Remote: "/w/gone.php"}}, false, nil)
-	if rs[0].Status != Done {
-		t.Fatalf("result = %+v", rs[0])
 	}
 }

@@ -35,3 +35,16 @@ func TestTruncate(t *testing.T) {
 		t.Errorf("MiddleTruncate = %q", got)
 	}
 }
+
+func TestParseSize(t *testing.T) {
+	for in, want := range map[string]int64{"5242880": 5 << 20, "5MiB": 5 << 20, "5M": 5 << 20, "5 MB": 5 << 20, "512k": 512 << 10, "1.5G": 3 << 29, "100B": 100} {
+		if got, err := ParseSize(in); err != nil || got != want {
+			t.Errorf("ParseSize(%q) = %d, %v; want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "five", "-1M", "5X"} {
+		if _, err := ParseSize(in); err == nil {
+			t.Errorf("ParseSize(%q) should fail", in)
+		}
+	}
+}

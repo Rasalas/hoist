@@ -19,6 +19,9 @@ func TestJoinAndRel(t *testing.T) {
 	if got := Join("", "a/b.php"); got != "a/b.php" {
 		t.Errorf("Join empty root = %q", got)
 	}
+	if got := Join("httpdocs", "/etc/app.ini"); got != "/etc/app.ini" {
+		t.Errorf("Join absolute rel = %q", got)
+	}
 	for _, c := range []struct {
 		root, p, want string
 		ok            bool

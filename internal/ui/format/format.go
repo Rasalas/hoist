@@ -3,6 +3,7 @@ package format
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,6 +26,24 @@ func Size(n int64) string {
 		}
 	}
 	return ""
+}
+
+// ParseSize reads "5242880", "512K", "5M", "5MB", "5MiB" or "1G"; units are powers of 1024.
+func ParseSize(s string) (int64, error) {
+	t := strings.ToUpper(strings.TrimSpace(s))
+	t = strings.TrimSuffix(strings.TrimSuffix(t, "B"), "I")
+	mult := int64(1)
+	if t != "" {
+		if i := strings.IndexByte("KMGT", t[len(t)-1]); i >= 0 {
+			mult = int64(1) << (10 * (i + 1))
+			t = strings.TrimSpace(t[:len(t)-1])
+		}
+	}
+	n, err := strconv.ParseFloat(t, 64)
+	if err != nil || n < 0 {
+		return 0, fmt.Errorf("invalid size %q (examples: 5MiB, 512K, 1048576)", s)
+	}
+	return int64(n * float64(mult)), nil
 }
 
 // Duration renders "0.2s", "12s", "1m05s".

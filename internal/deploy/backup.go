@@ -24,6 +24,7 @@ const ManifestSchema = 1
 const (
 	KindDeploy   = "deploy"
 	KindRollback = "rollback"
+	KindEdit     = "edit" // hoist edit of one server file
 )
 
 // Manifest states.
@@ -164,7 +165,7 @@ func (b Backups) List(target string) ([]*Manifest, error) {
 	return out, nil
 }
 
-// Latest returns the newest deploy of target that completed and was not rolled back.
+// Latest returns the newest deploy or edit of target that completed and was not rolled back.
 func (b Backups) Latest(target string) (*Manifest, error) {
 	all, err := b.List(target)
 	if err != nil {
@@ -172,7 +173,7 @@ func (b Backups) Latest(target string) (*Manifest, error) {
 	}
 	for i := len(all) - 1; i >= 0; i-- {
 		m := all[i]
-		if m.Kind == KindDeploy && m.State == StateDeployed && m.RolledBackBy == "" {
+		if m.Kind != KindRollback && m.State == StateDeployed && m.RolledBackBy == "" {
 			return m, nil
 		}
 	}

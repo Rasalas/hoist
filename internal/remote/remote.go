@@ -85,9 +85,10 @@ func Dial(ctx context.Context, o Options) (Client, error) {
 	}
 }
 
-// Join maps a slash-separated path below the remote root.
+// Join maps a slash-separated path below the remote root. An absolute rel
+// (a file outside the root, e.g. from hoist edit) is kept as it is.
 func Join(root, rel string) string {
-	if root == "" {
+	if root == "" || strings.HasPrefix(rel, "/") {
 		return path.Clean(rel)
 	}
 	return path.Join(root, rel)

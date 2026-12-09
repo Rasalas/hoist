@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -290,6 +291,12 @@ func (r *Repo) Changes(rg Range, uncommitted bool) ([]Change, error) {
 	}
 	sort.SliceStable(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path })
 	return changes, nil
+}
+
+// Tracked reports whether git tracks the file at the absolute path file.
+func Tracked(file string) bool {
+	_, err := git(filepath.Dir(file), "ls-files", "--error-unmatch", "--", filepath.Base(file))
+	return err == nil
 }
 
 // Untracked lists untracked files that are not ignored by git.

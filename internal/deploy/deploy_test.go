@@ -227,6 +227,7 @@ type memClient struct {
 }
 
 func (m *memClient) List(string) ([]remote.Entry, error) { return nil, nil }
+func (m *memClient) Stat(string) (remote.Entry, error)   { return remote.Entry{}, nil }
 func (m *memClient) MkdirAll(dir string) error           { m.dirs[dir] = true; return nil }
 func (m *memClient) Upload(r io.Reader, p string, temp bool) error {
 	if p == m.failOn {

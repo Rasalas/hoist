@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path"
@@ -166,6 +167,19 @@ func (c *sftpClient) List(dir string) ([]Entry, error) {
 		out = append(out, e)
 	}
 	return out, nil
+}
+
+func (c *sftpClient) Stat(p string) (Entry, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fi, err := c.sftp.Stat(p)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Entry{}, &fs.PathError{Op: "stat", Path: p, Err: fs.ErrNotExist}
+		}
+		return Entry{}, err
+	}
+	return Entry{Name: path.Base(p), Path: p, Size: fi.Size(), ModTime: fi.ModTime(), IsDir: fi.IsDir(), Mode: fi.Mode()}, nil
 }
 
 func (c *sftpClient) MkdirAll(dir string) error {

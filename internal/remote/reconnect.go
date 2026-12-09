@@ -16,7 +16,7 @@ import (
 // Redial opens a fresh session with the credentials of the first one.
 type Redial func(ctx context.Context) (Client, error)
 
-// Reconnecting wraps c so that read-only calls (List, Download) redial once
+// Reconnecting wraps c so that read-only calls (List, Stat, Download) redial once
 // when the server dropped an idle session. Writes are never retried.
 func Reconnecting(c Client, redial Redial) Client {
 	return &reconnecting{Client: c, redial: redial}
@@ -59,6 +59,18 @@ func (r *reconnecting) List(dir string) ([]Entry, error) {
 		return nil, err
 	}
 	return c.List(dir)
+}
+
+func (r *reconnecting) Stat(p string) (Entry, error) {
+	c := r.current()
+	e, err := c.Stat(p)
+	if err == nil || !IsConnLost(err) {
+		return e, err
+	}
+	if c, err = r.reconnect(c); err != nil {
+		return Entry{}, err
+	}
+	return c.Stat(p)
 }
 
 func (r *reconnecting) Download(p string, w io.Writer, limit int64) error {

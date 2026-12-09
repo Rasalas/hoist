@@ -32,6 +32,8 @@ type Entry struct {
 // Client is a connected session. Implementations are not safe for concurrent use.
 type Client interface {
 	List(dir string) ([]Entry, error)
+	// Stat describes one file; a missing file yields an error matching fs.ErrNotExist.
+	Stat(p string) (Entry, error)
 	MkdirAll(dir string) error
 	// Upload writes r to remotePath. With temp set it writes a temporary file
 	// next to it and renames it into place.

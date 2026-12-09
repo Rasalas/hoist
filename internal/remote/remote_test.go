@@ -109,6 +109,7 @@ type remotetestless struct{}
 
 func (remotetestless) List(string) ([]Entry, error)            { return nil, nil }
 func (remotetestless) MkdirAll(string) error                   { return nil }
+func (remotetestless) Stat(string) (Entry, error)              { return Entry{}, nil }
 func (remotetestless) Upload(io.Reader, string, bool) error    { return nil }
 func (remotetestless) Download(string, io.Writer, int64) error { return nil }
 func (remotetestless) Remove(string) error                     { return nil }

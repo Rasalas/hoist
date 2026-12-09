@@ -91,6 +91,19 @@ func (m *Mem) List(dir string) ([]remote.Entry, error) {
 	return out, nil
 }
 
+func (m *Mem) Stat(p string) (remote.Entry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p = clean(p)
+	if b, ok := m.Files[p]; ok {
+		return remote.Entry{Name: path.Base(p), Path: p, Size: int64(len(b))}, nil
+	}
+	if m.Dirs[p] {
+		return remote.Entry{Name: path.Base(p), Path: p, IsDir: true}, nil
+	}
+	return remote.Entry{}, &fs.PathError{Op: "stat", Path: p, Err: fs.ErrNotExist}
+}
+
 func (m *Mem) MkdirAll(dir string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -140,6 +140,48 @@ func exercise(t *testing.T, c Client) {
 	if _, err := c.List("www"); err != nil {
 		t.Fatalf("List after partial download: %v", err)
 	}
+
+	// Dotfiles and spaces: listings must show them, Stat must find them.
+	sp := dir + "/sub dir"
+	if err := c.MkdirAll(sp); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Upload(strings.NewReader("deny"), sp+"/.htaccess", false); err != nil {
+		t.Fatal(err)
+	}
+	entries, err = c.List(sp)
+	if err != nil || len(entries) != 1 || entries[0].Name != ".htaccess" {
+		t.Fatalf("List with space and dotfile = %+v, %v", entries, err)
+	}
+	if e, err := c.Stat(sp + "/.htaccess"); err != nil || e.Size != 4 {
+		t.Fatalf("Stat = %+v, %v", e, err)
+	}
+	if _, err := c.Stat(sp + "/missing"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Stat missing = %v", err)
+	}
+	if _, err := c.List(dir + "/no-such-dir"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("List missing dir = %v", err)
+	}
+	// Rename replaces an existing file; RemoveDir removes empty folders only.
+	if err := c.Upload(strings.NewReader("new"), sp+"/.x.hoist-1.tmp", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rename(sp+"/.x.hoist-1.tmp", sp+"/.htaccess"); err != nil {
+		t.Fatalf("Rename over existing: %v", err)
+	}
+	buf.Reset()
+	if err := c.Download(sp+"/.htaccess", &buf, 0); err != nil || buf.String() != "new" {
+		t.Fatalf("after rename = %q, %v", buf.String(), err)
+	}
+	if err := c.RemoveDir(sp); err == nil {
+		t.Fatal("RemoveDir of a non-empty folder must fail")
+	}
+	if err := c.Remove(sp + "/.htaccess"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RemoveDir(sp); err != nil {
+		t.Fatalf("RemoveDir: %v", err)
+	}
 }
 
 func TestSFTPPassword(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -169,10 +170,16 @@ func (m *memClient) Upload(r io.Reader, p string, temp bool) error {
 	return err
 }
 func (m *memClient) Download(string, io.Writer, int64) error { return nil }
-func (m *memClient) Remove(p string) error                   { m.removed = append(m.removed, p); return nil }
-func (m *memClient) Close() error                            { return nil }
-func (m *memClient) Security() string                        { return "mem" }
-func (m *memClient) Plaintext() bool                         { return false }
+func (m *memClient) Remove(p string) error {
+	if p == m.failOn {
+		return &fs.PathError{Op: "remove", Path: p, Err: fs.ErrNotExist}
+	}
+	m.removed = append(m.removed, p)
+	return nil
+}
+func (m *memClient) Close() error     { return nil }
+func (m *memClient) Security() string { return "mem" }
+func (m *memClient) Plaintext() bool  { return false }
 
 func TestRunReportsPerItemAndContinuesAfterFailure(t *testing.T) {
 	root := t.TempDir()
@@ -221,5 +228,13 @@ func TestRunStopsAfterCancel(t *testing.T) {
 	})
 	if rs[0].Status != Done || rs[1].Status != Skipped || Summarize(rs).OK() {
 		t.Errorf("results = %+v", rs)
+	}
+}
+
+func TestDeleteOfMissingFileSucceeds(t *testing.T) {
+	mc := &memClient{files: map[string]string{}, dirs: map[string]bool{}, failOn: "/w/gone.php"}
+	rs := Run(context.Background(), mc, []Item{{Op: Delete, Remote: "/w/gone.php"}}, false, nil)
+	if rs[0].Status != Done {
+		t.Fatalf("result = %+v", rs[0])
 	}
 }

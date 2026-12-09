@@ -1,46 +1,98 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
+	"github.com/mattn/go-isatty"
 	"github.com/rasalas/hoist/internal/term"
 	"github.com/spf13/cobra"
 )
 
-var rootCmd = &cobra.Command{
-	Use:           "hoist",
-	Short:         "A brief description of your tool",
-	Long:          "A longer description of what your tool does.",
-	RunE:          run,
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	Version:       "0.0.1-dev",
+// Version is set at build time by goreleaser.
+var Version = "0.1.0-dev"
+
+var flags struct {
+	target string
+	config string
+	plain  bool
 }
 
-// Execute runs the root command.
-func Execute() {
-	if err := rootCmd.Execute(); err != nil {
-		if exitErr, ok := err.(*exitError); ok {
-			os.Exit(exitErr.code)
-		}
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(2)
-	}
+// ui describes how to talk to the user for this run.
+var ui struct {
+	styled      bool // stdout is a terminal and --plain is off
+	interactive bool // styled and stdin is a terminal: TUIs and prompts allowed
+	stdinTTY    bool
 }
+
+var rootCmd = &cobra.Command{
+	Use:   "hoist",
+	Short: "Deploy git changes to FTP, FTPS and SFTP servers",
+	Long: `hoist uploads the files that changed in git to a web server you can only
+reach over FTP, FTPS or SFTP. It reads hoist.toml or an existing
+.vscode/sftp.json, shows what will change, asks before touching the server,
+and can browse the remote side.`,
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	Version:       Version,
+	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		outTTY := isatty.IsTerminal(os.Stdout.Fd())
+		ui.stdinTTY = isatty.IsTerminal(os.Stdin.Fd())
+		ui.styled = outTTY && !flags.plain && os.Getenv("TERM") != "dumb"
+		ui.interactive = ui.styled && ui.stdinTTY
+		term.Setup(!ui.styled)
+	},
+}
+
+func init() {
+	pf := rootCmd.PersistentFlags()
+	pf.StringVarP(&flags.target, "target", "t", "", "target name from the config (default: the default or only target)")
+	pf.StringVarP(&flags.config, "config", "c", "", "config file (default: hoist.toml or .vscode/sftp.json, searched upward)")
+	pf.BoolVar(&flags.plain, "plain", false, "plain output without colors or TUI")
+}
+
+// Exit codes.
+const (
+	exitOK      = 0
+	exitFailure = 1   // transfer, connection or auth errors
+	exitUsage   = 2   // config, git range or missing confirmation
+	exitAbort   = 130 // user aborted
+)
 
 type exitError struct {
 	code int
+	err  error // nil when the message was already printed
 }
 
 func (e *exitError) Error() string {
-	return fmt.Sprintf("exit %d", e.code)
+	if e.err == nil {
+		return fmt.Sprintf("exit %d", e.code)
+	}
+	return e.err.Error()
 }
 
-func run(cmd *cobra.Command, args []string) error {
-	term.Header("hoist")
-	term.Info("Hello! Replace this with your tool's logic.")
-	term.Pass("Setup complete")
-	fmt.Fprintln(term.W)
-	return nil
+func (e *exitError) Unwrap() error { return e.err }
+
+func usageErr(err error) error        { return &exitError{code: exitUsage, err: err} }
+func failure(err error) error         { return &exitError{code: exitFailure, err: err} }
+func silentExit(code int) error       { return &exitError{code: code} }
+func usagef(f string, a ...any) error { return usageErr(fmt.Errorf(f, a...)) }
+
+// Execute runs the root command.
+func Execute() {
+	err := rootCmd.Execute()
+	if err == nil {
+		return
+	}
+	code := exitFailure
+	var ee *exitError
+	if errors.As(err, &ee) {
+		code = ee.code
+		if ee.err == nil {
+			os.Exit(code)
+		}
+	}
+	term.Fail(err.Error())
+	os.Exit(code)
 }

@@ -2,6 +2,8 @@ package deploy
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path"
 	"time"
@@ -83,7 +85,10 @@ func Run(ctx context.Context, c remote.Client, items []Item, temp bool, on func(
 		start := time.Now()
 		var err error
 		if it.Op == Delete {
-			err = c.Remove(it.Remote)
+			// Already gone is what we wanted.
+			if err = c.Remove(it.Remote); errors.Is(err, fs.ErrNotExist) {
+				err = nil
+			}
 		} else {
 			err = upload(c, it, temp, func(sent int64) {
 				on(Event{Index: i, Item: it, Status: Running, Bytes: sent})

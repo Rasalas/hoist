@@ -217,6 +217,7 @@ security add-generic-password -U -s hoist -a deploy@ssh.example.com -w
 - `ftps`: explicit TLS (`AUTH TLS`) is required; the certificate is verified unless `tls_verify = false`.
 - `ftp`: hoist still tries explicit TLS first. If the certificate does not verify, it continues over TLS without verification and warns. Only if the server refuses TLS does it fall back to plaintext, again with a warning. The password is requested only after TLS is up.
 - `ftps-implicit`: TLS from the first byte, usually port 990.
+- Listings must include dotfiles such as `.htaccess`. hoist uses MLSD when the server offers it and it shows them, otherwise `LIST -a`, otherwise plain `LIST` with a warning that dotfiles are missing. It decides once per connection (ADR 014).
 
 ### SFTP host keys
 
@@ -334,7 +335,7 @@ go test ./...                                  # unit tests, no network
 go test -tags integration -p 1 ./...           # also FTP/FTPS/SFTP against local Docker containers
 ```
 
-The integration tests start pure-ftpd (TLS required and plain) and an SFTP-only OpenSSH server from `testdata/servers/compose.yml` and tear them down afterwards (`HOIST_KEEP_SERVERS=1` keeps them). `-p 1` keeps the packages from starting the same containers at once. Tests never contact real servers.
+The integration tests start pure-ftpd (TLS required and plain), ProFTPD and vsftpd (TLS required) and an SFTP-only OpenSSH server from `testdata/servers/compose.yml` and tear them down afterwards (`HOIST_KEEP_SERVERS=1` keeps them). Every test that talks to a server runs against all of them. `-p 1` keeps the packages from starting the same containers at once. Tests never contact real servers.
 
 To try hoist by hand against the containers:
 

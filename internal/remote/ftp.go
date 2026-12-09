@@ -13,9 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
-	"github.com/jlaffaye/ftp"
 	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/ftp"
 )
 
 type ftpClient struct {
@@ -25,6 +26,10 @@ type ftpClient struct {
 	security  string
 	plaintext bool
 	made      map[string]bool
+	lister    lister
+	host      string
+	warn      func(string)
+	warned    bool
 }
 
 type tlsMode int
@@ -84,7 +89,8 @@ func dialFTP(ctx context.Context, o Options) (Client, error) {
 		return nil, &AuthError{Err: err}
 	}
 	home, _ := conn.CurrentDir()
-	return &ftpClient{conn: conn, home: home, security: security, plaintext: plain, made: map[string]bool{}}, nil
+	return &ftpClient{conn: conn, home: home, security: security, plaintext: plain, made: map[string]bool{},
+		lister: lister{mlsd: conn.HasFeature("MLST")}, host: t.Host, warn: o.Warn}, nil
 }
 
 // AuthError means the server rejected the credentials.
@@ -101,8 +107,7 @@ func tlsLabel(kind string, verified bool) string {
 }
 
 func ftpConnect(ctx context.Context, addr string, o Options, mode tlsMode, verify bool) (*ftp.ServerConn, error) {
-	// LIST -a: many servers hide dotfiles (.htaccess, hoist's temp files) otherwise.
-	opts := []ftp.DialOption{ftp.DialWithContext(ctx), ftp.DialWithTimeout(o.Timeout), ftp.DialWithForceListHidden(true)}
+	opts := []ftp.DialOption{ftp.DialWithContext(ctx), ftp.DialWithTimeout(o.Timeout)}
 	if mode != tlsNone {
 		cfg := &tls.Config{
 			ServerName:         o.Target.Host,
@@ -166,30 +171,40 @@ func (c *ftpClient) List(dir string) ([]Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Entry, 0, len(items))
-	for _, it := range items {
-		if it.Name == "." || it.Name == ".." || it.Name == "" {
-			continue
-		}
-		// Some LIST implementations return full paths.
-		name := path.Base(it.Name)
-		out = append(out, Entry{
-			Name:    name,
-			Path:    path.Join(dir, name),
-			Size:    int64(it.Size),
-			ModTime: it.Time,
-			IsDir:   it.Type == ftp.EntryTypeFolder,
-			IsLink:  it.Type == ftp.EntryTypeLink,
-		})
+	if c.lister.method == methodList && !c.warned {
+		c.warned = true
+		c.warn(c.host + " hides dotfiles from directory listings: files such as .htaccess are missing from listings, snapshots and verify --extra")
 	}
-	return out, nil
+	for i := range items {
+		// Some LIST implementations return full paths.
+		items[i].Name = path.Base(items[i].Name)
+		items[i].Path = path.Join(dir, items[i].Name)
+	}
+	return items, nil
 }
 
-// listDir runs "LIST -a" inside dir: servers split "LIST -a <path>" at
-// spaces, and many treat a missing folder as an empty one.
-func (c *ftpClient) listDir(dir string) ([]*ftp.Entry, error) {
+// ListMethod reports the listing command the connection settled on.
+func (c *ftpClient) ListMethod() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lister.method.String()
+}
+
+// listDir lists inside dir: servers split "LIST -a <path>" at spaces, and
+// many treat a missing folder as an empty one.
+func (c *ftpClient) listDir(dir string) ([]Entry, error) {
+	now := time.Now()
+	run := func(cmd string) ([]Entry, error) {
+		lines, err := c.conn.ListLines(cmd)
+		return parseListing(cmd, lines, now), err
+	}
 	if c.home == "" {
-		return c.conn.List(dir)
+		// No PWD: name the folder in the command and hope it has no spaces.
+		run = func(cmd string) ([]Entry, error) {
+			lines, err := c.conn.ListLines(cmd + " " + dir)
+			return parseListing(cmd, lines, now), err
+		}
+		return c.lister.list(run)
 	}
 	if err := c.conn.ChangeDir(dir); err != nil {
 		var te *textproto.Error
@@ -198,7 +213,7 @@ func (c *ftpClient) listDir(dir string) ([]*ftp.Entry, error) {
 		}
 		return nil, err
 	}
-	items, err := c.conn.List("")
+	items, err := c.lister.list(run)
 	if cerr := c.conn.ChangeDir(c.home); cerr != nil && err == nil {
 		err = fmt.Errorf("return to %s: %w", c.home, cerr)
 	}
@@ -214,10 +229,16 @@ func (c *ftpClient) Stat(p string) (Entry, error) {
 	}
 	var te *textproto.Error
 	if errors.As(err, &te) && te.Code == ftp.StatusNotImplemented {
-		// No MLST: SIZE answers for regular files only.
+		// No MLST: SIZE answers for regular files only, CWD tells folders apart.
 		var n int64
 		if n, err = c.conn.FileSize(p); err == nil {
 			return Entry{Name: path.Base(p), Path: p, Size: n}, nil
+		}
+		if errors.As(err, &te) && te.Code == ftp.StatusFileUnavailable && c.home != "" && c.conn.ChangeDir(p) == nil {
+			if cerr := c.conn.ChangeDir(c.home); cerr != nil {
+				return Entry{}, fmt.Errorf("return to %s: %w", c.home, cerr)
+			}
+			return Entry{Name: path.Base(p), Path: p, IsDir: true}, nil
 		}
 	}
 	if errors.As(err, &te) && te.Code == ftp.StatusFileUnavailable {
@@ -292,10 +313,30 @@ func (c *ftpClient) Remove(remotePath string) error {
 	defer c.mu.Unlock()
 	err := c.conn.Delete(remotePath)
 	var te *textproto.Error
-	if errors.As(err, &te) && te.Code == ftp.StatusFileUnavailable && missingFile(te.Msg) {
-		return &fs.PathError{Op: "delete", Path: remotePath, Err: fs.ErrNotExist}
+	if errors.As(err, &te) && te.Code == ftp.StatusFileUnavailable {
+		// vsftpd answers "Delete operation failed." either way; ask again.
+		if missingFile(te.Msg) || c.missing(remotePath) {
+			return &fs.PathError{Op: "delete", Path: remotePath, Err: fs.ErrNotExist}
+		}
 	}
 	return err
+}
+
+// missing reports whether the server confirms that p does not exist.
+func (c *ftpClient) missing(p string) bool {
+	if _, err := c.conn.GetEntry(p); err == nil {
+		return false
+	}
+	_, err := c.conn.FileSize(p)
+	var te *textproto.Error
+	if err == nil || !errors.As(err, &te) || te.Code != ftp.StatusFileUnavailable {
+		return false
+	}
+	if c.home != "" && c.conn.ChangeDir(p) == nil {
+		_ = c.conn.ChangeDir(c.home)
+		return false
+	}
+	return true
 }
 
 // missingFile recognizes the usual "does not exist" texts of 550 replies.

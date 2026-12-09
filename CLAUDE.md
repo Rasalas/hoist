@@ -10,7 +10,8 @@ Go CLI/TUI that deploys git-changed files to web servers reachable only over FTP
 - `internal/gitdiff`, `internal/ignore` — ranges, blobs at a commit, ignore rules.
 - `internal/deploy` — plan (`Mapper`), deploy marker, `Inspect` (drift + backup copies), `Execute` (two-phase engine, restore), backups/rollback plans, `Verify`.
 - `cmd/plan.go` resolves the base, `cmd/run.go` wraps one inspect-and-execute run (`op`) shared by push and rollback, `cmd/jsonout.go` holds the `--json` schema.
-- `internal/remote` — FTP/FTPS (jlaffaye/ftp) and SFTP (pkg/sftp) behind `remote.Client`; `remotetest` has an in-memory server and a fault injector, `testservers` the Docker setup.
+- `internal/remote` — FTP/FTPS and SFTP (pkg/sftp) behind `remote.Client`; `ftplist.go` picks MLSD / `LIST -a` / `LIST` per connection (ADR 014); `remotetest` has an in-memory server and a fault injector, `testservers` the Docker setup.
+- `internal/ftp` — fork of jlaffaye/ftp v0.2.4; only `hoist.go` is ours. Keep the other files identical to upstream.
 - `internal/ui/theme` — every color, glyph and Lip Gloss style. `internal/ui/tui` — Bubble Tea screens.
 
 ## Conventions
@@ -35,13 +36,13 @@ Go CLI/TUI that deploys git-changed files to web servers reachable only over FTP
 
 ```bash
 go test ./...                                  # unit tests, no network
-go test -tags integration -p 1 ./...           # starts pure-ftpd (TLS + plain) and OpenSSH in Docker
+go test -tags integration -p 1 ./...           # starts pure-ftpd (TLS + plain), ProFTPD, vsftpd and OpenSSH in Docker
 HOIST_KEEP_SERVERS=1 go test -tags integration -p 1 ./...   # leave containers up
 docker compose -f testdata/servers/compose.yml down -v
 ```
 
-`-p 1` matters: each integration package starts and stops the same containers. The FTP test server is pure-ftpd because vsftpd 3.0.5 on Alpine segfaulted after TLS sessions. Test credentials: user `hoist`, password `hoistpw`, ports 2121 (FTPS required), 2122 (plain FTP), 2222 (SFTP only, no shell).
+`-p 1` matters: each integration package starts and stops the same containers. `testservers.All` lists every server; integration tests loop over it with `testservers.Each`. Test credentials: user `hoist`, password `hoistpw`, ports 2121 (pure-ftpd, FTPS required), 2122 (pure-ftpd, plain FTP), 2123 (ProFTPD, FTPS required), 2124 (vsftpd, FTPS required), 2222 (SFTP only, no shell). vsftpd runs under xinetd because its standalone listener segfaults on the second TLS session.
 
 To drive the TUI non-interactively, run it inside `tmux new-session -d -x 100 -y 30` and use `send-keys` / `capture-pane`.
 
-pure-ftpd hides dotfiles from MLSD/LIST unless asked, lists a missing directory as empty, and splits `LIST -a <path with spaces>`. The FTP client therefore changes into a directory and runs `LIST -a` there, and uses MLST or SIZE for single files.
+FTP servers differ in how they show dotfiles (table in ADR 014): pure-ftpd and vsftpd have no MLSD here and need `LIST -a`; ProFTPD's MLSD shows them, but its `LIST -a` lists only a file named `-a` when one exists. pure-ftpd lists a missing directory as empty and splits `LIST -a <path with spaces>`, so the client changes into a directory before listing, and uses MLST, SIZE or CWD for single paths. TLS data connections must resume the control session (vsftpd, ProFTPD), which needs `ServerName` set in the TLS config.

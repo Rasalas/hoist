@@ -35,8 +35,8 @@ type op struct {
 	kept      bool
 
 	// manifest fields
-	commit, baseCommit, rollsBack string
-	prevMarker                    []byte
+	commit, baseCommit, rollsBack, snapshot string
+	prevMarker                              []byte
 	// marker returns what to write after a run of n uploads (nil: leave it).
 	marker       func(uploads int, backupID string) []byte
 	removeMarker bool
@@ -117,7 +117,7 @@ func (o *op) execute(ctx context.Context, ups, dels []deploy.Item, clean bool, o
 	o.executed = true
 	t := o.sess.target
 	m := &deploy.Manifest{ID: o.backupID, Kind: o.kind, Target: t.Name, RemoteRoot: t.RemoteRoot, CreatedAt: time.Now().UTC().Truncate(time.Second),
-		Commit: o.commit, Base: o.baseCommit, RollsBack: o.rollsBack, HadMarker: o.prevMarker != nil, PreviousMarker: o.prevMarker}
+		Commit: o.commit, Base: o.baseCommit, RollsBack: o.rollsBack, Snapshot: o.snapshot, HadMarker: o.prevMarker != nil, PreviousMarker: o.prevMarker}
 	job := &deploy.Job{RemoteRoot: t.RemoteRoot, Uploads: ups, Deletes: dels, Temp: t.TempFile(), Inspection: o.insp,
 		BackupDir: o.backupDir, Manifest: m, RemoveMarker: o.removeMarker, RemoveDirs: o.removeDirs}
 	if o.marker != nil {

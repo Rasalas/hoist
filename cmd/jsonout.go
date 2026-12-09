@@ -121,6 +121,7 @@ type jsonRun struct {
 	ExitCode   int            `json:"exit_code"`
 	Backup     string         `json:"backup,omitempty"`
 	RollsBack  string         `json:"rolls_back,omitempty"`
+	Snapshot   string         `json:"snapshot,omitempty"` // hoist restore
 	MarkerSet  bool           `json:"marker_written"`
 	Drift      []jsonDrift    `json:"drift"`
 	Identical  []string       `json:"identical"` // already on the server, not uploaded

@@ -16,6 +16,7 @@ import (
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 	"github.com/rasalas/hoist/internal/remote/testservers"
+	"github.com/rasalas/hoist/internal/snapshot"
 )
 
 func TestMain(m *testing.M) { testservers.Main(m) }
@@ -205,6 +206,97 @@ func TestLiveEdit(t *testing.T) {
 		}
 		if b, _ := os.ReadFile(filepath.Join(kept[0], ".htaccess")); string(b) != "Deny from all\nmine\n" {
 			t.Errorf("kept copy %q", b)
+		}
+	})
+}
+
+func TestLiveBackupAndRestore(t *testing.T) {
+	testservers.Each(t, func(t *testing.T, s testservers.Server) {
+		dir, root := liveProject(t, s)
+		h := "--trust-host-key"
+		expect := func(code, want int, out, errOut string) {
+			t.Helper()
+			if code != want {
+				t.Fatalf("exit %d, want %d\nstdout:\n%s\nstderr:\n%s", code, want, out, errOut)
+			}
+		}
+		write(t, dir, ".htaccess", "Deny from all\n")
+		write(t, dir, "sub dir/grüße ä.txt", "hallo")
+		write(t, dir, "cache/x.html", "cached")
+		git(t, dir, "add", "-A")
+		git(t, dir, "commit", "-qm", "site")
+		out, errOut, code := run(t, dir, "push", "--yes", h, "--all")
+		expect(code, 0, out, errOut)
+
+		out, errOut, code = run(t, dir, "backup", h, "--exclude", "/cache/")
+		expect(code, 0, out, errOut)
+		other := liveClient(t, s, root)
+		if err := other.Upload(strings.NewReader("v1 changed"), root+"/index.php", false); err != nil {
+			t.Fatal(err)
+		}
+		out, errOut, code = run(t, dir, "backup", h, "--jobs", "3", "--exclude", "/cache/")
+		expect(code, 0, out, errOut)
+		store := snapshot.Store{Dir: filepath.Join(dir, ".hoist", "snapshots")}
+		all, err := store.List("it")
+		if err != nil || len(all) != 2 || !all[1].Complete {
+			t.Fatalf("snapshots %+v, %v", all, err)
+		}
+		first, second := all[0], all[1]
+		want := map[string]bool{"index.php": true, "old.php": true, ".gitignore": true, ".htaccess": true, "sub dir/grüße ä.txt": true}
+		if len(second.Files) != len(want) {
+			t.Errorf("files %+v", second.Files)
+		}
+		for _, f := range second.Files {
+			if !want[f.Path] {
+				t.Errorf("unexpected %s", f.Path)
+			}
+		}
+		for _, rel := range []string{".htaccess", "sub dir/grüße ä.txt"} {
+			a, _ := os.Stat(snapshot.FilePath(store.Path(first.ID), rel))
+			b, _ := os.Stat(snapshot.FilePath(store.Path(second.ID), rel))
+			if a == nil || b == nil || !os.SameFile(a, b) {
+				t.Errorf("%s should be hard-linked between snapshots", rel)
+			}
+		}
+		if b, _ := os.ReadFile(snapshot.FilePath(store.Path(second.ID), "index.php")); string(b) != "v1 changed" {
+			t.Errorf("second snapshot index.php = %q", b)
+		}
+
+		// Break the site, then restore the first snapshot without and with --delete.
+		for p, c := range map[string]string{"index.php": "broken", "sub dir/grüße ä.txt": "kaputt", "shell.php": "evil"} {
+			if err := other.Upload(strings.NewReader(c), root+"/"+p, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := other.Remove(root + "/.htaccess"); err != nil {
+			t.Fatal(err)
+		}
+		out, errOut, code = run(t, dir, "restore", first.ID, "--yes", h)
+		expect(code, 0, out, errOut)
+		for p, c := range map[string]string{"index.php": "v1", "sub dir/grüße ä.txt": "hallo", ".htaccess": "Deny from all\n", "shell.php": "evil", "cache/x.html": "cached"} {
+			if got := other.get(t, p); got != c {
+				t.Errorf("after restore %s = %q, want %q", p, got, c)
+			}
+		}
+		out, errOut, code = run(t, dir, "restore", first.ID, "--yes", "--delete", h)
+		expect(code, 0, out, errOut)
+		if _, err := other.Stat(root + "/shell.php"); err == nil {
+			t.Error("--delete should remove shell.php")
+		}
+		if got := other.get(t, "cache/x.html"); got != "cached" {
+			t.Error("excluded cache must survive --delete")
+		}
+
+		// Both restores can be undone, newest first.
+		out, errOut, code = run(t, dir, "rollback", "--yes", h)
+		expect(code, 0, out, errOut)
+		if got := other.get(t, "shell.php"); got != "evil" {
+			t.Errorf("rollback of restore --delete: shell.php = %q", got)
+		}
+		out, errOut, code = run(t, dir, "rollback", "--yes", h)
+		expect(code, 0, out, errOut)
+		if got := other.get(t, "index.php"); got != "broken" {
+			t.Errorf("rollback of restore: index.php = %q", got)
 		}
 	})
 }

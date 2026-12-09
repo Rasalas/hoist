@@ -54,6 +54,10 @@ func run(t *testing.T, dir string, args ...string) (stdout, stderr string, code 
 	initFlags.host, initFlags.user, initFlags.name, initFlags.protocol = "", "", "production", "sftp"
 
 	editFlags.maxSize, editFlags.yes, editFlags.confirmHost, editFlags.trustHost = defaultMaxEditSize, false, "", false
+	backupFlags.to, backupFlags.excludes, backupFlags.full, backupFlags.jobs, backupFlags.archive = "", nil, false, 4, false
+	backupFlags.list, backupFlags.prune, backupFlags.keep, backupFlags.json, backupFlags.trustHost = false, false, 0, false, false
+	restoreFlags.from, restoreFlags.excludes, restoreFlags.delete, restoreFlags.fast, restoreFlags.dryRun = "", nil, false, false, false
+	restoreFlags.yes, restoreFlags.confirmHost, restoreFlags.trustHost, restoreFlags.json = false, "", false, false
 	tty := fakeTTY
 	isTerminal = func(uintptr) bool { return tty }
 	rootCmd.SetArgs(args)

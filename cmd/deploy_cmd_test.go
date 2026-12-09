@@ -25,6 +25,14 @@ func fakeServer(t *testing.T, files map[string]string) *remotetest.Mem {
 	return mem
 }
 
+// fakeServerClient routes every connection to c.
+func fakeServerClient(t *testing.T, c remote.Client) {
+	t.Helper()
+	old := dialRemote
+	dialRemote = func(context.Context, remote.Options) (remote.Client, error) { return c, nil }
+	t.Cleanup(func() { dialRemote = old })
+}
+
 // atBase is the server as it looked at the project's base commit.
 func atBase() map[string]string {
 	return map[string]string{"/www/index.php": "v1", "/www/old.php": "x"}

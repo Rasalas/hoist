@@ -24,7 +24,8 @@ const ManifestSchema = 1
 const (
 	KindDeploy   = "deploy"
 	KindRollback = "rollback"
-	KindEdit     = "edit" // hoist edit of one server file
+	KindEdit     = "edit"    // hoist edit of one server file
+	KindRestore  = "restore" // hoist restore from a snapshot
 )
 
 // Manifest states.
@@ -56,6 +57,7 @@ type Manifest struct {
 	Commit       string          `json:"commit,omitempty"` // HEAD of the deploy
 	Base         string          `json:"base,omitempty"`   // base commit of the deploy
 	RollsBack    string          `json:"rolls_back,omitempty"`
+	Snapshot     string          `json:"snapshot,omitempty"` // restored snapshot
 	RolledBackBy string          `json:"rolled_back_by,omitempty"`
 	Entries      []ManifestEntry `json:"entries"`
 	CreatedDirs  []string        `json:"created_dirs,omitempty"`

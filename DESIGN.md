@@ -703,8 +703,23 @@ FAILED:
 | `g` | Download selected file (prompts for local target path; confirms before overwriting) |
 | `/` | Filter visible tree entries |
 | `R` | Refresh current directory listing from remote server |
+| `e` | Edit the selected file (`hoist edit`): suspends the TUI, runs the editor and the plain review in the terminal, then reloads the entry |
 | `p` | Switch server profile |
 | `u` | Switch to Upload Review (`hoist push`) for current profile |
+
+#### Edit Review (`hoist edit`)
+
+The upload review with one row and the unified diff below it, under a `CHANGES` header.
+
+| Key | Action |
+| :--- | :--- |
+| `j` / `k`, `pgup` / `pgdn` | Scroll the diff |
+| `e` | Reopen the editor with the edited copy, then show the new diff |
+| `enter` | Confirmation gate, as for push |
+
+#### Backup Progress (`hoist backup`)
+
+Listing shows a spinner with the files found so far. Copying shows the push progress bar by bytes, a line with files done, unchanged-and-linked, failed and open connections, and a log of the last files (`✓`, or `✗` with the error). The summary card is green for a complete snapshot and red for an incomplete one, followed by the errors. `ctrl+c` stops after the files in flight (the snapshot stays, marked incomplete); a second `ctrl+c` quits at once.
 
 #### Summary Screen
 

@@ -11,6 +11,7 @@ Go CLI/TUI that deploys git-changed files to web servers reachable only over FTP
 - `internal/deploy` — plan (`Mapper`), deploy marker, `Inspect` (drift + backup copies), `Execute` (two-phase engine, restore), backups/rollback plans, `Verify`.
 - `cmd/plan.go` resolves the base, `cmd/run.go` wraps one inspect-and-execute run (`op`) shared by push, rollback and edit, `cmd/jsonout.go` holds the `--json` schema.
 - `cmd/edit.go` — `hoist edit` and browse's `e` (ADR 016); `internal/editor` resolves `$VISUAL`/`$EDITOR`.
+- `internal/snapshot` — snapshot store, manifest, parallel incremental copy (`Scan`, `Take`), archives; `cmd/backup.go` and `cmd/restore.go` drive it (ADR 017). Restore runs through `op` like a push.
 - `internal/remote` — FTP/FTPS and SFTP (pkg/sftp) behind `remote.Client`; `ftplist.go` picks MLSD / `LIST -a` / `LIST` per connection (ADR 014); `remotetest` has an in-memory server and a fault injector, `testservers` the Docker setup.
 - `internal/ftp` — fork of jlaffaye/ftp v0.2.4; only `hoist.go` is ours. Keep the other files identical to upstream.
 - `internal/ui/theme` — every color, glyph and Lip Gloss style. `internal/ui/tui` — Bubble Tea screens.

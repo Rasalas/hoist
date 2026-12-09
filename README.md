@@ -45,6 +45,8 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [--with-includes [--fast]] [-n] [--yes] [--confirm-host HOST] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
 | `hoist verify [--since REF \| --since-date DATE] [--ref REF] [--extra] [--fast] [--json] [paths...]` | Compare the server with the files of HEAD. |
 | `hoist rollback [backup-id] [--list] [-n] [--yes] [--confirm-host HOST] [--force] [--json]` | Restore the server from a backup. |
+| `hoist backup [paths...] [--exclude PATTERN]... [--full] [--jobs N] [--archive] [--to DIR] [--list] [--prune --keep N] [--json]` | Copy the server into a local snapshot. |
+| `hoist restore [snapshot-id] [paths...] [--delete] [--exclude PATTERN]... [--fast] [-n] [--yes] [--confirm-host HOST] [--from DIR] [--json]` | Put the server back to a snapshot. |
 | `hoist clean [remote-dir] [-n] [--yes]` | Remove temp files that interrupted runs left on the server. |
 | `hoist ls [remote-path]` | List a remote directory (paths are relative to the remote root unless they start with `/`). |
 | `hoist edit <remote-path> [--max-size SIZE] [--yes] [--confirm-host HOST]` | Edit one server file in your editor; uploads it with a backup after a diff and confirmation. |
@@ -121,6 +123,28 @@ VS Code keeps a local history of every file it saves, including the temp copy. T
 "workbench.localHistory.exclude": { "**/hoist-edit-*/**": true }
 ```
 
+### Snapshots and restore
+
+`hoist backup` copies every file below the remote root (or only the given paths) into `.hoist/snapshots/<UTC time>-<target>/`, with a `manifest.json` that records the deploy marker on the server and, per file, size, modification time, permissions and SHA-256. Use it before risky changes or as a regular copy of a site that others edit too.
+
+```bash
+hoist backup                                     # the whole remote root
+hoist backup --exclude /wp-content/cache/ --exclude '*.log'
+hoist backup --list
+hoist backup --prune --keep 5                    # keep the newest 5 complete snapshots
+hoist restore --dry-run                          # what would change (connects)
+hoist restore                                    # newest complete snapshot
+hoist restore 20261210T093000Z-production wp-content/themes --confirm-host www.example.com
+```
+
+- **Incremental.** Files whose size and modification time match the previous snapshot are hard-linked from it, so each snapshot is complete but only changed files are downloaded. `--full` downloads everything. FTP servers that report times to the minute can hide a same-size change within that minute; `--full` rules that out.
+- **What is left out:** `.hoist/` folders, temp files of interrupted runs, symlinks (listed in the manifest) and whatever `--exclude` matches. The project's ignore rules do not apply.
+- **Parallel:** `--jobs N` connections (default 4). Lower it if the host limits connections; hoist continues with fewer if it has to.
+- **Failures:** files that fail are listed, the snapshot is kept but marked incomplete, and hoist exits with 1. `restore` never picks an incomplete snapshot on its own.
+- `--archive` stores the snapshot as `<id>.tar.gz`; `--to DIR` (and `restore --from DIR`) uses another folder. Snapshots hold the server's secrets: the folder is readable by you only and ignores itself in git.
+
+`hoist restore` compares the snapshot with the server (sizes, then content; `--fast` for sizes only) and uploads what is missing or different. With `--delete`, server files that are not in the snapshot are deleted too, except excluded paths and `.hoist/`. It runs like a push: review, confirmation, a backup of everything it replaces, the two-phase upload, and `hoist rollback` to undo it. Restoring the whole snapshot also puts back its deploy marker (or removes the marker if the snapshot had none); restoring paths leaves the marker alone.
+
 ### Two-phase upload
 
 1. Every file is uploaded to `.<name>.hoist-<run id>.tmp` next to its target. If any upload fails or you press ctrl+c, hoist deletes all temp files and the folders it created for them. The site never changed.
@@ -155,7 +179,7 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
 | Code | Meaning |
 | --- | --- |
 | 0 | Success, or nothing to do. |
-| 1 | Transfer, connection or auth failure. The server is unchanged or was restored. |
+| 1 | Transfer, connection or auth failure. The server is unchanged or was restored. For `backup`: the snapshot is incomplete. |
 | 2 | Config, git range, missing marker or missing confirmation. |
 | 3 | Drift found by push or rollback, or a verify mismatch. Nothing changed. |
 | 4 | The server is inconsistent: a failed run could not put every file back. See the listed files and the backup. |
@@ -170,9 +194,10 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
   config.toml          committed
   config.local.toml    gitignored, merged over config.toml
   backups/             gitignored
+  snapshots/           gitignored (hoist backup)
 ```
 
-`.hoist/config.local.toml` holds personal overrides, such as another password reference or your own staging folder. Tables merge key by key; arrays and values replace. `hoist init` adds both private paths to `.gitignore`.
+`.hoist/config.local.toml` holds personal overrides, such as another password reference or your own staging folder. Tables merge key by key; arrays and values replace. `hoist init` adds the private paths to `.gitignore`.
 
 ```toml
 default = "production"
@@ -259,7 +284,7 @@ Target names: the slugged `name` (or `default`), `config-N` for unnamed array en
 - Piped, `TERM=dumb` or `--plain`: plain lines without escape codes, ASCII symbols; prompts fall back to the terminal (`/dev/tty`) when one exists.
 - `NO_COLOR` (even empty) removes colors but keeps bold/reverse. `HOIST_COLOR_SCHEME=light|dark` overrides detection. `HOIST_ASCII=1` forces ASCII symbols.
 - `hoist status --porcelain` prints `KIND<TAB>PATH` (renames: `R<TAB>OLD<TAB>NEW`).
-- `--json` on `status`, `push`, `verify` and `rollback` prints one JSON document on stdout and moves everything else to stderr. Prompts and the TUI are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; `files` entries for them carry `"include": true`) and `include_changes` (include files that differ by size, present when non-zero); verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. New fields may appear; existing ones keep their names and meaning within a schema version.
+- `--json` on `status`, `push`, `verify`, `rollback`, `backup` and `restore` prints one JSON document on stdout and moves everything else to stderr. Prompts and the TUI are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; `files` entries for them carry `"include": true`) and `include_changes` (include files that differ by size, present when non-zero); verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. restore uses push's document with `command: "restore"` and `snapshot`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`. New fields may appear; existing ones keep their names and meaning within a schema version.
 
 ## CI
 

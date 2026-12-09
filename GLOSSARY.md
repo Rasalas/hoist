@@ -63,7 +63,15 @@ _Avoid_: conflict, divergence
 
 **Backup**:
 The local copy of every server file a run replaced or deleted, with a manifest of what the run did.
-_Avoid_: snapshot, archive
+_Avoid_: archive. Not the same as a snapshot, although `hoist backup` takes snapshots.
+
+**Snapshot**:
+A local copy of all files below the remote root (or chosen paths) at one moment, taken with `hoist backup`, with the deploy marker of that moment. Unchanged files are hard links into the previous snapshot. Incomplete when files failed to copy.
+_Avoid_: full backup, mirror, dump
+
+**Restore**:
+A run that uploads the files of a snapshot that are missing or different on the server, optionally deleting files the snapshot does not have. It is backed up and can be rolled back like a push.
+_Avoid_: recover, revert
 
 **Edit**:
 A change to one server file made with `hoist edit`: downloaded, changed in the user's editor, checked for drift against the downloaded version and uploaded with a backup. It never moves the deploy marker.

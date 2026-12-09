@@ -255,12 +255,7 @@ func (pl *planned) newMarker(backupID string) ([]byte, bool) {
 	if pl.repo == nil {
 		return nil, false
 	}
-	head := ""
-	if pl.rng != nil {
-		head = pl.rng.Head
-	} else if rg, err := pl.repo.ResolveExact("HEAD", "HEAD"); err == nil {
-		head = rg.Head
-	}
+	head := pl.head()
 	if head == "" {
 		return nil, false
 	}
@@ -275,6 +270,20 @@ func (pl *planned) newMarker(backupID string) ([]byte, bool) {
 		User: localUser(), HoistVersion: Version, Target: pl.sess.target.Name, Uncommitted: dirty, Backup: backupID,
 	}
 	return m.Encode(), true
+}
+
+// head is the commit the range ends at, or HEAD.
+func (pl *planned) head() string {
+	if pl.rng != nil {
+		return pl.rng.Head
+	}
+	if pl.repo == nil {
+		return ""
+	}
+	if rg, err := pl.repo.ResolveExact("HEAD", "HEAD"); err == nil {
+		return rg.Head
+	}
+	return ""
 }
 
 // complete reports whether running these uploads deploys the whole range, so

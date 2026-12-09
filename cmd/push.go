@@ -171,8 +171,8 @@ func pushOp(ctx context.Context, pl *planned, c remote.Client, inspectDeletes bo
 		o.deletes = pl.plan.Deletes
 	}
 	o.prevMarker = pl.markerRaw
-	if pl.rng != nil {
-		o.commit = pl.rng.Head
+	if pl.rng != nil || pl.mode == modeAll {
+		o.commit = pl.head()
 	}
 	o.baseCommit = pl.baseCommit()
 	o.baseLabel = "base " + gitdiff.Short(o.baseCommit)

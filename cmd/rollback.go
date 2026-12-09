@@ -155,7 +155,7 @@ func listBackups(b deploy.Backups, target string) error {
 		case m.RollsBack != "":
 			note = "undid " + m.RollsBack
 		}
-		fmt.Fprintf(term.W, "%-32s  %-12s  %-8s  %-12s  %-7s  %5d  %s\n", m.ID, m.Target, m.Kind, m.State, gitdiff.Short(m.Commit), len(m.Entries), note)
+		fmt.Fprintf(term.W, "%-32s  %-12s  %-8s  %-12s  %-7s  %5d  %s\n", m.ID, m.Target, m.Kind, m.State, orDash(gitdiff.Short(m.Commit)), len(m.Entries), note)
 	}
 	return nil
 }
@@ -349,4 +349,11 @@ func rollbackTUI(s *session, m *deploy.Manifest, rp deploy.RollbackPlan) error {
 		markRolledBack(o, m)
 	}
 	return ferr
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }

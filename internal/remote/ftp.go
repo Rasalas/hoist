@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/textproto"
 	"path"
@@ -245,7 +246,18 @@ func (c *ftpClient) Download(remotePath string, w io.Writer, limit int64) error 
 func (c *ftpClient) Remove(remotePath string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.conn.Delete(remotePath)
+	err := c.conn.Delete(remotePath)
+	var te *textproto.Error
+	if errors.As(err, &te) && te.Code == ftp.StatusFileUnavailable && missingFile(te.Msg) {
+		return &fs.PathError{Op: "delete", Path: remotePath, Err: fs.ErrNotExist}
+	}
+	return err
+}
+
+// missingFile recognizes the usual "does not exist" texts of 550 replies.
+func missingFile(msg string) bool {
+	m := strings.ToLower(msg)
+	return strings.Contains(m, "no such file") || strings.Contains(m, "not found") || strings.Contains(m, "does not exist")
 }
 
 func (c *ftpClient) Close() error {

@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -127,6 +128,9 @@ func exercise(t *testing.T, c Client) {
 	}
 	if err := c.Remove(file); err != nil {
 		t.Fatalf("Remove: %v", err)
+	}
+	if err := c.Remove(file); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Remove of a missing file = %v, want fs.ErrNotExist", err)
 	}
 	entries, _ = c.List(dir)
 	if len(entries) != 1 {

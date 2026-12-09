@@ -243,11 +243,15 @@ func displayPath(it deploy.Item) string {
 	return it.Rel
 }
 
-func plural(n int, s string) string {
+// plural picks the singular or plural form; with one form it appends "s".
+func plural(n int, forms ...string) string {
 	if n == 1 {
-		return s
+		return forms[0]
 	}
-	return s + "s"
+	if len(forms) > 1 {
+		return forms[1]
+	}
+	return forms[0] + "s"
 }
 
 // hostMatches compares a typed hostname with the target host.

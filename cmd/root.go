@@ -13,6 +13,9 @@ import (
 // Version is set at build time by goreleaser.
 var Version = "0.1.0-dev"
 
+// isTerminal is swapped in tests so they never prompt.
+var isTerminal = func(fd uintptr) bool { return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd) }
+
 var flags struct {
 	target string
 	config string
@@ -37,8 +40,8 @@ and can browse the remote side.`,
 	SilenceErrors: true,
 	Version:       Version,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
-		outTTY := isatty.IsTerminal(os.Stdout.Fd())
-		ui.stdinTTY = isatty.IsTerminal(os.Stdin.Fd())
+		outTTY := isTerminal(os.Stdout.Fd())
+		ui.stdinTTY = isTerminal(os.Stdin.Fd())
 		ui.styled = outTTY && !flags.plain && os.Getenv("TERM") != "dumb"
 		ui.interactive = ui.styled && ui.stdinTTY
 		term.Setup(!ui.styled)

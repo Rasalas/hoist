@@ -201,14 +201,30 @@ func (c *sftpClient) Upload(r io.Reader, remotePath string, temp bool) error {
 	if !temp {
 		return nil
 	}
-	// Keep the permissions of the file being replaced.
-	if st, err := c.sftp.Stat(remotePath); err == nil {
-		_ = c.sftp.Chmod(target, st.Mode().Perm())
+	return c.rename(target, remotePath)
+}
+
+func (c *sftpClient) Rename(from, to string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rename(from, to)
+}
+
+// rename keeps the permissions of the file being replaced.
+func (c *sftpClient) rename(from, to string) error {
+	if st, err := c.sftp.Stat(to); err == nil {
+		_ = c.sftp.Chmod(from, st.Mode().Perm())
 	}
-	if err := c.sftp.PosixRename(target, remotePath); err == nil {
+	if err := c.sftp.PosixRename(from, to); err == nil {
 		return nil
 	}
-	return replace(c.sftp.Rename, c.sftp.Remove, target, remotePath)
+	return replace(c.sftp.Rename, c.sftp.Remove, from, to)
+}
+
+func (c *sftpClient) RemoveDir(dir string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sftp.RemoveDirectory(dir)
 }
 
 func (c *sftpClient) Download(remotePath string, w io.Writer, limit int64) error {

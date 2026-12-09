@@ -1,0 +1,248 @@
+// Package remotetest provides an in-memory remote.Client and a fault
+// injector for tests.
+package remotetest
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"path"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/rasalas/hoist/internal/remote"
+)
+
+// Mem is an in-memory server. Paths are cleaned; "" and "." are the login directory.
+type Mem struct {
+	mu    sync.Mutex
+	Files map[string][]byte
+	Dirs  map[string]bool
+}
+
+// NewMem returns an empty server with the given files.
+func NewMem(files map[string]string) *Mem {
+	m := &Mem{Files: map[string][]byte{}, Dirs: map[string]bool{}}
+	for p, c := range files {
+		m.put(clean(p), []byte(c))
+	}
+	return m
+}
+
+func clean(p string) string {
+	if p == "" {
+		return "."
+	}
+	return path.Clean(p)
+}
+
+func (m *Mem) put(p string, data []byte) {
+	m.Files[p] = data
+	for d := path.Dir(p); d != "." && d != "/"; d = path.Dir(d) {
+		m.Dirs[d] = true
+	}
+}
+
+// Get returns a file's content and whether it exists.
+func (m *Mem) Get(p string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.Files[clean(p)]
+	return string(b), ok
+}
+
+// Paths lists all files, sorted.
+func (m *Mem) Paths() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for p := range m.Files {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (m *Mem) dirExists(d string) bool { return d == "." || d == "/" || m.Dirs[d] }
+
+func (m *Mem) List(dir string) ([]remote.Entry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	dir = clean(dir)
+	if !m.dirExists(dir) {
+		return nil, &fs.PathError{Op: "list", Path: dir, Err: fs.ErrNotExist}
+	}
+	var out []remote.Entry
+	child := func(p string) bool { return path.Dir(p) == dir }
+	for p, b := range m.Files {
+		if child(p) {
+			out = append(out, remote.Entry{Name: path.Base(p), Path: p, Size: int64(len(b))})
+		}
+	}
+	for d := range m.Dirs {
+		if child(d) {
+			out = append(out, remote.Entry{Name: path.Base(d), Path: d, IsDir: true})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (m *Mem) MkdirAll(dir string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for d := clean(dir); d != "." && d != "/"; d = path.Dir(d) {
+		if _, isFile := m.Files[d]; isFile {
+			return fmt.Errorf("mkdir %s: file exists", d)
+		}
+		m.Dirs[d] = true
+	}
+	return nil
+}
+
+func (m *Mem) Upload(r io.Reader, p string, temp bool) error {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p = clean(p)
+	if !m.dirExists(path.Dir(p)) {
+		return &fs.PathError{Op: "upload", Path: p, Err: fs.ErrNotExist}
+	}
+	m.Files[p] = data
+	return nil
+}
+
+func (m *Mem) Download(p string, w io.Writer, limit int64) error {
+	m.mu.Lock()
+	b, ok := m.Files[clean(p)]
+	m.mu.Unlock()
+	if !ok {
+		return &fs.PathError{Op: "download", Path: p, Err: fs.ErrNotExist}
+	}
+	if limit > 0 && int64(len(b)) > limit {
+		b = b[:limit]
+	}
+	_, err := io.Copy(w, bytes.NewReader(b))
+	return err
+}
+
+func (m *Mem) Remove(p string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p = clean(p)
+	if _, ok := m.Files[p]; !ok {
+		return &fs.PathError{Op: "remove", Path: p, Err: fs.ErrNotExist}
+	}
+	delete(m.Files, p)
+	return nil
+}
+
+func (m *Mem) Rename(from, to string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	from, to = clean(from), clean(to)
+	b, ok := m.Files[from]
+	if !ok {
+		return &fs.PathError{Op: "rename", Path: from, Err: fs.ErrNotExist}
+	}
+	if !m.dirExists(path.Dir(to)) {
+		return &fs.PathError{Op: "rename", Path: to, Err: fs.ErrNotExist}
+	}
+	delete(m.Files, from)
+	m.Files[to] = b
+	return nil
+}
+
+func (m *Mem) RemoveDir(dir string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	dir = clean(dir)
+	if !m.Dirs[dir] {
+		return &fs.PathError{Op: "rmdir", Path: dir, Err: fs.ErrNotExist}
+	}
+	for p := range m.Files {
+		if strings.HasPrefix(p, dir+"/") {
+			return fmt.Errorf("rmdir %s: directory not empty", dir)
+		}
+	}
+	for d := range m.Dirs {
+		if strings.HasPrefix(d, dir+"/") {
+			return fmt.Errorf("rmdir %s: directory not empty", dir)
+		}
+	}
+	delete(m.Dirs, dir)
+	return nil
+}
+
+func (m *Mem) Close() error     { return nil }
+func (m *Mem) Security() string { return "memory" }
+func (m *Mem) Plaintext() bool  { return false }
+
+// Faults wraps a client and fails chosen calls. A hook returning a non-nil
+// error makes the call fail without reaching the wrapped client.
+type Faults struct {
+	remote.Client
+	OnUpload   func(p string) error
+	OnRename   func(from, to string) error
+	OnRemove   func(p string) error
+	OnDownload func(p string) error
+	Calls      []string // "op path" for every call that reached the hooks
+}
+
+// ErrInjected is the error the helpers below return.
+var ErrInjected = errors.New("injected failure")
+
+// FailOn returns a hook that fails when the path ends with suffix.
+func FailOn(suffix string) func(string) error {
+	return func(p string) error {
+		if strings.HasSuffix(p, suffix) {
+			return ErrInjected
+		}
+		return nil
+	}
+}
+
+func (f *Faults) Upload(r io.Reader, p string, temp bool) error {
+	f.Calls = append(f.Calls, "upload "+p)
+	if f.OnUpload != nil {
+		if err := f.OnUpload(p); err != nil {
+			return err
+		}
+	}
+	return f.Client.Upload(r, p, temp)
+}
+
+func (f *Faults) Rename(from, to string) error {
+	f.Calls = append(f.Calls, "rename "+from+" "+to)
+	if f.OnRename != nil {
+		if err := f.OnRename(from, to); err != nil {
+			return err
+		}
+	}
+	return f.Client.Rename(from, to)
+}
+
+func (f *Faults) Remove(p string) error {
+	f.Calls = append(f.Calls, "remove "+p)
+	if f.OnRemove != nil {
+		if err := f.OnRemove(p); err != nil {
+			return err
+		}
+	}
+	return f.Client.Remove(p)
+}
+
+func (f *Faults) Download(p string, w io.Writer, limit int64) error {
+	if f.OnDownload != nil {
+		if err := f.OnDownload(p); err != nil {
+			return err
+		}
+	}
+	return f.Client.Download(p, w, limit)
+}

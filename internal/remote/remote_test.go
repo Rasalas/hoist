@@ -1,7 +1,13 @@
 package remote
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/textproto"
+	"path"
 	"strings"
 	"testing"
 )
@@ -76,5 +82,62 @@ func TestReplaceRestoresOldFileOnFailure(t *testing.T) {
 	}
 	if f.files["a"] != "old" || len(f.files) != 1 {
 		t.Errorf("old file not restored or temp left: %v", f.files)
+	}
+}
+
+func TestLeftoverNames(t *testing.T) {
+	for name, want := range map[string]bool{
+		path.Base(TempName("/www/app.css", "0a1b2c3d")):          true,
+		path.Base(TempName("/www/app.css", "0a1b2c3d")) + ".bak": true,
+		".app.css.hoist-zz.tmp":                                  false,
+		"app.css.hoist-0a1b2c3d.tmp":                             false,
+		"app.css":                                                false,
+	} {
+		if IsLeftover(name) != want {
+			t.Errorf("IsLeftover(%q) != %v", name, want)
+		}
+	}
+}
+
+type flaky struct {
+	remotetestless
+	fails int
+}
+
+// remotetestless is a minimal Client for reconnect tests.
+type remotetestless struct{}
+
+func (remotetestless) List(string) ([]Entry, error)            { return nil, nil }
+func (remotetestless) MkdirAll(string) error                   { return nil }
+func (remotetestless) Upload(io.Reader, string, bool) error    { return nil }
+func (remotetestless) Download(string, io.Writer, int64) error { return nil }
+func (remotetestless) Remove(string) error                     { return nil }
+func (remotetestless) Rename(string, string) error             { return nil }
+func (remotetestless) RemoveDir(string) error                  { return nil }
+func (remotetestless) Close() error                            { return nil }
+func (remotetestless) Security() string                        { return "x" }
+func (remotetestless) Plaintext() bool                         { return false }
+func (f *flaky) List(dir string) ([]Entry, error) {
+	if f.fails > 0 {
+		f.fails--
+		return nil, &textproto.Error{Code: 421, Msg: "Timeout - try typing a little faster next time"}
+	}
+	return []Entry{{Name: "ok"}}, nil
+}
+
+func TestReconnectingRetriesReadsOnce(t *testing.T) {
+	dials := 0
+	first := &flaky{fails: 1}
+	c := Reconnecting(first, func(context.Context) (Client, error) {
+		dials++
+		return &flaky{}, nil
+	})
+	es, err := c.List("/")
+	if err != nil || len(es) != 1 || dials != 1 {
+		t.Fatalf("List = %v, %v after %d dials", es, err, dials)
+	}
+	// A non-connection error is returned as is.
+	if IsConnLost(errors.New("550 permission denied")) || !IsConnLost(io.EOF) || !IsConnLost(fmt.Errorf("x: %w", net.ErrClosed)) {
+		t.Error("IsConnLost classification")
 	}
 }

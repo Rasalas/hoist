@@ -260,6 +260,19 @@ func missingFile(msg string) bool {
 	return strings.Contains(m, "no such file") || strings.Contains(m, "not found") || strings.Contains(m, "does not exist")
 }
 
+func (c *ftpClient) Rename(from, to string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return replace(c.conn.Rename, c.conn.Delete, from, to)
+}
+
+func (c *ftpClient) RemoveDir(dir string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.made, path.Clean(dir))
+	return c.conn.RemoveDir(dir)
+}
+
 func (c *ftpClient) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

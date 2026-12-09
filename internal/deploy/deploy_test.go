@@ -244,9 +244,11 @@ func (m *memClient) Remove(p string) error {
 	m.removed = append(m.removed, p)
 	return nil
 }
-func (m *memClient) Close() error     { return nil }
-func (m *memClient) Security() string { return "mem" }
-func (m *memClient) Plaintext() bool  { return false }
+func (m *memClient) Rename(string, string) error { return nil }
+func (m *memClient) RemoveDir(string) error      { return nil }
+func (m *memClient) Close() error                { return nil }
+func (m *memClient) Security() string            { return "mem" }
+func (m *memClient) Plaintext() bool             { return false }
 
 func TestRunReportsPerItemAndContinuesAfterFailure(t *testing.T) {
 	root := t.TempDir()

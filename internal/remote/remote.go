@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -37,6 +39,10 @@ type Client interface {
 	// Download copies up to limit bytes (0 = all) of remotePath to w.
 	Download(remotePath string, w io.Writer, limit int64) error
 	Remove(remotePath string) error
+	// Rename moves from to to, replacing an existing file at to.
+	Rename(from, to string) error
+	// RemoveDir removes an empty directory.
+	RemoveDir(dir string) error
 	Close() error
 	// Security describes the transport, e.g. "SFTP" or "FTP over TLS (verified)".
 	Security() string
@@ -100,12 +106,51 @@ func Rel(root, p string) (string, bool) {
 	return strings.TrimPrefix(p, root+"/"), true
 }
 
-func tempName(remotePath string) string {
+func tempName(remotePath string) string { return TempName(remotePath, NewRunID()) }
+
+// NewRunID returns a random id shared by the temp files of one run.
+func NewRunID() string {
 	var b [4]byte
 	_, _ = rand.Read(b[:])
-	dir, base := path.Split(remotePath)
-	return dir + "." + base + ".hoist-" + hex.EncodeToString(b[:]) + ".tmp"
+	return hex.EncodeToString(b[:])
 }
+
+// TempName is the hidden name a file is uploaded to before it is renamed into place.
+func TempName(remotePath, runID string) string {
+	dir, base := path.Split(remotePath)
+	return dir + "." + base + ".hoist-" + runID + ".tmp"
+}
+
+var leftoverRE = regexp.MustCompile(`^\..+\.hoist-[0-9a-f]+\.tmp(\.bak)?$`)
+
+// IsLeftover reports whether name is a temp or backup file of an interrupted hoist run.
+func IsLeftover(name string) bool { return leftoverRE.MatchString(name) }
+
+// Walk calls fn for every entry below dir, depth first. Symlinked
+// directories are reported but not entered.
+func Walk(c Client, dir string, fn func(Entry) error) error {
+	entries, err := c.List(dir)
+	if err != nil {
+		return fmt.Errorf("list %s: %w", dir, err)
+	}
+	for _, e := range entries {
+		if err := fn(e); err != nil {
+			if errors.Is(err, ErrSkipDir) {
+				continue
+			}
+			return err
+		}
+		if e.IsDir && !e.IsLink {
+			if err := Walk(c, e.Path, fn); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ErrSkipDir returned from a Walk callback skips that directory.
+var ErrSkipDir = errors.New("skip directory")
 
 // countingReader reports progress to a callback.
 type countingReader struct {

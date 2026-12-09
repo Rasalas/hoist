@@ -21,12 +21,20 @@ The folder in the project whose contents map onto the remote root.
 _Avoid_: context
 
 **Range**:
-The git comparison a plan is built from: the merge-base of a ref and HEAD, up to HEAD.
+The git comparison a plan is built from: from the base up to HEAD.
 _Avoid_: diff, since
+
+**Base**:
+The commit the server is assumed to have before a push: the deploy marker's commit, a ref given with `--since`, the last commit before a `--since-date`, or the merge-base with the default branch.
+_Avoid_: from-commit, last deploy
 
 **Plan**:
 The uploads and delete candidates derived from a range or from explicit paths, after ignore rules.
 _Avoid_: changeset
+
+**Include pattern**:
+A target pattern that deploys files the ignore file excludes, such as built assets or `vendor/`; git has no history for them.
+_Avoid_: whitelist, force-add
 
 **Delete candidate**:
 A remote file whose local counterpart was deleted or renamed away; removed only when deletes are armed.
@@ -34,3 +42,41 @@ _Avoid_: orphan
 
 **Armed**:
 The state in which delete candidates will actually be removed from the server.
+
+## Deploying
+
+**Deploy marker**:
+The file on the server that records which commit was last deployed completely, by whom and when.
+_Avoid_: stamp, revision file, lock
+
+**Complete deploy**:
+A push that brought the server to HEAD: every planned upload of an unrestricted range, or `--all`. Only a complete deploy updates the deploy marker.
+_Avoid_: full deploy
+
+**Drift**:
+A server file whose content differs from what hoist expected before changing it: edited on the server since the base, or added locally while it already exists remotely.
+_Avoid_: conflict, divergence
+
+**Backup**:
+The local copy of every server file a run replaced or deleted, with a manifest of what the run did.
+_Avoid_: snapshot, archive
+
+**Rollback**:
+A run that restores a backup: original files back, created files removed, previous deploy marker restored.
+_Avoid_: revert, undo deploy
+
+**Staging (phase 1)**:
+Uploading every file of a run under a temporary name next to its target, without touching live files.
+_Avoid_: pre-upload. Not the same as a staging target.
+
+**Swap (phase 2)**:
+Renaming the staged files over their targets, followed by the deletes and the deploy marker.
+_Avoid_: commit, activate
+
+**Leftover**:
+A temporary or `.bak` file an interrupted run left on the server.
+_Avoid_: junk, orphan
+
+**Verify**:
+Comparing the server with the files of a commit without changing anything.
+_Avoid_: check, audit

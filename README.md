@@ -2,13 +2,15 @@
 
 Deploy the files that changed in git to a web server you can only reach over FTP, FTPS or SFTP.
 
-hoist replaces the "open every changed file in VS Code and hit save so the SFTP extension uploads it" routine. It reads your existing `.vscode/sftp.json` (or its own `hoist.toml`), lists what changed since a git ref, shows the target in big letters, asks before touching the server, and uploads safely. It can also browse the remote side and download files.
+hoist replaces the "open every changed file in VS Code and hit save so the SFTP extension uploads it" routine. It reads `.hoist/config.toml` (or an existing `.vscode/sftp.json`), works out what changed since the last deploy, shows the target in big letters and asks before touching the server. Before it changes anything it backs up the server files it will replace and stops if someone edited them on the server. Uploads land in two phases, so a dropped connection leaves the old site intact, and every push can be rolled back.
 
 ```text
 hoist push
+ → base: the commit in the server's deploy marker
+ → download and compare the 5 files it will replace, back them up locally
  → review: 5 files, 2 remote deletes (off), target LIVE sftp://deploy@ftp.example.com:22/var/www
  → type the host name to confirm
- → upload with temp file + rename, per-file results, exit 1 on any failure
+ → upload all 5 to temp names, then rename them into place, then write the marker
 ```
 
 ## Install
@@ -25,50 +27,131 @@ Optional tools: `security` (macOS Keychain, built in) and the Proton Pass CLI `p
 
 ```bash
 cd my-client-site
-hoist init --from-vscode      # convert .vscode/sftp.json, offer to move the password into the Keychain
-hoist status                  # what changed since origin/main (or origin/master)
+hoist init --from-vscode      # write .hoist/config.toml from .vscode/sftp.json, move the password to the Keychain
+hoist status                  # what changed since the deployed commit
 hoist push --dry-run          # what would happen, without connecting
-hoist push                    # review, confirm, upload
+hoist push                    # check the server, review, confirm, upload
+hoist verify                  # does the server match HEAD?
+hoist rollback                # undo the last push
 ```
 
-Without a `hoist.toml`, hoist reads `.vscode/sftp.json` directly.
+Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `hoist status [--since REF] [-u] [--porcelain] [paths...]` | List added (A), modified (M), deleted (D) and renamed (R) files after ignore rules. |
-| `hoist push [--since REF] [-u] [--delete] [-n] [--yes] [--confirm-host HOST] [paths...]` | Upload the changes. Deletes only with `--delete`. |
+| `hoist status [--since REF \| --since-date DATE] [-u] [--offline] [--porcelain] [--json] [paths...]` | List added (A), modified (M), deleted (D) and renamed (R) files after ignore rules. |
+| `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [-n] [--yes] [--confirm-host HOST] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
+| `hoist verify [--since REF \| --since-date DATE] [--ref REF] [--extra] [--fast] [--json] [paths...]` | Compare the server with the files of HEAD. |
+| `hoist rollback [backup-id] [--list] [-n] [--yes] [--confirm-host HOST] [--force] [--json]` | Restore the server from a backup. |
+| `hoist clean [remote-dir] [-n] [--yes]` | Remove temp files that interrupted runs left on the server. |
 | `hoist ls [remote-path]` | List a remote directory (paths are relative to the remote root unless they start with `/`). |
 | `hoist browse [remote-path]` | TUI: remote tree, text preview, download to a local path. |
-| `hoist init [--from-vscode]` | Create `hoist.toml`. |
+| `hoist init [--from-vscode]` | Create `.hoist/config.toml` and add the private files to `.gitignore`. |
 
-Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. SFTP commands also take `--trust-host-key`.
+Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that connect over SFTP also take `--trust-host-key`.
 
 ### Which files?
 
-- **Range.** The default REF is `origin/main`, then `origin/master`, `main`, `master`. hoist compares the merge-base of REF and HEAD with HEAD, so `--since some-branch` never shows that branch's own changes. `--since v1.4.0` works with any ref.
+- **Base.** The range runs from a base commit to HEAD. hoist picks the base in this order:
+  1. `--since REF` (any ref; `--since remote` means the deploy marker and fails if there is none),
+  2. `--since-date DATE`, the last commit on the branch before DATE (`2026-11-01`, `"2 weeks ago"`); hoist prints which commit that was,
+  3. the commit in the server's deploy marker, if there is one,
+  4. the merge-base of HEAD with `origin/main`, `origin/master`, `main` or `master`.
+
+  `--since some-branch` also goes through the merge-base, so a diverged branch does not show its own changes inverted. The marker and `--since-date` commits are used as they are.
 - **Uncommitted files** are included only with `-u/--uncommitted` (staged, unstaged and untracked-but-not-ignored).
 - **Content** is read from the working tree, like the VS Code extension. hoist warns when a planned file has uncommitted edits.
-- **Paths.** `hoist push style.css templates/` uploads exactly those files or directories (recursively, ignore rules applied). Combined with `--since` or `-u`, paths narrow the git changes instead.
-- **Ignore rules**, gitignore syntax: `.git`, `.vscode` and `hoist.toml` always; the ignore file (`.gitignore` by default, `ignore_file`/`ignoreFile` to change it); the target's `ignore` patterns, relative to its local root.
+- **Paths.** `hoist push style.css templates/` uploads exactly those files or directories (recursively, ignore rules applied). Combined with `--since`, `--since-date` or `-u`, paths narrow the git changes instead.
+- **`--all`** uploads every deployable file below the local root. Files that are already identical on the server are skipped.
+- **Ignore rules**, gitignore syntax: `.git`, `.vscode` and `.hoist` always; the ignore file (`.gitignore` by default, `ignore_file`/`ignoreFile` to change it); the target's `ignore` patterns, relative to its local root.
+- **Include patterns** (`include = ["/vendor/", "/dist/", "/config.production.php"]`) deploy files the ignore file excludes, such as Composer dependencies or built assets. They apply to explicit paths, `--all` and `verify`; a range only contains files git tracks. The target's own `ignore` patterns still win over `include`.
 - **Renames** upload the new path; the old path becomes a remote delete candidate.
+
+### The deploy marker
+
+After a complete push hoist writes `.hoist/deployed.json` below the remote root, with the commit, branch, time (UTC), user, hoist version, target and backup id, plus `.hoist/.htaccess` denying web access to the folder. The marker is the last thing a push writes.
+
+A push is complete when it deploys a whole range without path restrictions and nothing was deselected, or with `--all`. Pushes of explicit paths never move the marker, because the server would then claim a commit it only partly has.
+
+`status` and `push` read the marker and use its commit as the base; the banner shows it as `deployed:`. `status --offline` skips the connection. When the marker names a commit your clone does not have (a shallow CI checkout, an unpushed commit from a colleague), hoist stops and asks for a full fetch or `--since`.
+
+### Checking the server before a push
+
+Before anything changes, hoist downloads every server file the push will overwrite or delete and compares it with the same file at the base commit. Added files that already exist on the server are compared too. Size only decides quickly that something differs; otherwise the content decides.
+
+- Files whose server copy differs (drift) stop the push with exit 3. The TUI marks them and blocks confirmation; `v` shows the diff, `space` deselects the file. Plain output lists them; `--show-diff` adds unified diffs.
+- `--force` uploads anyway.
+- Files that already have the new content are left out of the run.
+- With explicit paths and no usable marker, or for files deployed through `include`, there is no base to compare with. hoist says so and only takes the backup.
+
+### Backups and rollback
+
+The downloaded originals go to `.hoist/backups/<UTC time>-<target>/` with a `manifest.json` that records, per file, whether it existed, its size and SHA-256, whether the push overwrote, created or deleted it, the hash it wrote, and the previous deploy marker. Backups of runs that changed nothing are removed again. The folder is gitignored.
+
+```bash
+hoist rollback --list                 # all backups with state, commit and what undid what
+hoist rollback                        # newest completed push of the target that was not rolled back
+hoist rollback 20261210T093000Z-production --confirm-host ssh.example.com
+```
+
+A rollback puts the originals back, removes the files the push created (and folders that end up empty) and restores the previous marker. It goes through the same check, review and confirmation as a push: if the server's marker belongs to a later deploy, or a file changed since the push, it stops with exit 3 unless `--force`. The rollback takes its own backup, so it can be undone with `hoist rollback <its id>`. Running `hoist rollback` again walks further back.
+
+Backups are local. A rollback works on the machine that pushed, or in CI only if the job kept `.hoist/backups` as an artifact.
+
+### Two-phase upload
+
+1. Every file is uploaded to `.<name>.hoist-<run id>.tmp` next to its target. If any upload fails or you press ctrl+c, hoist deletes all temp files and the folders it created for them. The site never changed.
+2. Only when all uploads succeeded, hoist renames the temp files over their targets one after another, then runs the deletes, then writes the deploy marker. ctrl+c does not interrupt this phase. If a rename or delete fails, hoist puts back every file it already replaced or deleted from the backup and removes the files it created.
+
+If putting files back fails as well, hoist lists those files and exits with 4; the backup still has every original. If only the marker cannot be written, the new files stay live and hoist says the marker is stale.
+
+Killed runs can leave `.hoist-*.tmp` or `.tmp.bak` files behind. `push` notices them next to the files it plans to upload and offers to remove them (`--clean` does it without asking); `hoist clean` searches the whole remote root. With `use_temp_file = false` hoist uploads directly in phase 2 and still restores on failure.
+
+### Verify
+
+`hoist verify` compares the server with the committed files at HEAD (`--ref` picks another commit) and lists files that are missing or differ. Sizes come from one directory listing per folder. Files of equal size are downloaded and compared by content unless `--fast`. Files deployed through `include` are compared with the working tree.
+
+- `--since REF` / `--since-date DATE` checks only the files changed in that range, including that deleted files are gone from the server.
+- Paths limit the check to those files or folders.
+- `--extra` also lists files that only exist on the server. Ignored folders (uploads, cache) and `.hoist/` are skipped.
+
+Exit code 0 means everything matches, 3 means hoist found a difference.
 
 ### Confirmation and safety
 
 - Every target is **LIVE** unless `env = "staging"` or `env = "dev"`. sftp.json targets are always LIVE.
-- In a terminal, `push` opens a review screen: toggle files with `space`, arm remote deletes with `d`, confirm with `enter`. LIVE targets require typing the host name; staging/dev targets require moving focus from **Cancel** to **Upload**.
-- Without a terminal (CI, pipes), LIVE needs `--confirm-host <host>`; `--yes` alone is refused. Staging/dev accept `--yes`.
+- In a terminal, `push` and `rollback` open a review screen: toggle files with `space`, arm remote deletes with `d`, confirm with `enter`. LIVE targets require typing the host name; staging/dev targets require moving focus from **Cancel** to **Upload**.
+- Without a terminal (CI, pipes, `--json`), LIVE needs `--confirm-host <host>`; `--yes` alone is refused. Staging/dev accept `--yes`.
 - Remote deletes need `--delete` (or `d` in the TUI). Deleting a file that is already gone counts as success.
-- `--dry-run` never opens a connection.
-- Uploads go to `.<name>.hoist-<random>.tmp` and are renamed into place (see `use_temp_file`).
-- `ctrl+c` during an upload stops after the current file; press it twice to quit immediately.
+- `--dry-run` never opens a connection, so it shows the plan against the merge-base or `--since`, not the marker.
+- When the server rejects the password, hoist asks for it once more in an interactive session.
+- `ctrl+c` during phase 1 stops and cleans up; press it twice to quit immediately.
 
-Exit codes: `0` success or nothing to do, `1` transfer, connection or auth failure (including partial failure), `2` config, git range or missing confirmation, `130` aborted.
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success, or nothing to do. |
+| 1 | Transfer, connection or auth failure. The server is unchanged or was restored. |
+| 2 | Config, git range, missing marker or missing confirmation. |
+| 3 | Drift found by push or rollback, or a verify mismatch. Nothing changed. |
+| 4 | The server is inconsistent: a failed run could not put every file back. See the listed files and the backup. |
+| 130 | Aborted by the user. |
 
 ## Configuration
 
-`hoist.toml` lives in the project root. hoist searches the current directory and its parents up to the git root, preferring `hoist.toml` over `.vscode/sftp.json`.
+`.hoist/config.toml` holds the targets and is meant to be committed: it contains host names and password references, never passwords. hoist searches the current directory and its parents up to the git root, preferring `.hoist/config.toml` over `.vscode/sftp.json`.
+
+```text
+.hoist/
+  config.toml          committed
+  config.local.toml    gitignored, merged over config.toml
+  backups/             gitignored
+```
+
+`.hoist/config.local.toml` holds personal overrides, such as another password reference or your own staging folder. Tables merge key by key; arrays and values replace. `hoist init` adds both private paths to `.gitignore`.
 
 ```toml
 default = "production"
@@ -79,6 +162,7 @@ host = "ssh.example.com"
 user = "deploy"
 remote_root = "/var/www/html"
 password = "keychain:hoist/deploy@ssh.example.com"
+include = ["/vendor/", "/public/build/"]
 
 [targets.staging]
 env = "staging"
@@ -104,15 +188,16 @@ ignore = ["/tests", "*.md"]
 | `private_key` | — | SFTP key file, `~` allowed. |
 | `passphrase` | — | Reference for an encrypted key. |
 | `ignore` | — | gitignore-style patterns relative to `local_root`. |
+| `include` | — | gitignore-style patterns for files to deploy although the ignore file excludes them. |
 | `ignore_file` | `.gitignore` | Ignore file relative to the project root. |
-| `use_temp_file` | `true` | Upload to a temp name, then rename. |
+| `use_temp_file` | `true` | Upload everything to temp names first, then rename (two-phase upload). |
 | `tls_verify` | `true` | Verify FTPS certificates. |
 
 Unknown keys are an error, so typos do not pass silently.
 
 ### Passwords
 
-hoist looks for a password in this order and asks at most once per run:
+hoist looks for a password in this order and asks at most once per run (twice if the server rejected the first answer):
 
 1. The `password` reference: `keychain:` via macOS `security`, `pass://` via `pass-cli item view <uri>`, `env:` from the environment. If it fails, hoist continues with the next step.
 2. A plaintext `password` from sftp.json, with a warning recommending `hoist init --from-vscode`.
@@ -151,6 +236,66 @@ Target names: the slugged `name` (or `default`), `config-N` for unnamed array en
 - Piped, `TERM=dumb` or `--plain`: plain lines without escape codes, ASCII symbols; prompts fall back to the terminal (`/dev/tty`) when one exists.
 - `NO_COLOR` (even empty) removes colors but keeps bold/reverse. `HOIST_COLOR_SCHEME=light|dark` overrides detection. `HOIST_ASCII=1` forces ASCII symbols.
 - `hoist status --porcelain` prints `KIND<TAB>PATH` (renames: `R<TAB>OLD<TAB>NEW`).
+- `--json` on `status`, `push`, `verify` and `rollback` prints one JSON document on stdout and moves everything else to stderr. Prompts and the TUI are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`; verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. New fields may appear; existing ones keep their names and meaning within a schema version.
+
+## CI
+
+hoist runs without a terminal. Put the password in a CI secret and reference it with `env:`; the marker on the server tells each job what to deploy, so nothing has to be cached between jobs. The job needs the full git history so the marker commit resolves.
+
+```toml
+# .hoist/config.toml
+[targets.production]
+protocol = "ftps"
+host = "ftp.example.com"
+user = "web123"
+remote_root = "httpdocs"
+password = "env:HOIST_PASSWORD"
+include = ["/vendor/"]
+```
+
+GitHub Actions:
+
+```yaml
+deploy:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0              # the marker commit must be in the clone
+    - uses: actions/setup-go@v5
+      with: { go-version: stable }
+    - run: go install github.com/rasalas/hoist@latest
+    - run: composer install --no-dev --optimize-autoloader
+    - run: hoist push --since remote --delete --confirm-host ftp.example.com --json > hoist.json
+      env:
+        HOIST_PASSWORD: ${{ secrets.HOIST_PASSWORD }}
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: hoist-backup
+        path: |
+          hoist.json
+          .hoist/backups/
+```
+
+GitLab CI:
+
+```yaml
+deploy:
+  image: golang:1.27
+  variables:
+    GIT_DEPTH: 0                    # full history for the marker commit
+  script:
+    - go install github.com/rasalas/hoist@latest
+    - hoist push --since remote --delete --confirm-host ftp.example.com --json > hoist.json
+  artifacts:
+    when: always
+    paths: [hoist.json, .hoist/backups/]
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+```
+
+`HOIST_PASSWORD` is a masked CI variable. For the first deploy there is no marker yet, so `--since remote` stops with exit 2: run it once with `--since <ref>`, `--since-date` or `--all`. `hoist verify --fast` afterwards checks every file by size; for staging targets replace `--confirm-host` with `--yes`. SFTP in CI needs the host key, either in `known_hosts` or with `--trust-host-key` on the first run.
 
 ## Examples
 
@@ -161,11 +306,21 @@ hoist push wp-content/themes/acme/functions.php
 # Everything since the last release tag, including deletions, from CI
 hoist push --since v2.3.0 --delete --confirm-host ssh.example.com
 
+# Everything committed since the 1st of November
+hoist status --since-date 2026-11-01
+
 # Staging target, no questions
 hoist -t staging push --yes
 
+# Someone edited the server: look at it, then overwrite deliberately
+hoist push --show-diff
+hoist push --force
+
 # Work in progress, not committed yet
 hoist push -u
+
+# Is everything there, and is there anything extra?
+hoist verify --extra
 
 # What is on the server?
 hoist ls wp-content/plugins
@@ -175,10 +330,29 @@ hoist browse
 ## Development
 
 ```bash
-go test ./...                                  # unit tests
-go test -tags integration ./internal/remote/   # FTP/FTPS/SFTP against local Docker containers
+go test ./...                                  # unit tests, no network
+go test -tags integration -p 1 ./...           # also FTP/FTPS/SFTP against local Docker containers
 ```
 
-The integration tests start pure-ftpd (TLS required and plain) and an SFTP-only OpenSSH server from `testdata/servers/compose.yml` and tear them down afterwards (`HOIST_KEEP_SERVERS=1` keeps them). Tests never contact real servers.
+The integration tests start pure-ftpd (TLS required and plain) and an SFTP-only OpenSSH server from `testdata/servers/compose.yml` and tear them down afterwards (`HOIST_KEEP_SERVERS=1` keeps them). `-p 1` keeps the packages from starting the same containers at once. Tests never contact real servers.
+
+To try hoist by hand against the containers:
+
+```bash
+docker compose -f testdata/servers/compose.yml up -d --build
+mkdir -p /tmp/demo/.hoist && cd /tmp/demo && git init -q && echo '<?php echo 1;' > index.php && git add -A && git commit -qm init
+cat > .hoist/config.toml <<'EOF'
+[targets.demo]
+env = "staging"
+protocol = "sftp"            # or "ftps" with port 2121 and tls_verify = false, or "ftp" with port 2122
+host = "localhost"
+port = 2222
+user = "hoist"
+remote_root = "www/demo"
+password = "env:HOIST_DEMO_PW"
+EOF
+export HOIST_DEMO_PW=hoistpw HOIST_KNOWN_HOSTS=/tmp/demo-known_hosts
+hoist push --all --yes --trust-host-key
+```
 
 Design decisions: [docs/decisions](docs/decisions).

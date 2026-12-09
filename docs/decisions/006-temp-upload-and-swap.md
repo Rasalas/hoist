@@ -1,6 +1,6 @@
 # 006. Upload to a temp name, then rename into place
 
-**Status:** Accepted
+**Status:** Superseded by [011](011-two-phase-upload.md)
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 004. Merge-base as diff base, working-tree content as payload
 
-**Status:** Accepted
+**Status:** Accepted; the default base is now the deploy marker when one exists, see [010](010-remote-deploy-marker.md)
 
 ## Context
 

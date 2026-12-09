@@ -1,6 +1,6 @@
 # 001. hoist.toml with secret references, sftp.json as fallback
 
-**Status:** Accepted
+**Status:** Accepted; file location superseded by [009](009-hoist-directory.md)
 
 ## Context
 

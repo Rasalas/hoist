@@ -1,0 +1,23 @@
+# Binaries
+hoist
+*.exe
+dist/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Private
+.private/
+.claude/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

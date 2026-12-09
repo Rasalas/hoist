@@ -214,3 +214,31 @@ func TestDescribe(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestRejectedSecretIsAskedAgainOnce(t *testing.T) {
+	f := &fakeRunner{keychain: map[string]string{"hoist/u@h": "stale"}}
+	p := &fakePrompt{value: "fresh", store: true}
+	r, _ := newTest(f, p, nil)
+	req := Request{Key: "k", Ref: "keychain:hoist/u@h", StoreRef: "keychain:hoist/u@h"}
+	if res, _ := r.Resolve(context.Background(), req); res.Value != "stale" || p.asked != 0 {
+		t.Fatalf("first resolve = %q asked %d", res.Value, p.asked)
+	}
+	r.Reject("k", "rejected the password from macOS Keychain")
+	res, err := r.Resolve(context.Background(), req)
+	if err != nil || res.Value != "fresh" || p.asked != 1 || !p.canSave || len(p.checked) != 1 || p.checked[0].Source != "server" {
+		t.Fatalf("after reject = %q, %v, asked %d, checked %v", res.Value, err, p.asked, p.checked)
+	}
+	// Saving overwrites the stale Keychain entry the config points at.
+	if err := res.Save(context.Background()); err != nil || f.keychain["hoist/u@h"] != "fresh" {
+		t.Errorf("save: %v, keychain %v", err, f.keychain)
+	}
+	if again, _ := r.Resolve(context.Background(), req); again.Value != "fresh" || p.asked != 1 {
+		t.Errorf("cached after reprompt = %q asked %d", again.Value, p.asked)
+	}
+	// Without a prompter a rejected secret is an error, never a loop.
+	r2, _ := newTest(f, nil, nil)
+	r2.Reject("k", "rejected")
+	if _, err := r2.Resolve(context.Background(), req); err == nil {
+		t.Error("expected error without a prompt")
+	}
+}

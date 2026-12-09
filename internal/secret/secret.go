@@ -94,7 +94,18 @@ type Resolver struct {
 	Warn   func(string)
 	GOOS   string
 
-	cache map[string]Result
+	cache    map[string]Result
+	rejected map[string]string // key -> why; the next Resolve goes straight to the prompt
+}
+
+// Reject forgets a secret the server refused, so the next Resolve for key
+// asks the user again instead of reusing it or reading the same store.
+func (r *Resolver) Reject(key, why string) {
+	delete(r.cache, key)
+	if r.rejected == nil {
+		r.rejected = map[string]string{}
+	}
+	r.rejected[key] = why
 }
 
 // NewResolver returns a resolver using real commands and the environment.
@@ -150,6 +161,17 @@ func (r *Resolver) resolve(ctx context.Context, req Request) (Result, error) {
 	var checked []Check
 	storeRef := req.StoreRef
 
+	if why, ok := r.rejected[req.Key]; ok {
+		delete(r.rejected, req.Key)
+		if strings.HasPrefix(req.Ref, "keychain:") {
+			storeRef = req.Ref
+		}
+		if r.Prompt == nil {
+			return Result{}, fmt.Errorf("%s: %s", req.Label, why)
+		}
+		return r.ask(req, []Check{{"server", why}}, storeRef)
+	}
+
 	if req.Ref != "" {
 		v, err := r.Lookup(ctx, req.Ref)
 		if err == nil {
@@ -181,6 +203,11 @@ func (r *Resolver) resolve(ctx context.Context, req Request) (Result, error) {
 		}
 		return Result{}, fmt.Errorf("%s: %s (run interactively or configure a password reference)", req.Label, msg)
 	}
+	return r.ask(req, checked, storeRef)
+}
+
+func (r *Resolver) ask(req Request, checked []Check, storeRef string) (Result, error) {
+	canStore := r.GOOS == "darwin" && storeRef != ""
 	v, store, err := r.Prompt.PromptSecret(req, checked, canStore)
 	if err != nil {
 		return Result{}, err

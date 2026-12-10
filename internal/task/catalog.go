@@ -83,30 +83,57 @@ func HookNames(t *config.Target, hook string) []string {
 func Resolve(t *config.Target, defs map[string]*config.Task, hook string) ([]Spec, error) {
 	var out []Spec
 	for _, name := range HookNames(t, hook) {
-		s := Spec{Name: name, Hook: hook, Timeout: config.DefaultTaskTimeout, OnFailure: config.OnFailureFail, Local: hook == config.HookBuild}
-		if b, ok := config.BuiltinTask(name); ok {
-			cmd, ok := builtins[name]
-			if !ok {
-				return nil, fmt.Errorf("built-in task %s is not implemented", name)
-			}
-			s.Builtin, s.Destructive, s.Command = true, b.Destructive, cmd(t, s.Local)
-			if name == "opcache:reset" && s.Command == "" {
-				return nil, fmt.Errorf("%s runs opcache:reset, which needs opcache_reset (a command that resets PHP-FPM's OPcache)", hook)
-			}
-			out = append(out, s)
-			continue
-		}
-		k, ok := defs[name]
-		if !ok || k == nil {
-			return nil, fmt.Errorf("%s runs %q, which is not defined under [tasks.%s]", hook, name, name)
-		}
-		s.Command, s.Timeout, s.Destructive, s.Local = k.Run, k.TimeoutDuration(), k.Destructive, k.RunsLocal()
-		if k.OnFailure != "" {
-			s.OnFailure = k.OnFailure
+		s, err := resolve(t, defs, hook, name)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// HookRun names the tasks hoist task run starts outside a deploy.
+const HookRun = "run"
+
+// ResolveRun resolves one task for hoist task run on the server.
+func ResolveRun(t *config.Target, defs map[string]*config.Task, name string) (Spec, error) {
+	s, err := resolve(t, defs, HookRun, name)
+	if err != nil {
+		return Spec{}, err
+	}
+	if s.Local {
+		return Spec{}, fmt.Errorf("task %s runs on this machine (where = \"local\"); hoist task run runs tasks on the server", name)
+	}
+	// Run on its own, a failure always counts (exit 4).
+	s.OnFailure = config.OnFailureFail
+	return s, nil
+}
+
+func resolve(t *config.Target, defs map[string]*config.Task, hook, name string) (Spec, error) {
+	s := Spec{Name: name, Hook: hook, Timeout: config.DefaultTaskTimeout, OnFailure: config.OnFailureFail, Local: hook == config.HookBuild}
+	if b, ok := config.BuiltinTask(name); ok {
+		cmd, ok := builtins[name]
+		if !ok {
+			return s, fmt.Errorf("built-in task %s is not implemented", name)
+		}
+		s.Builtin, s.Destructive, s.Command = true, b.Destructive, cmd(t, s.Local)
+		if name == "opcache:reset" && s.Command == "" && t.SiteURL == "" {
+			return s, fmt.Errorf("%s runs opcache:reset, which needs opcache_reset (a command that resets PHP-FPM's OPcache) or url", hook)
+		}
+		if name == "doctor" && t.SiteURL == "" {
+			return s, fmt.Errorf("%s runs doctor, which needs url", hook)
+		}
+		return s, nil
+	}
+	k, ok := defs[name]
+	if !ok || k == nil {
+		return s, fmt.Errorf("%s runs %q, which is neither a built-in task nor defined under [tasks.%s]", hook, name, name)
+	}
+	s.Command, s.Timeout, s.Destructive, s.Local = k.Run, k.TimeoutDuration(), k.Destructive, k.RunsLocal()
+	if k.OnFailure != "" {
+		s.OnFailure = k.OnFailure
+	}
+	return s, nil
 }
 
 // WithEnv returns specs with env added to each.

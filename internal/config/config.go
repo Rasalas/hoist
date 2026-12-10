@@ -29,6 +29,7 @@ var (
 	SnapshotsDir  = filepath.Join(Dir, "snapshots")         // gitignored copies of the server (hoist backup)
 	PlansDir      = filepath.Join(Dir, "plans")             // gitignored plans saved by --plan
 	CacheDir      = filepath.Join(Dir, "cache")             // gitignored local hash cache
+	LogsDir       = filepath.Join(Dir, "logs")              // gitignored logs of hoist task run
 )
 
 // VSCodeFile is the VS Code SFTP extension config, relative to the project root.

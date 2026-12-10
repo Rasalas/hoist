@@ -17,6 +17,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/task"
 )
 
 // The gate (ADR 024): every change to a server is Prepare → Authorize →
@@ -68,6 +69,53 @@ type Spec struct {
 	Release *ReleasePlan
 	// Hooks runs tasks around the swap of a file-phase run (ADR 040).
 	Hooks *Hooks
+	// Task is a task run outside a deploy (hoist task run, ADR 043).
+	Task *TaskRun
+}
+
+// TaskRun runs one task on the server once approved; it changes no file hoist tracks.
+type TaskRun struct {
+	Name string
+	Run  func(ctx context.Context) []task.Result
+}
+
+// PrepareTask prepares a task run: nothing is backed up, the inspection
+// only records the live release a saved plan is checked against.
+func PrepareTask(ctx context.Context, c remote.Client, spec Spec) (*Prepared, error) {
+	if spec.Task == nil {
+		return nil, errors.New("deploy: PrepareTask needs a task")
+	}
+	p := newPrepared(c, spec)
+	p.insp = &Inspection{byRemote: map[string]int{}}
+	if IsWholeRelease(spec.Strategy) {
+		sc, err := shell(c)
+		if err != nil {
+			return nil, err
+		}
+		cur, err := readCurrent(ctx, sc, spec.RemoteRoot)
+		if err != nil {
+			return nil, err
+		}
+		p.insp.Release = &ReleaseState{Current: cur}
+	}
+	return p, nil
+}
+
+// runTask executes an approved task run.
+func runTask(ctx context.Context, t *TaskRun) Outcome {
+	start := time.Now()
+	out := Outcome{State: Complete, Tasks: t.Run(ctx)}
+	for _, r := range out.Tasks {
+		if r.Status == task.Failed {
+			out.State, out.Stage = TaskFailed, StageAfterSwitch
+			out.Err = fmt.Errorf("task %s failed", r.Name)
+			if r.Error != "" {
+				out.Err = fmt.Errorf("task %s failed: %s", r.Name, r.Error)
+			}
+		}
+	}
+	out.Took = time.Since(start)
+	return out
 }
 
 // MarkerInput is what a Spec.Marker decision can depend on.
@@ -622,6 +670,9 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 	p.mu.Unlock()
 
 	s, ch := p.spec, a.s.ch
+	if s.Task != nil {
+		return runTask(ctx, s.Task)
+	}
 	j := &Job{RemoteRoot: s.RemoteRoot, Uploads: ch.Uploads, Deletes: ch.Deletes, Temp: s.Temp, Inspection: p.insp,
 		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs, PruneDirs: ch.PruneDirs, approved: true,
 		Includes: s.Includes, IncludesRaw: s.IncludesRaw, Identical: p.identical, Between: s.Between, RetryDelays: s.RetryDelays,

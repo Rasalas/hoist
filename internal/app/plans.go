@@ -83,6 +83,7 @@ type PlanOptions struct {
 	AllowRisky   bool     `json:"allow_risky,omitempty"`
 	Excludes     []string `json:"excludes,omitempty"` // hoist restore
 	Prune        bool     `json:"prune,omitempty"`    // hoist clean on a release target
+	Task         string   `json:"task,omitempty"`     // hoist task run
 }
 
 // PlanError is a plan that cannot be applied: unknown, expired, damaged,

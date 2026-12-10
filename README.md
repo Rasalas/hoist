@@ -560,10 +560,10 @@ hoist mark v2.3.0
 
 ```bash
 go test ./...                                  # unit tests, no network
-go test -tags integration -p 1 ./...           # also FTP/FTPS/SFTP against local Docker containers
+go test -tags integration -p 1 ./...           # also FTP/FTPS/SFTP/SSH against local Docker containers
 ```
 
-The integration tests start pure-ftpd (TLS required and plain), ProFTPD and vsftpd (TLS required) and an SFTP-only OpenSSH server from `testdata/servers/compose.yml` and tear them down afterwards (`HOIST_KEEP_SERVERS=1` keeps them). Every test that talks to a server runs against all of them. `-p 1` keeps the packages from starting the same containers at once. Tests never contact real servers.
+The integration tests start pure-ftpd (TLS required and plain), ProFTPD and vsftpd (TLS required), an SFTP-only OpenSSH server (2222) and an OpenSSH server with a shell, tar, coreutils, rsync and stub `php` and `composer` (2223) from `testdata/servers/compose.yml` and tear them down afterwards (`HOIST_KEEP_SERVERS=1` keeps them). Every test that talks to a server runs against all of them. `-p 1` keeps the packages from starting the same containers at once. Tests never contact real servers.
 
 To try hoist by hand against the containers:
 
@@ -573,14 +573,15 @@ mkdir -p /tmp/demo/.hoist && cd /tmp/demo && git init -q && echo '<?php echo 1;'
 cat > .hoist/config.toml <<'EOF'
 [targets.demo]
 env = "staging"
-protocol = "sftp"            # or "ftps" with port 2121 and tls_verify = false, or "ftp" with port 2122
+protocol = "sftp"            # or "ftps" with port 2121 and tls_verify = false, "ftp" with port 2122,
+                             # or "ssh" with port 2223 and strategy = "filephase"
 host = "localhost"
 port = 2222
 user = "hoist"
 remote_root = "www/demo"
 password = "env:HOIST_DEMO_PW"
 EOF
-export HOIST_DEMO_PW=hoistpw HOIST_KNOWN_HOSTS=/tmp/demo-known_hosts
+export HOIST_DEMO_PW=hoistpw HOIST_KNOWN_HOSTS=/tmp/demo-known_hosts HOIST_SSH_CONFIG=none
 hoist push --all --yes --trust-host-key
 ```
 

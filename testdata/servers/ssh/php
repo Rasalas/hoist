@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stub php for tests: records its arguments and answers -v.
+echo "php $*" >> "$HOME/.php-calls"
+case "$1" in
+  -v) echo "PHP 8.3.0 (cli) (hoist test stub)" ;;
+esac
+exit 0

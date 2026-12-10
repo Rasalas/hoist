@@ -17,7 +17,7 @@ Go CLI that deploys git-changed files to web servers reachable only over FTP, FT
 - `internal/app/edit.go` — `hoist edit` and browse's `e` (ADR 016); `internal/editor` resolves `$VISUAL`/`$EDITOR`.
 - `internal/snapshot` — snapshot store, manifest, parallel incremental copy (`Scan`, `Take`), archives; `app/backup.go` and `app/restore.go` drive it (ADR 017). Restore runs through `op` like a push.
 - `internal/casefold` — local names for backup and snapshot copies: `files/<path>`, or `case/<sha256>` when paths differ only in case (ADR 025).
-- `internal/remote` — FTP/FTPS and SFTP (pkg/sftp) behind `remote.Client` (every method takes a context), reached through `remote.Endpoint` and `remote.Dialer`; `Reconnecting` wraps every app connection (reads redial; the engine reconnects through `Redialer`); `ftplist.go` picks MLSD / `LIST -a` / `LIST` per connection (ADR 014); `remotetest` has an in-memory server and a fault injector, `testservers` the Docker setup.
+- `internal/remote` — FTP/FTPS, SFTP (pkg/sftp) and SSH behind `remote.Client`; `sshdial.go` is the one SSH login (~/.ssh/config, agent, ProxyJump, ADR 034), `shell.go` the `ShellClient` of protocol ssh (`Exec`, symlinks; `AsShell` looks through `Reconnecting`) (every method takes a context), reached through `remote.Endpoint` and `remote.Dialer`; `Reconnecting` wraps every app connection (reads redial; the engine reconnects through `Redialer`); `ftplist.go` picks MLSD / `LIST -a` / `LIST` per connection (ADR 014); `remotetest` has an in-memory server (`ShellMem` adds symlinks and a `Run` hook), a fault injector, `testservers` the Docker setup.
 - `internal/ftp` — fork of jlaffaye/ftp v0.2.4; only `hoist.go` is ours. Keep the other files identical to upstream.
 - `internal/ui/presenter` — renders app events per audience (ADR 028): `human.go` (inline and plain), `json.go` (the `--json` schema and `--porcelain`), `interact.go` (inline review, line prompts, nobody).
 - `internal/ui/theme` — every color, glyph and Lip Gloss style; each `Theme` has its own renderer. `internal/ui/view` — cards, plans, diffs and buttons as strings. `internal/ui/tui` — the live parts: `Live` (spinner/progress region), `RunReview` (confirmation), `RunPicker` (remote picker, ADR 020). No alternate screen (ADR 018).
@@ -40,19 +40,19 @@ Go CLI that deploys git-changed files to web servers reachable only over FTP, FT
 ## Safety for agents
 
 - Never connect to a real server, including hosts found in any sftp.json. Test against the Docker servers in `testdata/servers/` or the reserved `*.invalid` hosts used in `cmd/cmd_test.go`.
-- Set `HOIST_KNOWN_HOSTS` to a scratch file when running hoist by hand; otherwise it reads `~/.ssh/known_hosts` and writes `~/.config/hoist/known_hosts`.
+- Set `HOIST_KNOWN_HOSTS` to a scratch file when running hoist by hand; otherwise it reads `~/.ssh/known_hosts` and writes `~/.config/hoist/known_hosts`. Set `HOIST_SSH_CONFIG=none` and unset `SSH_AUTH_SOCK`, or point them at scratch files, so `sftp`/`ssh` targets do not read your `~/.ssh/config` or use your agent. Always pass the Docker port explicitly.
 - Do not choose "Save to macOS Keychain" in manual tests; use `env:` password references.
 
 ## Development
 
 ```bash
 go test ./...                                  # unit tests, no network
-go test -tags integration -p 1 ./...           # starts pure-ftpd (TLS + plain), ProFTPD, vsftpd and OpenSSH in Docker
+go test -tags integration -p 1 ./...           # starts pure-ftpd (TLS + plain), ProFTPD, vsftpd and two OpenSSH servers in Docker
 HOIST_KEEP_SERVERS=1 go test -tags integration -p 1 ./...   # leave containers up
 docker compose -f testdata/servers/compose.yml down -v
 ```
 
-`-p 1` matters: each integration package starts and stops the same containers. `testservers.All` lists every server; integration tests loop over it with `testservers.Each`. Test credentials: user `hoist`, password `hoistpw`, ports 2121 (pure-ftpd, FTPS required), 2122 (pure-ftpd, plain FTP), 2123 (ProFTPD, FTPS required), 2124 (vsftpd, FTPS required), 2222 (SFTP only, no shell). vsftpd runs under xinetd because its standalone listener segfaults on the second TLS session.
+`-p 1` matters: each integration package starts and stops the same containers. `testservers.All` lists every server; integration tests loop over it with `testservers.Each`. Test credentials: user `hoist`, password `hoistpw`, ports 2121 (pure-ftpd, FTPS required), 2122 (pure-ftpd, plain FTP), 2123 (ProFTPD, FTPS required), 2124 (vsftpd, FTPS required), 2222 (SFTP only, no shell), 2223 (SSH with a shell, tar, coreutils, rsync, stub php/composer; `testservers.SSH`, used with strategy filephase until releases exist). vsftpd runs under xinetd because its standalone listener segfaults on the second TLS session.
 
 To drive the interactive parts non-interactively, run hoist inside `tmux new-session -d -x 100 -y 30` and use `send-keys` / `capture-pane`. Wait until the question is on screen before sending keys: keys typed earlier are discarded on purpose. Send text with `send-keys -l` (a bare `home` is the Home key).
 

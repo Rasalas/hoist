@@ -35,6 +35,9 @@ func liveProject(t *testing.T, s testservers.Server) (dir, root string) {
 	if s.Protocol == "ftps" {
 		cfg += "tls_verify = false\n"
 	}
+	if s.Protocol == "ssh" {
+		cfg += "strategy = \"filephase\"\n"
+	}
 	write(t, dir, ".hoist/config.toml", cfg)
 	setenv(t, "HOIST_IT_PASSWORD", testservers.Password)
 	return dir, root

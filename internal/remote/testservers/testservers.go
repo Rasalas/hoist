@@ -32,14 +32,19 @@ type Server struct {
 }
 
 // All lists pure-ftpd with TLS required (ftps) and without TLS (ftp),
-// ProFTPD and vsftpd with TLS required, and an SFTP-only OpenSSH.
+// ProFTPD and vsftpd with TLS required, an SFTP-only OpenSSH and an
+// OpenSSH with a shell (ssh, used with strategy filephase here).
 var All = []Server{
 	{"ftps", remote.FTPS, 2121},
 	{"ftp", remote.FTP, 2122},
 	{"proftpd", remote.FTPS, 2123},
 	{"vsftpd", remote.FTPS, 2124},
 	{"sftp", remote.SFTP, 2222},
+	SSH,
 }
+
+// SSH is the OpenSSH server with a shell, tar, coreutils, rsync and stub php and composer.
+var SSH = Server{"ssh", remote.SSH, 2223}
 
 // ComposeFile is the absolute path of testdata/servers/compose.yml.
 func ComposeFile() string {
@@ -87,7 +92,11 @@ func waitBanner(addr string) error {
 
 // Target describes s with the given remote root.
 func (s Server) Target(root string) *config.Target {
-	return &config.Target{Name: s.Name, Protocol: s.Protocol, Host: "localhost", Port: s.Port, User: User, RemoteRoot: root}
+	t := &config.Target{Name: s.Name, Protocol: s.Protocol, Host: "localhost", Port: s.Port, User: User, RemoteRoot: root}
+	if s.Protocol == remote.SSH {
+		t.Strategy = config.StrategyFilePhase // releases are not implemented yet
+	}
+	return t
 }
 
 // Options are dial options that trust the container's certificate or key.

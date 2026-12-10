@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stub composer for tests: records its arguments and creates vendor/autoload.php on install.
+echo "composer $*" >> "$HOME/.composer-calls"
+case "$1" in
+  install) mkdir -p vendor && echo '<?php // stub' > vendor/autoload.php ;;
+  --version) echo "Composer version 2.8.0 (hoist test stub)" ;;
+esac
+exit 0

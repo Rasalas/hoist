@@ -33,7 +33,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "docker compose up: %v\n%s", err, out)
 		os.Exit(1)
 	}
-	for _, addr := range []string{"127.0.0.1:2121", "127.0.0.1:2122", "127.0.0.1:2123", "127.0.0.1:2124", "127.0.0.1:2222"} {
+	for _, addr := range []string{"127.0.0.1:2121", "127.0.0.1:2122", "127.0.0.1:2123", "127.0.0.1:2124", "127.0.0.1:2222", "127.0.0.1:2223"} {
 		if err := waitBanner(addr); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

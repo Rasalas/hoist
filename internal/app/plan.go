@@ -528,6 +528,9 @@ func (pl *planned) complete(uploads int) bool {
 
 // localUser prefers the CI's actor over the runner's OS account.
 func (a *App) localUser() string {
+	if a.RT.User != "" {
+		return a.RT.User
+	}
 	for _, k := range []string{"GITHUB_ACTOR", "GITLAB_USER_LOGIN"} {
 		if v := a.RT.Getenv(k); v != "" {
 			return v

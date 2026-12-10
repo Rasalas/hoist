@@ -31,7 +31,7 @@ func newBuilder(ctx context.Context, s *Session, rt *app.Runtime) *builder {
 	b := &builder{ctx: ctx, s: s, dir: s.Project(), clock: rt.Now().Add(-72 * time.Hour).Truncate(time.Minute)}
 	b.srv = newServer(s.Dir, pace{}, &taskSim{})
 	setup := &app.Runtime{Stdout: &b.log, Stderr: &b.log, Dir: b.dir, LookupEnv: rt.LookupEnv, Version: rt.Version,
-		Now: func() time.Time { return b.clock }, Host: "build-01", PID: 4242}
+		Now: func() time.Time { return b.clock }, User: "alex", Host: "alex-laptop", PID: 4242}
 	s.configure(setup, b.srv)
 	b.rt = setup
 	return b

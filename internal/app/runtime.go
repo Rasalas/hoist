@@ -40,6 +40,8 @@ type Runtime struct {
 	// Host and PID name this run in the deploy lock; "" and 0 mean the process's own.
 	Host string
 	PID  int
+	// User names who deploys in markers and the lock; "" means the CI actor or the OS account.
+	User string
 	// HTTP fetches the target's url for hoist doctor; nil means a default client.
 	HTTP *http.Client
 	// CacheDir holds build checkouts and caches; "" means $HOIST_CACHE_DIR,

@@ -1,6 +1,9 @@
 package theme
 
 import (
+	"io"
+	"os"
+
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 )
@@ -33,6 +36,8 @@ type Theme struct {
 	NoColor bool
 	ASCII   bool
 	Plain   bool // no escape codes at all
+	// Renderer builds every style; its color profile belongs to this theme only.
+	Renderer *lipgloss.Renderer
 }
 
 // Options override environment detection.
@@ -43,37 +48,63 @@ type Options struct {
 	NoColor bool
 	ASCII   bool
 	Fixed   bool // ignore NO_COLOR, HOIST_COLOR_SCHEME and HOIST_ASCII
+	// Output is where the styles are written; its terminal decides the color
+	// profile unless Profile is set. Default: os.Stdout.
+	Output  io.Writer
+	Profile *termenv.Profile
+	// LookupEnv reads the environment (default os.LookupEnv).
+	LookupEnv func(string) (string, bool)
 }
 
 // Default builds a theme from NO_COLOR, HOIST_COLOR_SCHEME and HOIST_ASCII.
 func Default() Theme { return New(Options{}) }
 
-// New builds a theme. Plain mode also switches the global Lip Gloss renderer
-// to the ASCII profile so no style emits escape codes.
+// New builds a theme with its own Lip Gloss renderer. Plain mode gives the
+// renderer the ASCII profile so no style emits escape codes.
 func New(o Options) Theme {
 	t := Theme{NoColor: o.NoColor || o.Plain, ASCII: o.ASCII || o.Plain, Plain: o.Plain}
+	env := o.LookupEnv
+	if env == nil {
+		env = os.LookupEnv
+	}
 	scheme := o.Scheme
 	if !o.Fixed {
-		t.NoColor = t.NoColor || NoColorEnv()
-		t.ASCII = t.ASCII || asciiEnv()
+		t.NoColor = t.NoColor || noColorEnv(env)
+		t.ASCII = t.ASCII || asciiEnv(env)
 		if scheme == SchemeAuto {
-			scheme = schemeFromEnv()
+			scheme = schemeFromEnv(env)
 		}
 	}
-	if o.Plain {
-		lipgloss.SetColorProfile(termenv.Ascii)
+	out := o.Output
+	if out == nil {
+		out = os.Stdout
+	}
+	t.Renderer = lipgloss.NewRenderer(out)
+	switch {
+	case o.Plain:
+		t.Renderer.SetColorProfile(termenv.Ascii)
+	case o.Profile != nil:
+		t.Renderer.SetColorProfile(*o.Profile)
 	}
 	t.Palette = newPalette(scheme, t.NoColor)
 	t.Glyphs = unicodeGlyphs
 	if t.ASCII {
 		t.Glyphs = asciiGlyphs
 	}
-	t.Styles = newStyles(t.Palette, t.Glyphs, t.NoColor)
+	t.Styles = newStyles(t.Renderer, t.Palette, t.Glyphs, t.NoColor)
 	return t
 }
 
-func newStyles(p Palette, g Glyphs, noColor bool) Styles {
-	s := lipgloss.NewStyle
+// NewStyle starts a style on the theme's renderer.
+func (t Theme) NewStyle() lipgloss.Style {
+	if t.Renderer == nil {
+		return lipgloss.NewStyle()
+	}
+	return t.Renderer.NewStyle()
+}
+
+func newStyles(r *lipgloss.Renderer, p Palette, g Glyphs, noColor bool) Styles {
+	s := r.NewStyle
 	bar := lipgloss.Border{Left: g.Bar}
 	card := func(c lipgloss.TerminalColor) lipgloss.Style {
 		return s().Border(bar, false, false, false, true).BorderForeground(c).PaddingLeft(1)

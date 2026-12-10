@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 )
 
 func TestNoColorUsesNoColorEverywhere(t *testing.T) {
@@ -66,5 +67,21 @@ func TestEveryTokenHasBothVariants(t *testing.T) {
 		if len(p.light) != 7 || len(p.dark) != 7 {
 			t.Errorf("%s: bad hex pair %+v", name, p)
 		}
+	}
+}
+
+func TestThemesKeepTheirOwnProfile(t *testing.T) {
+	before := lipgloss.ColorProfile()
+	plain := New(Options{Plain: true})
+	tc := termenv.TrueColor
+	color := New(Options{Scheme: SchemeDark, Fixed: true, Profile: &tc})
+	if lipgloss.ColorProfile() != before {
+		t.Error("a theme must not change the global color profile")
+	}
+	if strings.Contains(plain.Styles.SymAdd.Render("+"), "\x1b[") {
+		t.Error("plain theme emits escape codes")
+	}
+	if !strings.Contains(color.Styles.SymAdd.Render("+"), "\x1b[") {
+		t.Error("true-color theme emits no escape codes")
 	}
 }

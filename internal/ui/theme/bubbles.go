@@ -3,14 +3,13 @@ package theme
 import (
 	"github.com/charmbracelet/bubbles/spinner"
 	"github.com/charmbracelet/bubbles/textinput"
-	"github.com/charmbracelet/lipgloss"
 )
 
 // ApplyTextInput styles a text input.
 func ApplyTextInput(t Theme, ti *textinput.Model) {
 	ti.Prompt = t.Glyphs.Cursor + " "
 	ti.PromptStyle = t.Styles.Cursor
-	ti.TextStyle = lipgloss.NewStyle()
+	ti.TextStyle = t.NewStyle()
 	ti.PlaceholderStyle = t.Styles.Subtle
 	ti.Cursor.Style = t.Styles.Cursor
 }

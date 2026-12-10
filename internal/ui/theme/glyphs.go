@@ -1,7 +1,6 @@
 package theme
 
 import (
-	"os"
 	"strings"
 )
 
@@ -40,12 +39,12 @@ var asciiGlyphs = Glyphs{
 }
 
 // asciiEnv reports whether HOIST_ASCII=1 or a C locale asks for ASCII output.
-func asciiEnv() bool {
-	if os.Getenv("HOIST_ASCII") == "1" {
+func asciiEnv(env func(string) (string, bool)) bool {
+	if v, _ := env("HOIST_ASCII"); v == "1" {
 		return true
 	}
 	for _, k := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
-		if v := os.Getenv(k); v != "" {
+		if v, _ := env(k); v != "" {
 			return v == "C" || v == "POSIX" || !strings.Contains(strings.ToUpper(v), "UTF")
 		}
 	}

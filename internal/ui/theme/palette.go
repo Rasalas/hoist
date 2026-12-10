@@ -3,7 +3,6 @@
 package theme
 
 import (
-	"os"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -81,8 +80,9 @@ func newPalette(scheme Scheme, noColor bool) Palette {
 }
 
 // schemeFromEnv reads HOIST_COLOR_SCHEME; invalid values mean auto.
-func schemeFromEnv() Scheme {
-	switch strings.ToLower(os.Getenv("HOIST_COLOR_SCHEME")) {
+func schemeFromEnv(env func(string) (string, bool)) Scheme {
+	v, _ := env("HOIST_COLOR_SCHEME")
+	switch strings.ToLower(v) {
 	case "light":
 		return SchemeLight
 	case "dark":
@@ -92,8 +92,8 @@ func schemeFromEnv() Scheme {
 	}
 }
 
-// NoColorEnv reports whether NO_COLOR is present, even when empty (no-color.org).
-func NoColorEnv() bool {
-	_, ok := os.LookupEnv("NO_COLOR")
+// noColorEnv reports whether NO_COLOR is present, even when empty (no-color.org).
+func noColorEnv(env func(string) (string, bool)) bool {
+	_, ok := env("NO_COLOR")
 	return ok
 }

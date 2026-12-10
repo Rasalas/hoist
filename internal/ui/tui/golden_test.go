@@ -13,7 +13,6 @@ import (
 
 	"github.com/charmbracelet/bubbles/cursor"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 	"github.com/rasalas/hoist/internal/deploy"
@@ -401,16 +400,15 @@ func TestGoldenScreens(t *testing.T) {
 	since = func(time.Time) time.Duration { return 3 * time.Second }
 	t.Cleanup(func() {
 		time.Local, since = oldLocal, oldSince
-		lipgloss.SetColorProfile(termenv.Ascii)
 	})
 	dir := filepath.Join("testdata", "golden")
 	want := map[string]bool{}
 	for _, v := range variants {
 		for _, w := range []int{80, 120} {
 			for _, s := range screens {
-				lipgloss.SetColorProfile(v.profile)
-				p := &page{th: theme.New(v.opts), w: w}
-				lipgloss.SetColorProfile(v.profile)
+				opts := v.opts
+				opts.Profile = &v.profile
+				p := &page{th: theme.New(opts), w: w}
 				s.render(p)
 				name := fmt.Sprintf("%s.%s.%d.ansi", s.name, v.name, w)
 				want[name] = true

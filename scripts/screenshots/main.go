@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// Terminal colors of hoist's dark theme (scripts/gallery.sh) and the stage of tbuck.de's project images.
+// Terminal colors of hoist's dark theme (scripts/gallery.sh), and the stage of the website motives.
 const (
 	termBG    = "#0d1017"
 	fontSize  = 14
@@ -297,7 +297,7 @@ func nest(svg string, x, y, w, h, maxScale float64) (string, float64) {
 }
 
 // fontStyle is the stage's font: Google Fonts for the published SVG (like
-// tbuck.de's images), the local font file only when rasterizing.
+// the website's other project images), the local font file only when rasterizing.
 func fontStyle(web bool) string {
 	imp := ""
 	if web {
@@ -306,7 +306,7 @@ func fontStyle(web bool) string {
 	return "<style>\n      " + imp + "text { font-family: " + stageFont + "; }\n    </style>"
 }
 
-// window draws tbuck.de's terminal window: shadow, body, title bar, traffic lights.
+// window draws the website motives' terminal window: shadow, body, title bar, traffic lights.
 func window(x, y, w, h float64, title string) string {
 	return fmt.Sprintf(`  <g transform="translate(%[1]g, %[2]g)">
     <rect x="4" y="4" width="%[3]g" height="%[4]g" rx="10" fill="#000" opacity="0.35"/>

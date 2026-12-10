@@ -246,7 +246,7 @@ func markerNotes(m *meta.Marker, read bool) []Note {
 	return nil
 }
 
-// MarkerSummary is "2026-12-01 09:00 UTC by tbuck from main".
+// MarkerSummary is "2026-12-01 09:00 UTC by alex from main".
 func MarkerSummary(m *meta.Marker) string {
 	s := m.DeployedAt.UTC().Format("2006-01-02 15:04 UTC")
 	if m.User != "" {

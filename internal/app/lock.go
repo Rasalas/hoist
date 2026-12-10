@@ -64,7 +64,7 @@ func (a *App) acquireLock(ctx context.Context, s *Session, c remote.Client, oper
 	return h, nil
 }
 
-// lockSummary is "tbuck on mbp.local (pid 4242), hoist push since 2026-12-10 15:04 UTC".
+// lockSummary is "alex on alex-laptop (pid 4242), hoist push since 2026-12-10 15:04 UTC".
 func lockSummary(l *meta.Lock) string {
 	s := l.Holder() + ", hoist " + l.Operation
 	if !l.AcquiredAt.IsZero() {

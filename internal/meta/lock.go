@@ -44,7 +44,7 @@ type Lock struct {
 // Expired reports whether the lock no longer holds at now.
 func (l *Lock) Expired(now time.Time) bool { return !now.Before(l.ExpiresAt) }
 
-// Holder is "tbuck on mbp.local (pid 4242)".
+// Holder is "alex on alex-laptop (pid 4242)".
 func (l *Lock) Holder() string {
 	who := l.Owner.User
 	if who == "" {

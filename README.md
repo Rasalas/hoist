@@ -232,7 +232,7 @@ Target names: the slugged `name` (or `default`), `config-N` for unnamed array en
 | `hoist update [--check] [--version X]` | Replace hoist with the latest release (or X) after checking it against the release's checksums. |
 | `hoist version` | Print the version, commit and build date (also `--version`). |
 
-Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that connect over SFTP also take `--trust-host-key`.
+Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that connect over SFTP or SSH also take `--trust-host-key`.
 
 ### Examples
 

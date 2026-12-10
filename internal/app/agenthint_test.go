@@ -15,13 +15,17 @@ import (
 type recorder struct {
 	mu   sync.Mutex
 	busy []string
+	pass []string
 }
 
 func (r *recorder) Emit(e Event) {
-	if b, ok := e.(Busy); ok {
-		r.mu.Lock()
-		r.busy = append(r.busy, b.Text)
-		r.mu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch e := e.(type) {
+	case Busy:
+		r.busy = append(r.busy, e.Text)
+	case Pass:
+		r.pass = append(r.pass, e.Text)
 	}
 }
 

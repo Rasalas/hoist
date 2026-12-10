@@ -278,7 +278,10 @@ are ignored).
   merge. A file that cannot be merged (binary, minified) keeps its drift and
   gets a warning line saying why. A conflict ends the review: nothing runs,
   the file holds the conflict markers, and the result card says to resolve
-  them and push again (exit 3). The hint lists `p pull` while a row is
+  them and push again (exit 3). The plan card above the review cannot
+  change, so it still shows the drift; when the review closes, a line
+  `✓ Merged the server's change into <file> (in the working tree)` says what
+  `p` did, whether the run goes ahead or is cancelled. The hint lists `p pull` while a row is
   drifted. Release targets and runs without a person (`--yes`, `--apply`, CI,
   agents) offer no `p`.
 - Without a terminal for the live part but with a terminal on stdin, a line

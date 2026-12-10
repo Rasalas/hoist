@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,8 +97,14 @@ func TestPInTheReviewMergesAndUploads(t *testing.T) {
 	mem.Put("/www/index.php", "A\nb\nc\nd\ne\n")
 	put(t, dir, "index.php", "a\nb\nc\nd\nE\n")
 	gitIn(t, dir, "commit", "-qam", "local change")
+	rec := &recorder{}
+	a.Out = rec
 	if err := a.Push(context.Background(), PushOptions{}); err != nil {
 		t.Fatalf("push: %v", err)
+	}
+	// The plan card above the review still shows the drift; a line below says what p did.
+	if !slices.Contains(rec.pass, "Merged the server's change into index.php (in the working tree)") {
+		t.Errorf("no line about the merge: %q", rec.pass)
 	}
 	if len(r.rows) != 1 || !r.rows[0].File.Pulled || r.rows[0].File.Drift != "" || r.rows[0].Err != "" {
 		t.Fatalf("rows %+v", r.rows)

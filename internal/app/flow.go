@@ -197,6 +197,9 @@ func (f *flow) confirm(ctx context.Context) (deploy.Approval, error) {
 	stop := f.a.held.keepAlive()
 	a, err := Confirm(ctx, f.o.prep, f.request(ups, dels, f.clean), f.yes, f.a.Ask, f.review(), pick, f, f.question(len(ups), len(dels), 0))
 	stop()
+	if !errors.Is(err, ErrPullConflict) {
+		f.pull.report()
+	}
 	switch {
 	case errors.Is(err, ErrPullConflict) && f.pull != nil:
 		return a, f.pull.conflict(f.rep)

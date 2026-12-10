@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -559,6 +560,7 @@ type reviewPull struct {
 	diffs map[int]string // previous local file → merge, per upload
 	// stopped is the conflict that ended the review.
 	stopped *PullFile
+	merged  []string // working-tree files p merged, in order
 }
 
 func (a *App) newReviewPull(pl *planned, o *op) *reviewPull {
@@ -626,7 +628,23 @@ func (rp *reviewPull) row(i int) PullRow {
 	if d, err := gitdiff.UnifiedDiff(it.Rel+" (local)", merged.before, it.Rel+" (merged)", merged.after); err == nil {
 		rp.diffs[i] = d
 	}
+	rp.merged = append(rp.merged, it.Rel)
 	return PullRow{File: rp.o.planFile(it)}
+}
+
+// report says below the review which files p merged: the plan card above
+// it still shows them as changed on the server, and the merge stays in the
+// working tree whether the run goes ahead or not.
+func (rp *reviewPull) report() {
+	if rp == nil {
+		return
+	}
+	rp.mu.Lock()
+	files := slices.Clone(rp.merged)
+	rp.mu.Unlock()
+	if len(files) > 0 {
+		rp.a.emit(Pass{Text: "Merged the server's change into " + strings.Join(files, ", ") + " (in the working tree)"})
+	}
 }
 
 // diff is what came from the server into a merged upload; ok is false for other rows.

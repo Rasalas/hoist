@@ -26,11 +26,13 @@ type Mem struct {
 	Links map[string]string    // symlink → target as stored; only ShellMem makes them
 	Times map[string]time.Time // modification times; each write advances a fake clock by a minute
 	clock time.Time
+	exact map[string]time.Time // real write times, for Exact
 }
 
 // NewMem returns an empty server with the given files.
 func NewMem(files map[string]string) *Mem {
-	m := &Mem{Files: map[string][]byte{}, Dirs: map[string]bool{}, Times: map[string]time.Time{}, clock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	m := &Mem{Files: map[string][]byte{}, Dirs: map[string]bool{}, Times: map[string]time.Time{}, clock: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		exact: map[string]time.Time{}}
 	for p, c := range files {
 		m.put(clean(p), []byte(c))
 	}
@@ -92,11 +94,45 @@ func (m *Mem) Put(p, content string) {
 }
 
 // Rewrite replaces a file's content and keeps its modification time, as a
-// listing with minute precision shows a write within the same minute.
+// listing with minute precision shows a write within the same minute. Exact
+// shows the write.
 func (m *Mem) Rewrite(p, content string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.Files[m.real(p, true)] = []byte(content)
+	p = m.real(p, true)
+	m.Files[p] = []byte(content)
+	m.exact[p] = time.Now()
+}
+
+// Age moves the real write times of every file d into the past, as if
+// they were written before the test started.
+func (m *Mem) Age(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for p, t := range m.exact {
+		m.exact[p] = t.Add(-d)
+	}
+}
+
+// Exact is a server whose listings show the fake minutes of Mem while
+// ModTime (MLST, MDTM) shows the real write time to the second.
+type Exact struct{ *Mem }
+
+func (e Exact) ModTime(ctx context.Context, p string) (time.Time, error) {
+	if err := ctx.Err(); err != nil {
+		return time.Time{}, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p = e.real(p, true)
+	if _, ok := e.Files[p]; !ok {
+		return time.Time{}, &fs.PathError{Op: "mdtm", Path: p, Err: fs.ErrNotExist}
+	}
+	t, ok := e.exact[p]
+	if !ok {
+		t = time.Now() // written by a shell command: as new as can be
+	}
+	return t.UTC().Truncate(time.Second), nil
 }
 
 // Get returns a file's content and whether it exists.
@@ -122,6 +158,7 @@ func (m *Mem) Paths() []string {
 func (m *Mem) touch(p string) {
 	m.clock = m.clock.Add(time.Minute)
 	m.Times[p] = m.clock
+	m.exact[p] = time.Now()
 }
 
 func (m *Mem) dirExists(d string) bool { return d == "." || d == "/" || m.Dirs[d] }
@@ -263,6 +300,8 @@ func (m *Mem) Rename(ctx context.Context, from, to string) error {
 	m.Files[to] = b
 	m.Times[to] = m.Times[from]
 	delete(m.Times, from)
+	m.exact[to] = m.exact[from]
+	delete(m.exact, from)
 	return nil
 }
 
@@ -308,6 +347,11 @@ type Faults struct {
 	OnRemove   func(p string) error
 	OnDownload func(p string) error
 	Calls      []string // "op path" for every call that reached the hooks
+}
+
+// ModTime forwards to the wrapped client.
+func (f *Faults) ModTime(ctx context.Context, p string) (time.Time, error) {
+	return remote.ModTime(ctx, f.Client, p)
 }
 
 // ErrInjected is the error the helpers below return.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
@@ -101,5 +102,70 @@ func TestReleasePushStopsWhenTheLiveReleaseChangesBeforeTheSwitch(t *testing.T) 
 				}
 			}
 		})
+	}
+}
+
+// inspectionMinute writes old.php again 20 seconds before the inspection:
+// its listing shows the inspection's minute, MDTM the earlier second.
+func inspectionMinute(mem *remotetest.Mem) {
+	mem.Put("/www/old.php", "x")
+	mem.Age(20 * time.Second)
+}
+
+// On a server whose listings show minutes but MDTM shows seconds, the
+// re-check downloads nothing written before the inspection, and still
+// notices a write after it that keeps size and listed time.
+func TestRecheckUsesExactTimesFromMDTM(t *testing.T) {
+	t.Parallel()
+	for _, exact := range []bool{false, true} {
+		dir := project(t, "staging")
+		mem := remotetest.NewMem(atBase())
+		mem.Age(time.Hour)
+		var c remote.Client = mem
+		if exact {
+			c = remotetest.Exact{Mem: mem}
+		}
+		staged, swapped, late := false, false, 0
+		fakeServerClient(t, &remotetest.Faults{Client: c,
+			OnUpload: func(p string) error {
+				if strings.Contains(p, "lock.json") {
+					inspectionMinute(mem)
+				}
+				staged = staged || strings.Contains(p, "index.php.hoist-")
+				return nil
+			},
+			OnRename: func(from, _ string) error {
+				swapped = swapped || strings.Contains(from, "index.php.hoist-")
+				return nil
+			},
+			OnDownload: func(string) error {
+				if staged && !swapped {
+					late++
+				}
+				return nil
+			}})
+		if _, errOut, code := run(t, dir, "push", "--yes", "--delete"); code != 0 {
+			t.Fatal(errOut)
+		}
+		if exact && late != 0 || !exact && late == 0 {
+			t.Errorf("exact %v: %d downloads after phase 1", exact, late)
+		}
+	}
+
+	dir := project(t, "staging")
+	mem := remotetest.NewMem(atBase())
+	mem.Age(time.Hour)
+	fakeServerClient(t, &remotetest.Faults{Client: remotetest.Exact{Mem: mem}, OnUpload: func(p string) error {
+		if strings.Contains(p, "lock.json") {
+			inspectionMinute(mem)
+		}
+		if strings.Contains(p, "index.php.hoist-") {
+			mem.Rewrite("/www/old.php", "y") // same size, same listed minute
+		}
+		return nil
+	}})
+	out, errOut, code := run(t, dir, "push", "--yes", "--delete")
+	if code != exitDrift || !strings.Contains(out+errOut, "old.php") {
+		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
 	}
 }

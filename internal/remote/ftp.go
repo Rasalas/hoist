@@ -27,6 +27,7 @@ type ftpClient struct {
 	host      string
 	warn      func(string)
 	warned    bool
+	noMDTM    bool // the server refused MDTM once
 }
 
 type tlsMode int

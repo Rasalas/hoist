@@ -41,7 +41,8 @@ func (e *ChangedError) Error() string {
 // Recheck is what the check before the swap cost.
 type Recheck struct {
 	Folders int // listings
-	Hashed  int // files downloaded because the listing could not prove them unchanged
+	Timed   int // files proven unchanged by their exact time (MLST or MDTM)
+	Hashed  int // files downloaded because neither listing nor exact time proved them unchanged
 	Took    time.Duration
 }
 
@@ -73,6 +74,7 @@ func (r *runner) recheck() (*ChangedError, error) {
 		now[d] = byName(es)
 	}
 	offset, known := r.clockOffset(now)
+	ex := &exactClock{r: r}
 	var changes []ServerChange
 	for _, it := range items {
 		st, ok := in.State(it.Remote)
@@ -101,6 +103,10 @@ func (r *runner) recheck() (*ChangedError, error) {
 		if old, ok := lookup(byName(in.listed[d]), name); ok && !old.ModTime.IsZero() && old.ModTime.Equal(cur.ModTime) && old.Size == cur.Size &&
 			known && old.ModTime.Before(in.listedAt[d].Add(offset).Add(-time.Minute).Truncate(time.Minute)) {
 			continue // listed alike, and old enough that a later write would show another time
+		}
+		if ex.before(it.Remote, in.listedAt[d]) {
+			stats.Timed++
+			continue
 		}
 		stats.Hashed++
 		same, err := r.sameAsInspected(it.Remote, st)
@@ -156,6 +162,56 @@ func (r *runner) clockOffset(now map[string]map[string]remote.Entry) (time.Durat
 		}
 		if d := e.ModTime.Sub(r.stagedAt[i]); !known || d < off {
 			off, known = d, true
+		}
+	}
+	return off, known
+}
+
+// exactClock compares exact server times (MLST, MDTM) with the local clock,
+// offset by the temp files phase 1 wrote.
+type exactClock struct {
+	r      *runner
+	asked  bool
+	known  bool
+	offset time.Duration
+}
+
+// before reports whether p was last written before local time t: then it
+// still holds what the inspection read after t.
+func (x *exactClock) before(p string, t time.Time) bool {
+	if !x.asked {
+		x.asked = true
+		x.offset, x.known = x.measure()
+	}
+	if !x.known || t.IsZero() {
+		return false
+	}
+	mt, err := remote.ModTime(x.r.ctx, x.r.c, p)
+	// Exact times are whole seconds: a write in the second of t may show the second before.
+	return err == nil && !mt.IsZero() && !mt.Add(time.Second).After(t.Add(x.offset))
+}
+
+// measure is the smallest difference between a temp file's exact time and
+// when its upload finished; up to three temp files are asked.
+func (x *exactClock) measure() (time.Duration, bool) {
+	r := x.r
+	var off time.Duration
+	known, asked := false, 0
+	for i, tmp := range r.temps {
+		if tmp == "" || i >= len(r.stagedAt) || r.stagedAt[i].IsZero() {
+			continue
+		}
+		mt, err := remote.ModTime(r.ctx, r.c, tmp)
+		if errors.Is(err, remote.ErrNoModTime) {
+			return 0, false
+		}
+		if err == nil && !mt.IsZero() {
+			if d := mt.Sub(r.stagedAt[i]); !known || d < off {
+				off, known = d, true
+			}
+		}
+		if asked++; asked == 3 {
+			break
 		}
 	}
 	return off, known

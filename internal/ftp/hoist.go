@@ -38,3 +38,13 @@ func ParseMLSDLine(line string, loc *time.Location) (*Entry, error) {
 func ParseListLine(line string, now time.Time, loc *time.Location) (*Entry, error) {
 	return parseListLine(line, now, loc)
 }
+
+// MDTM asks for a file's modification time (UTC) whether or not FEAT lists
+// MDTM: some servers answer it without implementing FEAT.
+func (c *ServerConn) MDTM(path string) (time.Time, error) {
+	_, msg, err := c.cmd(StatusFile, "MDTM %s", path)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.ParseInLocation(timeFormat, msg, time.UTC)
+}

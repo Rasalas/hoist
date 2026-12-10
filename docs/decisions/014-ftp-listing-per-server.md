@@ -30,4 +30,4 @@ The integration tests run the same client, deploy and command tests against pure
 
 ## Consequences
 
-Dotfiles appear on every server tested, including the ProFTPD case where `-a` would be read as a file name. Upstream fixes to jlaffaye/ftp have to be copied by hand. LIST times have minute precision and are read as UTC; MLSD times are exact.
+Dotfiles appear on every server tested, including the ProFTPD case where `-a` would be read as a file name. Upstream fixes to jlaffaye/ftp have to be copied by hand. LIST times have minute precision and are read as UTC; MLSD times are exact. Where a check needs a file's exact time (ADR 046), hoist asks `MLST` when FEAT lists it, `MDTM` otherwise: ProFTPD lists both, vsftpd lists `MDTM`, and this pure-ftpd build implements no FEAT at all but answers `MDTM`.

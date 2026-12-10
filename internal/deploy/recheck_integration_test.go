@@ -51,8 +51,9 @@ func TestLiveRecheckStopsBeforeTheSwap(t *testing.T) {
 }
 
 // TestLiveRecheckCost logs what the re-check adds to a run of 300 files in
-// 10 folders. Files written in the inspection's minute are hashed; with
-// HOIST_RECHECK_COST=1 the test also waits three minutes and measures again.
+// 10 folders: written right before the run they are hashed, a few seconds
+// before it MDTM proves them unchanged. With HOIST_RECHECK_COST=1 the test
+// also waits three minutes and measures again.
 func TestLiveRecheckCost(t *testing.T) {
 	s := ftpServer(t)
 	local, server := map[string]string{}, map[string]string{}
@@ -64,7 +65,7 @@ func TestLiveRecheckCost(t *testing.T) {
 		}
 	}
 	l := newLive(t, s, local, server)
-	measure := func(name string) {
+	measure := func(name string) *Recheck {
 		t.Helper()
 		var ups []Item
 		for rel := range local {
@@ -75,14 +76,20 @@ func TestLiveRecheckCost(t *testing.T) {
 			t.Fatalf("%s: outcome %+v", name, out)
 		}
 		r := out.Recheck
-		t.Logf("%s: %d files, run %v, re-check %v (%.1f%%), %d folders listed, %d files hashed",
-			name, len(ups), out.Took.Round(time.Millisecond), r.Took.Round(time.Millisecond), 100*float64(r.Took)/float64(out.Took), r.Folders, r.Hashed)
+		t.Logf("%s: %d files, run %v, re-check %v (%.1f%%), %d folders listed, %d files timed, %d files hashed",
+			name, len(ups), out.Took.Round(time.Millisecond), r.Took.Round(time.Millisecond), 100*float64(r.Took)/float64(out.Took), r.Folders, r.Timed, r.Hashed)
 		for rel, c := range local { // swap the sides for the next run
 			local[rel] = strings.Repeat("o", len(c))
 			writeFiles(t, l.local, map[string]string{rel: local[rel]})
 		}
+		return r
 	}
-	measure("written in the inspection's minute")
+	measure("written right before the run")
+	// MDTM tells these apart from a write after the inspection; the listing's minute cannot.
+	time.Sleep(5 * time.Second)
+	if r := measure("written 5 seconds before the run"); r.Hashed != 0 || r.Timed != 300 {
+		t.Errorf("MDTM did not spare the downloads: %+v", r)
+	}
 	if os.Getenv("HOIST_RECHECK_COST") == "" {
 		return
 	}

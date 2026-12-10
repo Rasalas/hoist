@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
@@ -87,5 +88,34 @@ func TestRecheckStopsBeforeTheSwap(t *testing.T) {
 				t.Error("marker written")
 			}
 		})
+	}
+}
+
+// An exact time (MLST, MDTM) proves a file unchanged that the minute of its
+// listing cannot; a write after the inspection still needs the download.
+func TestRecheckAsksForExactTimes(t *testing.T) {
+	f := recheckFixture(t)
+	f.srv.Age(time.Hour)
+	fc := &remotetest.Faults{Client: remotetest.Exact{Mem: f.srv}}
+	out := execute(context.Background(), fc, f.recheckJob(fc), nil)
+	if out.State != Complete || out.Recheck == nil {
+		t.Fatalf("outcome %+v", out)
+	}
+	if r := out.Recheck; r.Folders != 2 || r.Hashed != 0 || r.Timed != 1 {
+		t.Errorf("recheck %+v", r)
+	}
+
+	f = recheckFixture(t)
+	f.srv.Age(time.Hour)
+	fc = &remotetest.Faults{Client: remotetest.Exact{Mem: f.srv}}
+	job := f.recheckJob(fc)
+	fc.OnUpload = onLastTemp(func() { f.srv.Rewrite("www/recent.php", "R9") })
+	out = execute(context.Background(), fc, job, nil)
+	var ch *ChangedError
+	if out.State != Unchanged || !errors.As(out.Err, &ch) || len(ch.Changes) != 1 || ch.Changes[0].Rel != "recent.php" {
+		t.Fatalf("outcome %+v", out)
+	}
+	if r := out.Recheck; r.Hashed != 1 {
+		t.Errorf("recheck %+v", r)
 	}
 }

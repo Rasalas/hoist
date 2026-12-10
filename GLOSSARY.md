@@ -110,7 +110,7 @@ The local list (`.hoist/pulls/pulled.json`) of the server content pull merged, p
 _Avoid_: merge state
 
 **Re-check**:
-The second look at the server right before the swap: one listing per folder of the run (or the release checksums and `current`), compared with the inspection. A change stops the run before anything goes live (exit 3).
+The second look at the server right before the swap: one listing per folder of the run, exact times (`MLST`, `MDTM`) of recent files on FTP (or the release checksums and `current`), compared with the inspection. A change stops the run before anything goes live (exit 3).
 _Avoid_: second drift check
 
 **Backup**:

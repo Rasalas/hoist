@@ -13,6 +13,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/secret"
+	"github.com/rasalas/hoist/internal/task"
 )
 
 // Runtime is what one run of hoist gets from its process. Tests build one
@@ -40,6 +41,26 @@ type Runtime struct {
 	PID  int
 	// HTTP fetches the target's url for hoist doctor; nil means a default client.
 	HTTP *http.Client
+	// CacheDir holds build checkouts and caches; "" means $HOIST_CACHE_DIR,
+	// else hoist/ in the user cache folder. Tests set it.
+	CacheDir string
+	// RunLocal runs build tasks on this machine; nil runs them with sh.
+	RunLocal task.RunLocalFunc
+}
+
+// cacheDir is the folder of build checkouts and caches.
+func (rt *Runtime) cacheDir() (string, error) {
+	if rt.CacheDir != "" {
+		return rt.CacheDir, nil
+	}
+	if v := rt.Getenv("HOIST_CACHE_DIR"); v != "" {
+		return v, nil
+	}
+	d, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(d, "hoist"), nil
 }
 
 // Getenv reads one variable of the runtime's environment.

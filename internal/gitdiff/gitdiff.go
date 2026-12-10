@@ -4,6 +4,7 @@ package gitdiff
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -446,4 +447,22 @@ func UnifiedDiff(aLabel string, a []byte, bLabel string, b []byte) (string, erro
 		lines = append(lines, l)
 	}
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n"), nil
+}
+
+// Archive writes rev as a tar stream (git archive) to w.
+func (r *Repo) Archive(ctx context.Context, rev string, w io.Writer) error {
+	cmd := exec.CommandContext(ctx, "git", "-C", r.Root, "archive", "--format=tar", rev)
+	var errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = w, &errb
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("git archive: %s", msg)
+	}
+	return nil
 }

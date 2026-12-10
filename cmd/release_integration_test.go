@@ -86,7 +86,7 @@ func TestReleasesOnSSH(t *testing.T) {
 	}
 
 	// The shared .env is missing: nothing is uploaded.
-	if out := push(1); !strings.Contains(out, "hoist edit .env --from") || current() != "" {
+	if out := push(2); !strings.Contains(out, "hoist edit .env --from") || current() != "" {
 		t.Fatalf("missing shared file:\n%s", out)
 	}
 	if err := c.MkdirAll(ctx, root+"/shared"); err != nil {

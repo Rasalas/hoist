@@ -31,8 +31,10 @@ type Reporter interface {
 // Nobody is the Interactor of a run without a terminal.
 type Nobody struct{}
 
-func (Nobody) Review(deploy.Request) (deploy.Request, bool, error) { return deploy.Request{}, false, nil }
-func (Nobody) Confirm(string) (bool, error)                         { return false, ErrNoPerson }
+func (Nobody) Review(deploy.Request) (deploy.Request, bool, error) {
+	return deploy.Request{}, false, nil
+}
+func (Nobody) Confirm(string) (bool, error) { return false, ErrNoPerson }
 
 // Confirm turns a prepared run into an approval. --yes (yes) skips asking;
 // otherwise the interactor reviews or asks question. Without anyone to ask,

@@ -1,0 +1,200 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/rasalas/hoist/internal/ui/theme"
+	"github.com/rasalas/hoist/internal/ui/view"
+)
+
+var plainTheme = theme.New(theme.Options{Plain: true})
+
+func key(s string) tea.KeyMsg {
+	switch s {
+	case "enter":
+		return tea.KeyMsg{Type: tea.KeyEnter}
+	case "esc":
+		return tea.KeyMsg{Type: tea.KeyEsc}
+	case "up":
+		return tea.KeyMsg{Type: tea.KeyUp}
+	case "down":
+		return tea.KeyMsg{Type: tea.KeyDown}
+	case "right":
+		return tea.KeyMsg{Type: tea.KeyRight}
+	case "left":
+		return tea.KeyMsg{Type: tea.KeyLeft}
+	case "space":
+		return tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+	case "ctrl+c":
+		return tea.KeyMsg{Type: tea.KeyCtrlC}
+	case "backspace":
+		return tea.KeyMsg{Type: tea.KeyBackspace}
+	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+}
+
+func send(m tea.Model, keys ...string) tea.Model {
+	for _, k := range keys {
+		m, _ = m.Update(key(k))
+	}
+	return m
+}
+
+func sample(n int) view.Plan {
+	p := view.Plan{Title: "Plan"}
+	p.Files = append(p.Files, view.File{Path: "index.php", Sym: view.Modified, Add: 2, Del: 1, Lines: true, Size: 10})
+	for i := 0; i < n; i++ {
+		p.Files = append(p.Files, view.File{Path: fmt.Sprintf("vendor/lib/F%02d.php", i), Sym: view.Added, Size: 5, Include: true})
+	}
+	p.Deletes = []view.File{{Path: "old.php", Sym: view.Removed, Del: 3, Lines: true}}
+	return p
+}
+
+func ready(in ReviewInput) *reviewModel {
+	if in.Theme.Glyphs.Cursor == "" {
+		in.Theme = plainTheme
+	}
+	m := newReview(in, 80, 30)
+	m.Update(readyMsg{})
+	return m
+}
+
+func TestReviewDiscardsKeysTypedBeforeTheQuestion(t *testing.T) {
+	m := newReview(ReviewInput{Theme: plainTheme, Target: "prod", Plan: sample(2)}, 80, 30)
+	send(m, "enter", "y")
+	if m.done {
+		t.Fatal("a key typed before the question was shown confirmed it")
+	}
+	m.Update(readyMsg{})
+	send(m, "enter")
+	if !m.done || !m.ok {
+		t.Fatal("enter after the question should upload")
+	}
+}
+
+func TestReviewStartsOnUploadAndCtrlCAborts(t *testing.T) {
+	m := ready(ReviewInput{Target: "prod", Plan: sample(2)})
+	if !strings.Contains(m.View(), "> Upload") {
+		t.Errorf("focus should start on Upload:\n%s", m.View())
+	}
+	m = newReview(ReviewInput{Theme: plainTheme, Target: "prod", Plan: sample(2)}, 80, 30)
+	send(m, "ctrl+c")
+	if !m.done || m.ok {
+		t.Error("ctrl+c must abort, even before the question is armed")
+	}
+	m = ready(ReviewInput{Target: "prod", Plan: sample(2)})
+	send(m, "esc")
+	if !m.done || m.ok {
+		t.Error("esc cancels")
+	}
+}
+
+func TestReviewListTogglesFoldersAndArmsDeletes(t *testing.T) {
+	m := ready(ReviewInput{Target: "prod", Plan: sample(40)})
+	send(m, "up")
+	if m.focus != focusList || !strings.Contains(m.View(), "vendor/lib/  40 files") {
+		t.Fatalf("up should open the grouped list:\n%s", m.View())
+	}
+	send(m, "down", "space")
+	if n, _, _ := m.counts(); n != 1 {
+		t.Errorf("space on the folder should deselect its 40 files, %d left", n)
+	}
+	send(m, "right")
+	if !strings.Contains(m.View(), "F00.php") {
+		t.Errorf("right should open the folder:\n%s", m.View())
+	}
+	send(m, "down", "left")
+	if strings.Contains(m.View(), "F00.php") {
+		t.Errorf("left should close it again:\n%s", m.View())
+	}
+	send(m, "d")
+	if _, d, _ := m.counts(); d != 1 {
+		t.Error("d arms the deletes")
+	}
+	q, _ := m.question()
+	if q != "Upload 1 file and delete 1 to prod?" {
+		t.Errorf("question %q", q)
+	}
+	send(m, "esc")
+	if m.focus != focusButtons || m.button != 0 {
+		t.Error("esc returns to the buttons with Upload focused")
+	}
+	send(m, "enter")
+	r := m.result()
+	if !m.ok || r.Files[1] || !r.Files[0] || !r.Deletes[0] {
+		t.Errorf("result %+v", r)
+	}
+}
+
+func TestReviewFilterAndDiff(t *testing.T) {
+	m := ready(ReviewInput{Target: "prod", Plan: sample(40), Diff: func(del bool, i int) string {
+		return "--- a\n+++ b\n@@ -1 +1 @@\n-old line\n+new line\n"
+	}})
+	send(m, "up", "/", "F1", "7")
+	v := m.View()
+	if !strings.Contains(v, "F17.php") || strings.Contains(v, "F18.php") || strings.Contains(v, "index.php") {
+		t.Fatalf("filter:\n%s", v)
+	}
+	send(m, "enter", "enter")
+	_, cmd := m.Update(key("x")) // no-op key keeps state
+	_ = cmd
+	m.Update(diffMsg{key: rowKey{false, 18}, text: "--- a\n+++ b\n@@ -1 +1 @@\n-old line\n+new line\n"})
+	if !strings.Contains(m.View(), "+new line") {
+		t.Errorf("enter should expand the diff:\n%s", m.View())
+	}
+	send(m, "esc")
+	if strings.Contains(m.View(), "+new line") {
+		t.Error("esc collapses the diff first")
+	}
+}
+
+func TestReviewDriftBlocksUploadUntilDeselected(t *testing.T) {
+	p := sample(0)
+	p.Files[0].Drift = "changed on the server"
+	p.Files = append(p.Files, view.File{Path: "b.php", Sym: view.Added, Size: 1})
+	m := ready(ReviewInput{Target: "prod", Plan: p})
+	if m.button != 1 || !strings.Contains(m.View(), "1 selected file changed on the server") {
+		t.Fatalf("drift should disable Upload:\n%s", m.View())
+	}
+	send(m, "y")
+	if m.done {
+		t.Fatal("y must not upload drifted files")
+	}
+	send(m, "up", "space", "esc", "enter")
+	if !m.ok || m.result().Files[0] {
+		t.Errorf("deselecting the drifted file re-enables Upload: ok=%v %+v", m.ok, m.result())
+	}
+	m = ready(ReviewInput{Target: "prod", Plan: p, Force: true})
+	if m.button != 0 {
+		t.Error("--force keeps Upload enabled")
+	}
+}
+
+func TestReviewAltButtonAndPrintAll(t *testing.T) {
+	m := ready(ReviewInput{Target: "prod", Plan: sample(1), Alt: "Edit again", AltKey: "e"})
+	if _, cmd := m.Update(key("v")); cmd == nil {
+		t.Error("v should print the full plan")
+	}
+	send(m, "e")
+	if !m.ok || !m.result().Alt {
+		t.Error("e chooses the alt button")
+	}
+}
+
+func TestReviewLinesFitTheWidth(t *testing.T) {
+	for _, w := range []int{40, 80, 120} {
+		m := newReview(ReviewInput{Theme: plainTheme, Target: "a-target-with-a-long-name", Env: "LIVE", Plan: sample(60), Leftovers: 2}, w, 30)
+		m.Update(readyMsg{})
+		for _, v := range []string{m.View(), send(m, "up", "right").View()} {
+			for _, l := range strings.Split(v, "\n") {
+				if ansi.StringWidth(l) > w {
+					t.Errorf("width %d: line too wide (%d): %q", w, ansi.StringWidth(l), l)
+				}
+			}
+		}
+	}
+}

@@ -132,6 +132,8 @@ type jsonRun struct {
 	RestoreErr []string       `json:"restore_errors,omitempty"`
 	Warnings   []string       `json:"warnings"`
 	Written    *deploy.Marker `json:"written_marker,omitempty"`
+	Plan       *jsonPlanRef   `json:"plan,omitempty"`    // --plan: the saved plan
+	PlanID     string         `json:"plan_id,omitempty"` // --apply: the plan that ran
 }
 
 type jsonDrift struct {

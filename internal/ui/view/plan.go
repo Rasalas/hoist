@@ -1,0 +1,336 @@
+package view
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/rasalas/hoist/internal/ui/format"
+	"github.com/rasalas/hoist/internal/ui/theme"
+)
+
+// Sym is the change symbol of a plan row.
+type Sym int
+
+const (
+	Added Sym = iota
+	Modified
+	Renamed
+	Removed
+	NewFolder
+)
+
+// File is one row of a plan.
+type File struct {
+	Path    string
+	OldPath string // renames
+	Sym     Sym
+	Add     int
+	Del     int
+	Lines   bool // Add and Del are known; otherwise the size is shown
+	Size    int64
+	Include bool   // deployed through an include pattern: size, muted
+	Drift   string // why the server copy blocks this file
+	Off     bool   // not part of the run (deselected, or a delete that is not armed)
+}
+
+// DefaultBudget is how many rows a plan shows before it groups by folder.
+const DefaultBudget = 20
+
+// Plan is the plan card.
+type Plan struct {
+	Title      string // "Plan", "Rollback", "Edit"
+	Meta       []string
+	Files      []File // uploads
+	Deletes    []File
+	DeleteNote string // explains unarmed deletes
+	Notes      []Part
+	Body       []string // pre-rendered lines below the rows (the diff of hoist edit)
+	Empty      string   // shown instead of rows when there is nothing to do
+	Flat       bool     // every file, no grouping
+	Budget     int
+}
+
+// Summary is "6 files · 64.0 KB" for the files that take part.
+func Summary(th theme.Theme, files []File) string {
+	n, size := 0, int64(0)
+	for _, f := range files {
+		if !f.Off {
+			n++
+			size += f.Size
+		}
+	}
+	return fmt.Sprintf("%d %s %s %s", n, plural(n, "file"), th.Glyphs.Sep, format.Size(size))
+}
+
+func plural(n int, s string) string {
+	if n == 1 {
+		return s
+	}
+	return s + "s"
+}
+
+// Section is a grouped list of files: the rows a card or list shows.
+type Section struct {
+	Files []File
+	Tree  *Tree
+	Open  map[string]bool
+}
+
+// NewSection groups files so that about budget rows show (flat: all of them).
+func NewSection(files []File, budget int, flat bool) *Section {
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.Path
+	}
+	s := &Section{Files: files, Tree: NewTree(paths)}
+	switch {
+	case flat:
+		s.Open = s.Tree.All()
+	default:
+		if budget <= 0 {
+			budget = DefaultBudget
+		}
+		s.Open = s.Tree.Open(budget)
+	}
+	return s
+}
+
+// Rows returns the visible rows.
+func (s *Section) Rows() []*Node { return s.Tree.Rows(s.Open) }
+
+// Row is a rendered-ready plan row.
+type Row struct {
+	Sym   string // styled
+	Name  string // styled path, folder name or rename
+	NameW int
+	A, D  string // styled number columns
+	AW    int
+	DW    int
+	Off   bool
+	Drift string
+	Dir   bool
+}
+
+// MakeRow computes the cells of a file or folder row.
+func MakeRow(th theme.Theme, files []File, n *Node) Row {
+	st, g := th.Styles, th.Glyphs
+	if n.Dir {
+		var add, del int
+		var size int64
+		lines, off, drift := false, true, ""
+		for _, i := range n.Files {
+			f := files[i]
+			size += f.Size
+			if f.Lines && !f.Include {
+				add, del, lines = add+f.Add, del+f.Del, true
+			}
+			off = off && f.Off
+			if f.Drift != "" && drift == "" {
+				drift = f.Drift
+			}
+		}
+		count := fmt.Sprintf("%d %s", len(n.Files), plural(len(n.Files), "file"))
+		r := Row{Dir: true, Off: off, Sym: st.Muted.Render(g.FolderClosed)}
+		r.Name = st.Folder.Render(n.Path) + "  " + st.Muted.Render(count)
+		r.NameW = lipgloss.Width(n.Path) + 2 + len(count)
+		if off {
+			r.Name = st.RowOff.Render(n.Path + "  " + count)
+		}
+		if lines {
+			r.A, r.D = num(th, add, "+", off), num(th, -del, g.Removed, off)
+		} else {
+			r.A = st.Muted.Render(format.Size(size))
+		}
+		if drift != "" {
+			r.Drift = "files below changed on the server"
+		}
+		r.AW, r.DW = lipgloss.Width(r.A), lipgloss.Width(r.D)
+		return r
+	}
+	f := files[n.Index]
+	r := Row{Off: f.Off, Drift: f.Drift}
+	sym, style := g.Modified, st.SymMod
+	switch f.Sym {
+	case Added:
+		sym, style = g.Added, st.SymAdd
+	case Renamed:
+		sym, style = g.Renamed, st.SymRename
+	case Removed:
+		sym, style = g.Removed, st.SymDel
+	case NewFolder:
+		sym, style = g.Added, st.SymAdd
+	}
+	if f.Off {
+		style = st.RowOff
+	}
+	r.Sym = style.Render(sym)
+	r.Name, r.NameW = f.Path, lipgloss.Width(f.Path)
+	if f.Sym == Renamed && f.OldPath != "" {
+		r.Name = f.OldPath + " " + g.Renamed + " " + f.Path
+		r.NameW = lipgloss.Width(r.Name)
+	}
+	switch {
+	case f.Sym == NewFolder:
+		r.A = st.Muted.Render("new folder")
+	case f.Lines && !f.Include:
+		r.A, r.D = num(th, f.Add, "+", f.Off), num(th, -f.Del, g.Removed, f.Off)
+	default:
+		r.A = st.Muted.Render(format.Size(f.Size))
+	}
+	r.AW, r.DW = lipgloss.Width(r.A), lipgloss.Width(r.D)
+	return r
+}
+
+func num(th theme.Theme, n int, sign string, off bool) string {
+	if n == 0 {
+		return ""
+	}
+	style := th.Styles.NumAdd
+	if n < 0 {
+		n, style = -n, th.Styles.NumDel
+	}
+	if off {
+		style = th.Styles.RowOff
+	}
+	return style.Render(sign + strconv.Itoa(n))
+}
+
+// Layout fixes the column widths of a set of rows.
+type Layout struct {
+	NameW, AW, DW int
+}
+
+// Columns sizes the name column to the longest name, shrunk to fit avail cells
+// (0: unlimited) next to the right-aligned number columns.
+func Columns(rows []Row, avail int) Layout {
+	var l Layout
+	for _, r := range rows {
+		l.NameW, l.AW, l.DW = max(l.NameW, r.NameW), max(l.AW, r.AW), max(l.DW, r.DW)
+	}
+	if avail > 0 {
+		l.NameW = max(8, min(l.NameW, avail-2-l.numW()))
+	}
+	return l
+}
+
+func (l Layout) numW() int {
+	w := 0
+	if l.AW > 0 {
+		w += 2 + l.AW
+	}
+	if l.DW > 0 {
+		w += 2 + l.DW
+	}
+	return w
+}
+
+// Render lays out one row: symbol, name, then the number columns.
+func (l Layout) Render(th theme.Theme, r Row, focus bool) string {
+	name := r.Name
+	if r.NameW > l.NameW {
+		name = shorten(th, r, l.NameW)
+	} else if !r.Dir && !r.Off {
+		name = styledPath(th, r.Name, focus)
+	} else if !r.Dir {
+		name = th.Styles.RowOff.Render(r.Name)
+	}
+	line := r.Sym + " " + Pad(name, l.NameW)
+	if l.AW > 0 {
+		line += "  " + LPad(r.A, l.AW)
+	}
+	if l.DW > 0 {
+		line += "  " + LPad(r.D, l.DW)
+	}
+	return strings.TrimRight(line, " ")
+}
+
+// shorten cuts a name that does not fit, keeping the file name.
+func shorten(th theme.Theme, r Row, w int) string {
+	st := th.Styles
+	plain := ansi.Strip(r.Name)
+	if r.Dir {
+		return st.Folder.Render(format.LeftTruncate(plain, w, th.Glyphs.Ellipsis))
+	}
+	p := format.LeftTruncate(plain, w, th.Glyphs.Ellipsis)
+	if r.Off {
+		return st.RowOff.Render(p)
+	}
+	return styledPath(th, p, false)
+}
+
+// styledPath dims the directory and keeps the file name crisp.
+func styledPath(th theme.Theme, p string, focus bool) string {
+	st := th.Styles
+	dir, base := "", p
+	if i := strings.LastIndex(p, "/"); i >= 0 {
+		dir, base = p[:i+1], p[i+1:]
+	}
+	bs := st.PathBase
+	if focus {
+		bs = bs.Bold(true)
+	}
+	return st.PathDir.Render(dir) + bs.Render(base)
+}
+
+// PlanCard renders the plan behind the brand bar.
+func PlanCard(th theme.Theme, p Plan, width int) string {
+	st := th.Styles
+	w := inner(width)
+	title := st.Title.Render(p.Title)
+	if len(p.Meta) > 0 {
+		title += "  " + st.Muted.Render(strings.Join(p.Meta, " "+th.Glyphs.Sep+" "))
+	}
+	lines := []string{Fit(th, title, w)}
+	if p.Empty != "" && len(p.Files)+len(p.Deletes) == 0 {
+		lines = append(lines, "", Fit(th, p.Empty, w))
+	}
+	budget := p.Budget
+	if budget <= 0 {
+		budget = DefaultBudget
+	}
+	ups := NewSection(p.Files, budget, p.Flat)
+	dels := NewSection(p.Deletes, max(4, budget/3), p.Flat)
+	var upRows, delRows []Row
+	var all []Row
+	for _, n := range ups.Rows() {
+		upRows = append(upRows, MakeRow(th, p.Files, n))
+	}
+	for _, n := range dels.Rows() {
+		delRows = append(delRows, MakeRow(th, p.Deletes, n))
+	}
+	all = append(append(all, upRows...), delRows...)
+	lay := Columns(all, w)
+	emit := func(rows []Row) {
+		for _, r := range rows {
+			lines = append(lines, lay.Render(th, r, false))
+			if r.Drift != "" {
+				lines = append(lines, Fit(th, "  "+st.Fail.Render(th.Glyphs.Warn+" "+r.Drift), w))
+			}
+		}
+	}
+	if len(upRows) > 0 {
+		lines = append(lines, "")
+		emit(upRows)
+	}
+	if len(delRows) > 0 {
+		lines = append(lines, "")
+		emit(delRows)
+		if p.DeleteNote != "" {
+			lines = append(lines, Lines(th, []Part{Muted("  " + p.DeleteNote)}, w)...)
+		}
+	}
+	if len(p.Notes) > 0 {
+		lines = append(lines, "")
+		lines = append(lines, Lines(th, p.Notes, w)...)
+	}
+	if len(p.Body) > 0 {
+		lines = append(lines, "")
+		for _, b := range p.Body {
+			lines = append(lines, Fit(th, b, w))
+		}
+	}
+	return Card(st.CardPlan, lines)
+}

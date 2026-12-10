@@ -80,7 +80,7 @@ func TestEditUploadsWithABackupThatRollbackUndoes(t *testing.T) {
 	if got := mustGet(t, mem, "/www/.htaccess"); got != "Deny from all\nHeader set X-Test 1\n" {
 		t.Errorf(".htaccess = %q", got)
 	}
-	for _, want := range []string{"+Header set X-Test 1", "Backup: "} {
+	for _, want := range []string{"+Header set X-Test 1", "backup 2", "undo with hoist rollback"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -183,7 +183,7 @@ func TestEditStopsWhenTheServerChangedMeanwhile(t *testing.T) {
 	if got := mustGet(t, mem, "/www/.htaccess"); got != "Deny from all\n# someone else\n" {
 		t.Errorf("server copy overwritten: %q", got)
 	}
-	if !strings.Contains(out, "+# someone else") || !strings.Contains(errOut, "kept at") {
+	if !strings.Contains(out, "+# someone else") || !strings.Contains(out, "kept at") {
 		t.Errorf("missing diff or kept-copy note:\n%s\n%s", out, errOut)
 	}
 	kept := leftovers(t, tmp)
@@ -208,8 +208,8 @@ func TestEditStopsWhenTheServerChangedMeanwhile(t *testing.T) {
 func TestEditAgainThenUploadOnALiveTarget(t *testing.T) {
 	dir := project(t, "")
 	mem := fakeServer(t, editServer())
-	// Prompts: edit again, upload, host name, then "write to working tree?" (index.php is tracked).
-	editEnv(t, `echo more >> "$1"`, "e", "u", "deploy.example.invalid", "y")
+	// Prompts: edit again, upload, then "write to working tree?" (index.php is tracked).
+	editEnv(t, `echo more >> "$1"`, "e", "u", "y")
 	out, errOut, code := run(t, dir, "--plain", "edit", "index.php")
 	if code != 0 {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
@@ -221,8 +221,8 @@ func TestEditAgainThenUploadOnALiveTarget(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, "index.php")); string(b) != want {
 		t.Errorf("working tree index.php = %q", b)
 	}
-	if !strings.Contains(errOut, "tracked in git") {
-		t.Errorf("no tracked-file warning:\n%s", errOut)
+	if !strings.Contains(out, "tracked in git") {
+		t.Errorf("no tracked-file warning:\n%s", out)
 	}
 	b, err := deploy.Backups{Dir: filepath.Join(dir, ".hoist", "backups")}.Latest("web")
 	if err != nil || b.Kind != deploy.KindEdit || b.WroteMarker {

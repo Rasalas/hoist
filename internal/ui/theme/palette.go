@@ -1,5 +1,5 @@
 // Package theme holds every color, glyph and Lip Gloss style hoist uses.
-// Screens must not hardcode colors or ANSI codes; see DESIGN.md §5.
+// Screens must not hardcode colors or ANSI codes; see DESIGN.md §2.
 package theme
 
 import (
@@ -23,45 +23,35 @@ type pair struct{ light, dark string }
 
 // Palette holds the semantic color tokens from DESIGN.md §2.1.
 type Palette struct {
-	Primary, OnPrimary                lipgloss.TerminalColor
-	Accent, OnAccent                  lipgloss.TerminalColor
-	Danger, OnDanger                  lipgloss.TerminalColor
-	Success, OnSuccess                lipgloss.TerminalColor
-	Warning, OnWarning                lipgloss.TerminalColor
-	Info, OnInfo                      lipgloss.TerminalColor
-	Surface, SurfaceRaised, OnSurface lipgloss.TerminalColor
-	SurfaceDanger, OnSurfaceDanger    lipgloss.TerminalColor
-	SurfaceWarning, OnSurfaceWarning  lipgloss.TerminalColor
-	Muted, Subtle                     lipgloss.TerminalColor
-	Border, BorderActive              lipgloss.TerminalColor
-	// Gradient ends for the progress bar, as hex.
-	ProgressStart, ProgressEnd string
+	Primary, OnPrimary lipgloss.TerminalColor // brand: hoist pill, plan bar, focused button, folders
+	Accent, OnAccent   lipgloss.TerminalColor // STAGING/DEV badge and target bar
+	Danger, OnDanger   lipgloss.TerminalColor // LIVE badge and bar, errors, removed lines, deletes
+	Success            lipgloss.TerminalColor // added lines, done
+	Warning            lipgloss.TerminalColor // modified files, warnings
+	Info               lipgloss.TerminalColor // renames
+	Text               lipgloss.TerminalColor // file names, titles
+	Muted, Subtle      lipgloss.TerminalColor // metadata; hints and disabled rows
+	Raised, OnRaised   lipgloss.TerminalColor // unfocused buttons, selected list row
+	AddBg, DelBg       lipgloss.TerminalColor // backgrounds of diff lines
 }
 
 var tokens = map[string]pair{
-	"Primary":          {"#0369A1", "#38BDF8"},
-	"OnPrimary":        {"#FFFFFF", "#082F49"},
-	"Accent":           {"#C2410C", "#FB923C"},
-	"OnAccent":         {"#FFFFFF", "#1C1917"},
-	"Danger":           {"#B91C1C", "#F87171"},
-	"OnDanger":         {"#FFFFFF", "#18181B"},
-	"Success":          {"#047857", "#34D399"},
-	"OnSuccess":        {"#FFFFFF", "#022C22"},
-	"Warning":          {"#92400E", "#FACC15"},
-	"OnWarning":        {"#FFFFFF", "#1C1917"},
-	"Info":             {"#1D4ED8", "#60A5FA"},
-	"OnInfo":           {"#FFFFFF", "#0B1220"},
-	"Surface":          {"#F4F4F5", "#181B22"},
-	"SurfaceRaised":    {"#E4E4E7", "#232834"},
-	"SurfaceDanger":    {"#FEE2E2", "#3B1518"},
-	"OnSurfaceDanger":  {"#991B1B", "#FECACA"},
-	"SurfaceWarning":   {"#FEF3C7", "#33260F"},
-	"OnSurfaceWarning": {"#92400E", "#FDE68A"},
-	"OnSurface":        {"#18181B", "#E4E7EC"},
-	"Muted":            {"#52525B", "#9CA3AF"},
-	"Subtle":           {"#71717A", "#6B7280"},
-	"Border":           {"#D4D4D8", "#2E3545"},
-	"BorderActive":     {"#0369A1", "#38BDF8"},
+	"Primary":   {"#0369A1", "#38BDF8"},
+	"OnPrimary": {"#FFFFFF", "#082F49"},
+	"Accent":    {"#C2410C", "#FB923C"},
+	"OnAccent":  {"#FFFFFF", "#1C1917"},
+	"Danger":    {"#B91C1C", "#F87171"},
+	"OnDanger":  {"#FFFFFF", "#1F0A0A"},
+	"Success":   {"#047857", "#34D399"},
+	"Warning":   {"#B45309", "#FBBF24"},
+	"Info":      {"#1D4ED8", "#60A5FA"},
+	"Text":      {"#18181B", "#E6E9EF"},
+	"Muted":     {"#52525B", "#8B93A7"},
+	"Subtle":    {"#8A8A93", "#5B6273"},
+	"Raised":    {"#E4E4E7", "#2A2F3A"},
+	"OnRaised":  {"#18181B", "#E6E9EF"},
+	"AddBg":     {"#DCFCE7", "#0F2A1E"},
+	"DelBg":     {"#FEE2E2", "#2E1215"},
 }
 
 func newPalette(scheme Scheme, noColor bool) Palette {
@@ -79,26 +69,15 @@ func newPalette(scheme Scheme, noColor bool) Palette {
 			return lipgloss.AdaptiveColor{Light: p.light, Dark: p.dark}
 		}
 	}
-	p := Palette{
+	return Palette{
 		Primary: c("Primary"), OnPrimary: c("OnPrimary"),
 		Accent: c("Accent"), OnAccent: c("OnAccent"),
 		Danger: c("Danger"), OnDanger: c("OnDanger"),
-		Success: c("Success"), OnSuccess: c("OnSuccess"),
-		Warning: c("Warning"), OnWarning: c("OnWarning"),
-		Info: c("Info"), OnInfo: c("OnInfo"),
-		Surface: c("Surface"), SurfaceRaised: c("SurfaceRaised"), OnSurface: c("OnSurface"),
-		SurfaceDanger: c("SurfaceDanger"), OnSurfaceDanger: c("OnSurfaceDanger"),
-		SurfaceWarning: c("SurfaceWarning"), OnSurfaceWarning: c("OnSurfaceWarning"),
-		Muted: c("Muted"), Subtle: c("Subtle"),
-		Border: c("Border"), BorderActive: c("BorderActive"),
+		Success: c("Success"), Warning: c("Warning"), Info: c("Info"),
+		Text: c("Text"), Muted: c("Muted"), Subtle: c("Subtle"),
+		Raised: c("Raised"), OnRaised: c("OnRaised"),
+		AddBg: c("AddBg"), DelBg: c("DelBg"),
 	}
-	dark := scheme == SchemeDark || (scheme == SchemeAuto && !noColor && lipgloss.HasDarkBackground())
-	if dark {
-		p.ProgressStart, p.ProgressEnd = tokens["Primary"].dark, tokens["Accent"].dark
-	} else {
-		p.ProgressStart, p.ProgressEnd = tokens["Primary"].light, tokens["Accent"].light
-	}
-	return p
 }
 
 // schemeFromEnv reads HOIST_COLOR_SCHEME; invalid values mean auto.

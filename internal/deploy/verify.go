@@ -149,8 +149,8 @@ func Extra(c remote.Client, root, dir string, known map[string]bool, skip func(r
 
 // FindLeftovers walks dir and returns temp and .bak files of interrupted
 // runs. skip gets paths relative to root; .hoist/ is always searched.
-func FindLeftovers(c remote.Client, root, dir string, skip func(rel string, isDir bool) bool) ([]string, error) {
-	var out []string
+func FindLeftovers(c remote.Client, root, dir string, skip func(rel string, isDir bool) bool) ([]remote.Entry, error) {
+	var out []remote.Entry
 	err := remote.Walk(c, dir, func(e remote.Entry) error {
 		rel := strings.TrimPrefix(strings.TrimPrefix(e.Path, strings.TrimSuffix(root, "/")), "/")
 		if e.IsDir {
@@ -160,10 +160,10 @@ func FindLeftovers(c remote.Client, root, dir string, skip func(rel string, isDi
 			return nil
 		}
 		if remote.IsLeftover(e.Name) {
-			out = append(out, e.Path)
+			out = append(out, e)
 		}
 		return nil
 	})
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, err
 }

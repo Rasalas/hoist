@@ -23,6 +23,7 @@ var (
 	LocalFileName = filepath.Join(Dir, "config.local.toml") // gitignored personal overrides
 	BackupsDir    = filepath.Join(Dir, "backups")           // gitignored deploy backups
 	SnapshotsDir  = filepath.Join(Dir, "snapshots")         // gitignored copies of the server (hoist backup)
+	PlansDir      = filepath.Join(Dir, "plans")             // gitignored plans saved by --plan
 )
 
 // VSCodeFile is the VS Code SFTP extension config, relative to the project root.

@@ -13,7 +13,8 @@ import (
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
-	"github.com/rasalas/hoist/internal/ui/prompt"
+	"github.com/rasalas/hoist/internal/ui/tui"
+	"github.com/rasalas/hoist/internal/ui/view"
 	"github.com/spf13/cobra"
 )
 
@@ -73,52 +74,80 @@ func runClean(cmd *cobra.Command, args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	c, err := newConnector(t, cleanFlags.trustHost).dial(ctx)
+	scr := newScreen("clean", projectMeta(s))
+	defer scr.stop()
+	c, conn, err := scr.connect(ctx, t, cleanFlags.trustHost)
 	if err != nil {
 		return failure(err)
 	}
 	defer c.Close()
+	scr.spin("Looking for leftover temp files")
 	found, err := deploy.FindLeftovers(c, t.RemoteRoot, dir, skip)
+	scr.stop()
+	scr.print(scr.targetCard(s, connStatus(c, conn)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return usagef("%s does not exist on the server", dir)
 	}
 	if err != nil {
 		return failure(err)
 	}
-	if len(found) == 0 {
-		fmt.Fprintf(term.W, "No leftover temp files below %s.\n", dir)
-		return nil
+	plan := view.Plan{Title: "Leftovers", Meta: []string{"below " + dir}, Flat: true,
+		Empty: "No leftover temp files below " + dir + "."}
+	for _, e := range found {
+		plan.Deletes = append(plan.Deletes, view.File{Path: strings.TrimPrefix(strings.TrimPrefix(e.Path, t.RemoteRoot), "/"), Sym: view.Removed, Size: e.Size})
 	}
-	fmt.Fprintf(term.W, "%d leftover %s below %s:\n", len(found), plural(len(found), "file"), dir)
-	for _, p := range found {
-		fmt.Fprintf(term.W, "  %s\n", p)
+	if len(found) > 0 {
+		plan.Meta = append(plan.Meta, fmt.Sprintf("%d %s", len(found), plural(len(found), "file")))
+	}
+	scr.print(view.PlanCard(term.T, plan, term.Width))
+	if len(found) == 0 {
+		return nil
 	}
 	if cleanFlags.dryRun {
 		fmt.Fprintln(term.W, "Dry run: nothing was removed.")
 		return nil
 	}
-	if !cleanFlags.yes {
-		if !ui.stdinTTY {
-			return usagef("refusing to remove files without confirmation; re-run with --yes")
+	switch {
+	case cleanFlags.yes:
+	case ui.interactive:
+		res, err := tui.RunReview(tui.ReviewInput{Theme: term.T, Verb: "Remove", Target: t.Name, Env: envLabel(t), Plan: plan, Armed: true,
+			Ask: func(_, d int, _ int64) string {
+				return fmt.Sprintf("Remove %d leftover %s on %s?", d, plural(d, "file"), t.Name)
+			},
+			Diff: func(bool, int) string { return "" }}, term.Width, term.Height())
+		fmt.Fprintln(term.W)
+		if err != nil {
+			return err
 		}
-		ok, err := prompt.YesNo("Remove them?", false)
+		var keep []remote.Entry
+		for i, on := range res.Deletes {
+			if on {
+				keep = append(keep, found[i])
+			}
+		}
+		found = keep
+	case ui.stdinTTY:
+		ok, err := promptYesNo("Remove them?", false)
 		if err != nil {
 			return err
 		}
 		if !ok {
 			return silentExit(exitAbort)
 		}
+	default:
+		return usagef("refusing to remove files without confirmation; re-run with --yes")
 	}
-	failed := 0
-	for _, p := range found {
-		if err := c.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			term.Warn(fmt.Sprintf("could not remove %s: %v", p, err))
-			failed++
+	var bad []view.Part
+	for _, e := range found {
+		if err := c.Remove(e.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			bad = append(bad, view.Bad(term.T, fmt.Sprintf("%s: %v", e.Path, err)))
 		}
 	}
-	if failed > 0 {
-		return failure(fmt.Errorf("%d of %d files could not be removed", failed, len(found)))
+	if len(bad) > 0 {
+		title := fmt.Sprintf("%d of %d files could not be removed", len(bad), len(found))
+		scr.message(false, title, bad...)
+		return silentExit(exitFailure)
 	}
-	term.Pass(fmt.Sprintf("Removed %d %s.", len(found), plural(len(found), "file")))
+	scr.message(true, fmt.Sprintf("Removed %d leftover %s", len(found), plural(len(found), "file")))
 	return nil
 }

@@ -17,8 +17,7 @@ import (
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/snapshot"
 	"github.com/rasalas/hoist/internal/term"
-	"github.com/rasalas/hoist/internal/ui/format"
-	"github.com/rasalas/hoist/internal/ui/tui"
+	"github.com/rasalas/hoist/internal/ui/view"
 	"github.com/spf13/cobra"
 )
 
@@ -32,6 +31,8 @@ var restoreFlags struct {
 	confirmHost string
 	trustHost   bool
 	json        bool
+	plan        bool
+	apply       string
 }
 
 var restoreCmd = &cobra.Command{
@@ -47,8 +48,8 @@ compares sizes only). With --delete, server files that are not in the snapshot
 become delete candidates; --exclude patterns, the snapshot's own excludes and
 .hoist/ are never deleted.
 
-The restore runs like a push: review, confirmation (LIVE targets need the host
-name or --confirm-host), a backup of every server file it replaces or deletes,
+The restore runs like a push: review, confirmation (without a terminal, LIVE
+targets need --plan and --apply), a backup of every server file it replaces or deletes,
 and the two-phase upload, so hoist rollback undoes it. A full restore (no paths,
 no --exclude, every file selected) also puts back the deploy marker the server
 had when the snapshot was taken, or removes it if there was none; a partial
@@ -59,7 +60,8 @@ nothing. Snapshots stored with --archive are unpacked into a temporary folder
 first.`,
 	Example: `  hoist restore --dry-run
   hoist restore
-  hoist restore 20261210T093000Z-production wp-content/themes --confirm-host www.example.com
+  hoist restore 20261210T093000Z-production wp-content/themes
+  hoist restore --plan && hoist restore --apply 3f9c2a1b
   hoist restore --delete -t staging --yes
   hoist restore --json --yes -t staging`,
 	RunE: runRestore,
@@ -73,11 +75,16 @@ func init() {
 	f.BoolVar(&restoreFlags.fast, "fast", false, "compare by size only")
 	f.BoolVarP(&restoreFlags.dryRun, "dry-run", "n", false, "compare and show the plan without changing anything (connects)")
 	f.BoolVarP(&restoreFlags.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
-	f.StringVar(&restoreFlags.confirmHost, "confirm-host", "", "confirm a LIVE target by its host name, skipping the prompt")
+	f.StringVar(&restoreFlags.confirmHost, "confirm-host", "", "removed; use --plan and --apply")
+	_ = f.MarkHidden("confirm-host")
 	f.BoolVar(&restoreFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
 	f.BoolVar(&restoreFlags.json, "json", false, "print the result as JSON (no prompts, no TUI)")
+	addPlanApplyFlags(restoreCmd, &restoreFlags.plan, &restoreFlags.apply)
 	rootCmd.AddCommand(restoreCmd)
 }
+
+// restoreArgs are the path arguments, saved with --plan.
+var restoreArgs []string
 
 // restoreRun compares one snapshot with the server and puts it back.
 type restoreRun struct {
@@ -103,12 +110,26 @@ func inScope(rel string, paths []string) bool {
 }
 
 func runRestore(cmd *cobra.Command, args []string) error {
+	if err := confirmHostRemoved("restore", restoreFlags.confirmHost); err != nil {
+		return err
+	}
 	if restoreFlags.json {
 		startJSON()
 	}
 	p, err := loadProject()
 	if err != nil {
 		return err
+	}
+	var saved *savedPlan
+	if restoreFlags.apply != "" {
+		if err := applyConflicts(cmd, args, "from"); err != nil {
+			return err
+		}
+		if saved, err = loadPlan(p.Root, restoreFlags.apply, "restore"); err != nil {
+			return err
+		}
+		args = append([]string{saved.Snapshot}, saved.Options.Paths...)
+		restoreFlags.excludes, restoreFlags.delete, restoreFlags.fast = saved.Options.Excludes, saved.Armed, saved.Options.Fast
 	}
 	store, err := snapshotStore(p, restoreFlags.from)
 	if err != nil {
@@ -142,6 +163,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 	if m.RemoteRoot != t.RemoteRoot {
 		return usagef("snapshot %s was taken from %s, but target %s now points at %s", m.ID, m.RemoteRoot, t.Name, t.RemoteRoot)
 	}
+	restoreArgs = args
 	paths, err := remoteRels(t.RemoteRoot, args)
 	if err != nil {
 		return usageErr(err)
@@ -157,8 +179,10 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		}
 		term.Warn(fmt.Sprintf("snapshot %s is incomplete: files that failed to copy are not restored", m.ID))
 	}
-	if restoreFlags.confirmHost != "" && !hostMatches(restoreFlags.confirmHost, t.Host) {
-		return usagef("--confirm-host %q does not match the target host", restoreFlags.confirmHost)
+	if saved != nil {
+		if err := saved.checkTarget(t); err != nil {
+			return err
+		}
 	}
 	for _, w := range p.Warnings {
 		term.Warn(w)
@@ -170,16 +194,12 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		}
 		defer os.RemoveAll(r.dir)
 	}
-	preconfirmed := restoreFlags.confirmHost != "" || (restoreFlags.yes && !t.IsLive())
-	switch {
-	case restoreFlags.dryRun:
-		return r.plain(true)
-	case ui.interactive && !preconfirmed:
-		return r.tui()
-	case !preconfirmed && !ui.stdinTTY:
-		return refuseUnconfirmed("restore", t.IsLive(), t.Host, restoreFlags.yes)
+	if saved == nil && !restoreFlags.dryRun {
+		if err := confirmable("restore", t.IsLive(), restoreFlags.yes, restoreFlags.plan); err != nil {
+			return err
+		}
 	}
-	return r.plain(preconfirmed)
+	return r.run(saved)
 }
 
 // prepare compares the snapshot with the server; unless dry, it also backs
@@ -199,7 +219,7 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, pro
 			Content: func() ([]byte, error) { return os.ReadFile(local) }})
 	}
 	checks, err := deploy.Verify(ctx, c, wants, restoreFlags.fast, func(done, total int) {
-		progress(fmt.Sprintf("Comparing with the server: %d of %d", done, total))
+		progress(fmt.Sprintf("Comparing with the server  %d of %d", done, total))
 	})
 	if err != nil {
 		return err
@@ -246,7 +266,7 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, pro
 		return nil
 	}
 	return o.inspect(ctx, func(done, total int) {
-		progress(fmt.Sprintf("Backing up server files: %d of %d", done, total))
+		progress(fmt.Sprintf("Backing up and checking server files  %d of %d", done, total))
 	})
 }
 
@@ -293,26 +313,6 @@ func (r *restoreRun) markerNote() string {
 	return "the snapshot had no deploy marker, so the current one is removed"
 }
 
-func (r *restoreRun) printHeader() {
-	st := term.T.Styles
-	t := r.sess.target
-	badge := envLabel(t)
-	if !term.T.Plain {
-		badge = st.BadgeStaging.Render(badge)
-		if t.IsLive() {
-			badge = st.BadgeLive.Render(envLabel(t))
-		}
-	}
-	label := func(x string) string { return st.TextMuted.Render(fmt.Sprintf("%-9s", x)) }
-	fmt.Fprintln(term.W, st.AppTitle.Render("hoist restore"))
-	fmt.Fprintf(term.W, "%s %s  %s\n", label("target:"), badge, t.URL())
-	fmt.Fprintf(term.W, "%s %s (%d %s, %s)\n", label("snapshot:"), r.m.ID, len(r.m.Files), plural(len(r.m.Files), "file"), format.Size(r.m.Bytes()))
-	if r.current != nil {
-		fmt.Fprintf(term.W, "%s %s, %s\n", label("deployed:"), gitdiff.Short(r.current.Commit), markerSummary(r.current))
-	}
-	fmt.Fprintln(term.W)
-}
-
 func (r *restoreRun) report() *runReport {
 	t := r.sess.target
 	rep := newRunReport("restore", nil)
@@ -321,18 +321,31 @@ func (r *restoreRun) report() *runReport {
 	return rep
 }
 
-func (r *restoreRun) plain(preconfirmed bool) error {
+func (r *restoreRun) run(saved *savedPlan) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	t := r.sess.target
 	rep := r.report()
-	client, err := newConnector(t, restoreFlags.trustHost).dial(ctx)
+	meta := projectMeta(r.sess)
+	dry := restoreFlags.dryRun
+	if dry {
+		meta += " " + term.T.Glyphs.Sep + " dry run"
+	}
+	scr := newScreen("restore", meta)
+	defer scr.stop()
+	client, conn, err := scr.connect(ctx, t, restoreFlags.trustHost)
 	if err != nil {
 		return rep.fail(failure(err))
 	}
 	defer client.Close()
-	dry := restoreFlags.dryRun
-	if err := r.prepare(ctx, client, dry, func(string) {}); err != nil {
+	err = r.prepare(ctx, client, dry, scr.spin)
+	scr.stop()
+	status := connStatus(client, conn)
+	if err == nil {
+		status = append(status, markerPart(r.current, true)...)
+	}
+	scr.print(scr.targetCard(r.sess, status))
+	if err != nil {
 		if r.o != nil {
 			r.o.discard()
 		}
@@ -342,63 +355,41 @@ func (r *restoreRun) plain(preconfirmed bool) error {
 	defer o.discard()
 	rep.Uploads, rep.Deletes = filesJSON(o.uploads), filesJSON(o.deletes)
 	rep.MarkerChecked, rep.Marker, rep.Backup = true, r.current, o.backupID
-	r.printHeader()
-	printPlan(deploy.Plan{Uploads: o.uploads, Deletes: o.deletes}, restoreFlags.delete)
 	for _, it := range o.identical {
 		rep.Identical = append(rep.Identical, it.Rel)
 	}
+	f := &flow{scr: scr, o: o, rep: rep, verb: "Restore", prep: "on", armed: true, yes: restoreFlags.yes && !t.IsLive(),
+		plan: view.Plan{Title: "Restore", Meta: []string{"snapshot " + r.m.ID}}, before: func(ups, _ []deploy.Item) { r.setMarker(ups) }}
+	r.setMarker(o.uploads)
+	if n := r.markerNote(); n != "" {
+		f.plan.Notes = append(f.plan.Notes, view.Muted(n))
+	}
+	if !r.m.Complete {
+		f.plan.Notes = append(f.plan.Notes, view.Warn(term.T, "snapshot "+r.m.ID+" is incomplete: files that failed to copy are not restored"))
+	}
+	if saved != nil {
+		return saved.apply(ctx, f)
+	}
 	if len(o.uploads)+len(o.deletes) == 0 {
-		fmt.Fprintln(term.W, "Nothing to restore: the server already matches snapshot "+r.m.ID+".")
+		f.plan.Empty = "Nothing to restore: the server already matches snapshot " + r.m.ID + "."
+		scr.print(view.PlanCard(term.T, f.card(), term.Width))
 		rep.Result = "nothing"
 		return rep.done(nil)
 	}
-	r.setMarker(o.uploads)
-	if n := r.markerNote(); n != "" {
-		term.Info(n)
-	}
 	if dry {
-		fmt.Fprintln(term.W, "Dry run: nothing was changed.")
+		f.prepare()
+		scr.print(view.PlanCard(term.T, f.card(), term.Width))
+		fmt.Fprintln(term.W, term.T.Styles.Muted.Render("Dry run: nothing was changed."))
 		rep.Result = "dry-run"
 		return rep.done(nil)
 	}
-	if !preconfirmed {
-		if err := confirmPlain(t.IsLive(), t.Host, "restore"); err != nil {
-			return rep.done(err)
-		}
+	if restoreFlags.plan {
+		err := savePlanFor(f, "restore", nil)
+		return err
 	}
-	return executePlain(ctx, o, o.uploads, o.deletes, false, rep)
-}
-
-func (r *restoreRun) tui() error {
-	t := r.sess.target
-	info := targetInfo(r.sess)
-	info.Extra = "snapshot: " + r.m.ID
-	in := tui.PushInput{
-		Theme: term.T, Target: info, Title: "restore", Verb: "Restore", DeletesArmed: true, DeleteTitle: "NOT IN THE SNAPSHOT",
-		Temp: t.TempFile(), Connect: tuiConnect(t, restoreFlags.trustHost, false),
-		Prepare: func(ctx context.Context, c remote.Client, progress func(string)) (*tui.Review, error) {
-			if err := r.prepare(ctx, c, false, progress); err != nil {
-				return nil, err
-			}
-			rv := reviewOf(r.o, r.o.uploads, r.o.deletes)
-			rv.RangeLabel = "snapshot " + r.m.ID
-			if n := r.markerNote(); n != "" {
-				rv.Notices = append(rv.Notices, n)
-			}
-			if len(r.o.uploads)+len(r.o.deletes) == 0 {
-				rv.Empty = "Nothing to restore: the server already matches snapshot " + r.m.ID + "."
-			}
-			return rv, nil
-		},
-		Execute: func(ctx context.Context, c remote.Client, ups, dels []deploy.Item, clean bool, on func(deploy.Event)) deploy.Outcome {
-			r.setMarker(ups)
-			out, _ := r.o.execute(ctx, ups, dels, clean, on)
-			return out
-		},
+	ups, dels, clean, err := f.confirm("restore")
+	if err != nil {
+		return rep.done(err)
 	}
-	res, err := tui.RunPush(in)
-	if res.Client != nil {
-		defer res.Client.Close()
-	}
-	return finishTUI(res, err, r.o, "restore")
+	return f.execute(ctx, ups, dels, clean)
 }

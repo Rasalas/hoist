@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -21,7 +20,7 @@ import (
 	"github.com/rasalas/hoist/internal/snapshot"
 	"github.com/rasalas/hoist/internal/term"
 	"github.com/rasalas/hoist/internal/ui/format"
-	"github.com/rasalas/hoist/internal/ui/tui"
+	"github.com/rasalas/hoist/internal/ui/view"
 	"github.com/spf13/cobra"
 )
 
@@ -215,10 +214,7 @@ func runBackup(cmd *cobra.Command, args []string) error {
 		return usageErr(err)
 	}
 	b := &backupRun{sess: s, store: store, paths: paths}
-	if ui.interactive {
-		return b.tui()
-	}
-	return b.plain()
+	return b.start()
 }
 
 // backupRun takes one snapshot.
@@ -227,6 +223,7 @@ type backupRun struct {
 	store snapshot.Store
 	paths []string
 	conn  *connector
+	scr   *screen
 
 	m     *snapshot.Manifest
 	dir   string
@@ -356,22 +353,36 @@ func (b *backupRun) finish(ctx context.Context, err error) error {
 		}
 		return failure(err)
 	}
+	th := term.T
+	var parts []view.Part
 	if err != nil {
-		term.Fail(err.Error())
+		parts = append(parts, view.Bad(th, err.Error()))
 	}
-	st := term.T.Styles
-	sum := fmt.Sprintf("%d %s (%s), %d unchanged and linked from the previous snapshot, %s", len(b.m.Files), plural(len(b.m.Files), "file"), format.Size(b.m.Bytes()), b.linked(), format.Duration(b.took))
-	if b.m.Complete {
-		fmt.Fprintf(term.W, "%s %s — %s\n", st.TextSuccess.Render("SNAPSHOT COMPLETE"), b.m.ID, sum)
-	} else {
-		fmt.Fprintf(term.W, "%s %s — %s; %d %s\n", st.TextDanger.Render("SNAPSHOT INCOMPLETE"), b.m.ID, sum, len(b.m.Errors), plural(len(b.m.Errors), "error"))
-		for _, e := range b.m.Errors {
-			term.Fail(e)
+	sum := fmt.Sprintf("%d %s %s %s", len(b.m.Files), plural(len(b.m.Files), "file"), th.Glyphs.Sep, format.Size(b.m.Bytes()))
+	took := "took " + format.Duration(b.took)
+	if n := b.linked(); n > 0 {
+		took = fmt.Sprintf("%d unchanged and linked from the previous snapshot %s %s", n, th.Glyphs.Sep, took)
+	}
+	parts = append(parts, view.Muted(took))
+	for i, e := range b.m.Errors {
+		if i == 10 {
+			parts = append(parts, view.Muted(fmt.Sprintf("and %d more errors (see the manifest)", len(b.m.Errors)-10)))
+			break
 		}
+		parts = append(parts, view.Bad(th, e))
 	}
-	fmt.Fprintf(term.W, "Stored in %s\n", b.relWhere())
 	if n := len(b.m.Skipped); n > 0 {
-		term.Warn(fmt.Sprintf("%d %s not copied: %s", n, plural(n, "symlink was", "symlinks were"), strings.Join(b.m.Skipped, ", ")))
+		parts = append(parts, view.Warn(th, fmt.Sprintf("%d %s not copied: %s", n, plural(n, "symlink was", "symlinks were"), strings.Join(b.m.Skipped, ", "))))
+	}
+	parts = append(parts, view.Muted("stored in "+b.relWhere()))
+	if b.m.Complete {
+		b.scr.message(true, "Snapshot "+b.m.ID+" "+th.Glyphs.Sep+" "+sum, parts...)
+	} else {
+		title := "Snapshot incomplete"
+		if interrupted {
+			title = "Stopped; snapshot incomplete"
+		}
+		b.scr.message(false, title+" "+th.Glyphs.Sep+" "+sum, parts...)
 	}
 	if code != exitOK {
 		return silentExit(code)
@@ -379,89 +390,78 @@ func (b *backupRun) finish(ctx context.Context, err error) error {
 	return nil
 }
 
-func (b *backupRun) plain() error {
+// start connects, lists and copies with live progress.
+func (b *backupRun) start() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	t := b.sess.target
-	b.conn = newConnector(t, backupFlags.trustHost)
-	client, err := b.conn.dial(ctx)
+	b.scr = newScreen("backup", projectMeta(b.sess))
+	scr := b.scr
+	defer scr.stop()
+	client, conn, err := scr.connect(ctx, t, backupFlags.trustHost)
 	if err != nil {
 		return b.finish(ctx, err)
 	}
+	b.conn = conn
 	defer client.Close()
-	fmt.Fprintf(term.E, "connected to %s via %s\n", t.Host, client.Security())
+	scr.print(scr.targetCard(b.sess, connStatus(client, conn)))
+	conn.warn = scr.warnNow
+	th := term.T
+	var mu sync.Mutex
 	last := time.Now()
 	listed := false
+	var cur snapshot.Progress
+	render := func(spin string) []string {
+		mu.Lock()
+		defer mu.Unlock()
+		p := cur
+		head := spin + " " + th.Styles.Title.Render("Copying") + "  " + th.Styles.Muted.Render(fmt.Sprintf("%d of %d files", p.Done, p.Total))
+		if p.Current != "" {
+			head += "  " + th.Styles.Muted.Render(th.Glyphs.Sep) + " " + p.Current
+		}
+		pct := 0.0
+		if p.TotalBytes > 0 {
+			pct = float64(p.Bytes) / float64(p.TotalBytes)
+		}
+		info := fmt.Sprintf("%s of %s %s %d linked", format.Size(p.Bytes), format.Size(p.TotalBytes), th.Glyphs.Sep, p.Linked)
+		if p.Failed > 0 {
+			info += fmt.Sprintf(" %s %d failed", th.Glyphs.Sep, p.Failed)
+		}
+		return []string{head, "  " + view.ProgressBar(th, pct, max(10, min(40, term.Width-40))) + "  " + th.Styles.Muted.Render(info),
+			"  " + view.Hint(th, term.Width-2, "ctrl+c", "stop (the copied files are kept)")}
+	}
+	scr.spin("Listing server files")
 	err = b.run(ctx, client, func(listing bool, p snapshot.Progress) {
 		if listing {
+			scr.spin(fmt.Sprintf("Listing server files  %d %s %s %s", p.Total, plural(p.Total, "file"), th.Glyphs.Sep, format.Size(p.TotalBytes)))
+			return
+		}
+		if scr.anim {
+			mu.Lock()
+			cur = p
+			mu.Unlock()
+			if scr.live != nil {
+				scr.live.Set(render)
+			}
+			return
+		}
+		if scr.quiet {
 			return
 		}
 		if !listed {
 			listed = true
-			fmt.Fprintf(term.E, "found %d %s\n", p.Total, plural(p.Total, "file"))
+			fmt.Fprintf(term.W, "found %d %s\n", p.Total, plural(p.Total, "file"))
 		}
 		if p.Err != nil {
 			term.Fail(p.Err.Error())
 		}
 		if time.Since(last) > 2*time.Second || (p.Done == p.Total && p.Total > 0) {
 			last = time.Now()
-			fmt.Fprintf(term.E, "copied %d/%d files (%s of %s), %d linked, %d failed\n", p.Done, p.Total, format.Size(p.Bytes), format.Size(p.TotalBytes), p.Linked, p.Failed)
+			fmt.Fprintf(term.W, "copied %d/%d files (%s of %s), %d linked, %d failed\n", p.Done, p.Total, format.Size(p.Bytes), format.Size(p.TotalBytes), p.Linked, p.Failed)
 		}
 	})
+	scr.stop()
 	return b.finish(ctx, err)
-}
-
-func (b *backupRun) tui() error {
-	t := b.sess.target
-	var runErr error
-	runCtx := context.Background()
-	in := tui.BackupInput{
-		Theme: term.T, Target: targetInfo(b.sess),
-		Connect: func(ctx context.Context, br *tui.Bridge) (remote.Client, string, error) {
-			b.conn = newConnector(t, backupFlags.trustHost)
-			b.conn.prompter, b.conn.confirmHK, b.conn.warn = br, br.ConfirmHostKey, br.Warn
-			c, err := b.conn.dial(ctx)
-			if err != nil {
-				return nil, "", err
-			}
-			return c, b.conn.AuthSource(), nil
-		},
-		Run: func(ctx context.Context, c remote.Client, report func(tui.BackupStatus)) tui.BackupResult {
-			runCtx = ctx
-			runErr = b.run(ctx, c, func(listing bool, p snapshot.Progress) {
-				report(tui.BackupStatus{Listing: listing, Files: p.Total, Done: p.Done, Linked: p.Linked, Fail: p.Failed, Bytes: p.Bytes, TotalBytes: p.TotalBytes,
-					Current: p.Current, Err: p.Err, Workers: p.Workers})
-			})
-			r := tui.BackupResult{Err: runErr, Took: b.took}
-			if b.m != nil {
-				r.ID, r.Where, r.Complete, r.Errors, r.Files, r.Linked, r.Bytes = b.m.ID, b.relWhere(), b.m.Complete, b.m.Errors, len(b.m.Files), b.linked(), b.m.Bytes()
-			}
-			return r
-		},
-	}
-	res, err := tui.RunBackup(in)
-	if res.Client != nil {
-		defer res.Client.Close()
-	}
-	switch {
-	case err != nil:
-		return failure(err)
-	case res.ConnectErr != nil:
-		if res.Aborted || errors.Is(res.ConnectErr, tui.ErrCancelled) {
-			fmt.Fprintln(term.E, "Aborted; no snapshot was written.")
-			return silentExit(exitAbort)
-		}
-		return failure(res.ConnectErr)
-	case res.Result == nil:
-		// Quit while copying: the folder stays, but its manifest says incomplete.
-		if b.dir != "" {
-			fmt.Fprintf(term.E, "Aborted; the incomplete snapshot is in %s\n", b.dir)
-		} else {
-			fmt.Fprintln(term.E, "Aborted; no snapshot was written.")
-		}
-		return silentExit(exitAbort)
-	}
-	return b.finish(runCtx, runErr)
 }
 
 func listSnapshots(s snapshot.Store, target string) error {

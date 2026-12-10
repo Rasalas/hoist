@@ -232,7 +232,7 @@ func TestRestoreRefusesLiveWithoutConfirmation(t *testing.T) {
 		t.Fatal(code)
 	}
 	_, errOut, code := run(t, dir, "restore", "--yes")
-	if code != exitUsage || !strings.Contains(errOut, "--confirm-host") {
+	if code != exitUsage || !strings.Contains(errOut, "hoist restore --plan") {
 		t.Errorf("%d %s", code, errOut)
 	}
 }

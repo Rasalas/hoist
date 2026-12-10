@@ -15,7 +15,7 @@ import (
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
-	"github.com/rasalas/hoist/internal/ui/tui"
+	"github.com/rasalas/hoist/internal/ui/view"
 	"github.com/spf13/cobra"
 )
 
@@ -28,6 +28,8 @@ var rollbackFlags struct {
 	force       bool
 	showDiff    bool
 	json        bool
+	plan        bool
+	apply       string
 }
 
 var rollbackCmd = &cobra.Command{
@@ -44,7 +46,8 @@ unless --force is given. The rollback makes its own backup, so it can be
 undone with hoist rollback <its id>.`,
 	Example: `  hoist rollback --list
   hoist rollback
-  hoist rollback 20261210T093000Z-production --confirm-host www.example.com
+  hoist rollback 20261210T093000Z-production
+  hoist rollback --plan --json && hoist rollback --apply 3f9c2a1b
   hoist rollback -t staging --yes --json`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runRollback,
@@ -55,15 +58,20 @@ func init() {
 	f.BoolVar(&rollbackFlags.list, "list", false, "list backups instead of rolling back")
 	f.BoolVarP(&rollbackFlags.dryRun, "dry-run", "n", false, "show what would be restored without connecting")
 	f.BoolVarP(&rollbackFlags.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
-	f.StringVar(&rollbackFlags.confirmHost, "confirm-host", "", "confirm a LIVE target by its host name, skipping the prompt")
+	f.StringVar(&rollbackFlags.confirmHost, "confirm-host", "", "removed; use --plan and --apply")
+	_ = f.MarkHidden("confirm-host")
 	f.BoolVar(&rollbackFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
 	f.BoolVar(&rollbackFlags.force, "force", false, "roll back even when files changed on the server since the push")
 	f.BoolVar(&rollbackFlags.showDiff, "show-diff", false, "print a unified diff for files changed on the server")
 	f.BoolVar(&rollbackFlags.json, "json", false, "print the result as JSON (no prompts, no TUI)")
+	addPlanApplyFlags(rollbackCmd, &rollbackFlags.plan, &rollbackFlags.apply)
 	rootCmd.AddCommand(rollbackCmd)
 }
 
 func runRollback(cmd *cobra.Command, args []string) error {
+	if err := confirmHostRemoved("rollback", rollbackFlags.confirmHost); err != nil {
+		return err
+	}
 	if rollbackFlags.json {
 		startJSON()
 	}
@@ -74,6 +82,17 @@ func runRollback(cmd *cobra.Command, args []string) error {
 	backups := deploy.Backups{Dir: filepath.Join(p.Root, config.BackupsDir)}
 	if rollbackFlags.list {
 		return listBackups(backups, flags.target)
+	}
+	var saved *savedPlan
+	if rollbackFlags.apply != "" {
+		if err := applyConflicts(cmd, args); err != nil {
+			return err
+		}
+		if saved, err = loadPlan(p.Root, rollbackFlags.apply, "rollback"); err != nil {
+			return err
+		}
+		args = []string{saved.RollsBack}
+		rollbackFlags.force = saved.Options.Force
 	}
 	var m *deploy.Manifest
 	name := flags.target
@@ -100,7 +119,7 @@ func runRollback(cmd *cobra.Command, args []string) error {
 		return usagef("backup %s: that run left the server unchanged; nothing to roll back", m.ID)
 	case m.RolledBackBy != "" && !rollbackFlags.force:
 		return usagef("backup %s was already rolled back by %s (pass --force to apply it again)", m.ID, m.RolledBackBy)
-	case m.RemoteRoot != t.RemoteRoot:
+	case m.RemoteRoot != t.RemoteRoot && m.Kind != deploy.KindMkdir:
 		return usagef("backup %s was taken from %s, but target %s now points at %s", m.ID, m.RemoteRoot, t.Name, t.RemoteRoot)
 	}
 	for _, w := range p.Warnings {
@@ -111,23 +130,31 @@ func runRollback(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return failure(err)
 	}
-	if rollbackFlags.confirmHost != "" && !hostMatches(rollbackFlags.confirmHost, t.Host) {
-		return usagef("--confirm-host %q does not match the target host", rollbackFlags.confirmHost)
+	if saved != nil {
+		if err := saved.checkTarget(t); err != nil {
+			return err
+		}
 	}
 	if rollbackFlags.dryRun {
-		printRollbackHeader(s, m, nil)
-		printPlan(deploy.Plan{Uploads: rp.Uploads, Deletes: rp.Deletes}, true)
-		fmt.Fprintln(term.W, "Dry run: nothing was changed.")
+		scr := newScreen("rollback", projectMeta(s)+" "+term.T.Glyphs.Sep+" dry run")
+		scr.print(scr.targetCard(s, []view.Part{view.Muted("backup " + m.ID + " " + term.T.Glyphs.Sep + " " + m.Kind + ", " + string(m.State))}))
+		var files, dels []view.File
+		for _, it := range rp.Uploads {
+			files = append(files, view.File{Path: it.Rel, Sym: view.Modified, Size: it.Size})
+		}
+		for _, it := range rp.Deletes {
+			dels = append(dels, view.File{Path: it.Rel, Sym: view.Removed})
+		}
+		scr.print(view.PlanCard(term.T, view.Plan{Title: "Rollback", Meta: []string{"undo " + m.ID, view.Summary(term.T, files)}, Files: files, Deletes: dels}, term.Width))
+		fmt.Fprintln(term.W, term.T.Styles.Muted.Render("Dry run: nothing was changed."))
 		return nil
 	}
-	preconfirmed := rollbackFlags.confirmHost != "" || (rollbackFlags.yes && !t.IsLive())
-	if ui.interactive && !preconfirmed {
-		return rollbackTUI(s, m, rp)
+	if saved == nil {
+		if err := confirmable("rollback", t.IsLive(), rollbackFlags.yes, rollbackFlags.plan); err != nil {
+			return err
+		}
 	}
-	if !preconfirmed && !ui.stdinTTY {
-		return refuseUnconfirmed("rollback", t.IsLive(), t.Host, rollbackFlags.yes)
-	}
-	return rollbackPlain(s, m, rp, preconfirmed)
+	return rollbackRun(s, m, rp, saved)
 }
 
 func listBackups(b deploy.Backups, target string) error {
@@ -162,34 +189,13 @@ func listBackups(b deploy.Backups, target string) error {
 	return nil
 }
 
-func printRollbackHeader(s *session, m *deploy.Manifest, current *deploy.Marker) {
-	st := term.T.Styles
-	t := s.target
-	badge := envLabel(t)
-	if !term.T.Plain {
-		badge = st.BadgeStaging.Render(badge)
-		if t.IsLive() {
-			badge = st.BadgeLive.Render(envLabel(t))
-		}
-	}
-	label := func(x string) string { return st.TextMuted.Render(fmt.Sprintf("%-9s", x)) }
-	fmt.Fprintln(term.W, st.AppTitle.Render("hoist rollback"))
-	fmt.Fprintf(term.W, "%s %s  %s\n", label("target:"), badge, t.URL())
-	fmt.Fprintf(term.W, "%s %s (%s)\n", label("config:"), t.Name, s.project.Source)
-	fmt.Fprintf(term.W, "%s %s (%s, %s, commit %s)\n", label("backup:"), m.ID, m.Kind, m.State, gitdiff.Short(m.Commit))
-	if current != nil {
-		fmt.Fprintf(term.W, "%s %s, %s\n", label("deployed:"), gitdiff.Short(current.Commit), markerSummary(current))
-	}
-	fmt.Fprintln(term.W)
-}
-
 // rollbackOp connects the rollback plan to the server and checks it.
 func rollbackOp(ctx context.Context, s *session, c remote.Client, m *deploy.Manifest, rp deploy.RollbackPlan, progress func(done, total int)) (*op, *deploy.Marker, error) {
 	current, raw, err := deploy.ReadMarker(c, s.target.RemoteRoot)
 	if err != nil {
 		return nil, nil, failure(err)
 	}
-	if !rollbackFlags.force {
+	if !rollbackFlags.force && m.Kind != deploy.KindMkdir {
 		if err := markerMatches(m, current, raw); err != nil {
 			return nil, current, err
 		}
@@ -240,20 +246,26 @@ func sameJSON(a, b []byte) bool {
 	return bytes.Equal(ca.Bytes(), cb.Bytes())
 }
 
-func rollbackPlain(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, preconfirmed bool) error {
+func rollbackRun(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, saved *savedPlan) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	t := s.target
 	rep := newRunReport("rollback", nil)
 	rep.jsonPlan = jsonPlan{Schema: jsonSchema, Command: "rollback", Target: targetJSON(t), Uploads: filesJSON(rp.Uploads), Deletes: filesJSON(rp.Deletes), Skipped: []jsonSkip{}, Includes: []jsonFile{}}
 	rep.RollsBack = m.ID
-	client, err := newConnector(t, rollbackFlags.trustHost).dial(ctx)
+	scr := newScreen("rollback", projectMeta(s))
+	defer scr.stop()
+	client, conn, err := scr.connect(ctx, t, rollbackFlags.trustHost)
 	if err != nil {
 		return rep.fail(failure(err))
 	}
 	defer client.Close()
-	o, current, err := rollbackOp(ctx, s, client, m, rp, nil)
+	scr.spin("Reading the deploy marker")
+	o, current, err := rollbackOp(ctx, s, client, m, rp, scr.checkProgress)
+	scr.stop()
 	rep.MarkerChecked, rep.Marker = true, current
+	status := append(connStatus(client, conn), markerPart(current, true)...)
+	scr.print(scr.targetCard(s, status))
 	if err != nil {
 		var ee *exitError
 		if errors.As(err, &ee) && ee.code == exitDrift {
@@ -263,36 +275,57 @@ func rollbackPlain(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, preco
 	}
 	defer o.discard()
 	rep.Backup = o.backupID
-	printRollbackHeader(s, m, current)
-	printPlan(deploy.Plan{Uploads: o.uploads, Deletes: o.deletes}, true)
 	for _, it := range o.identical {
 		rep.Identical = append(rep.Identical, it.Rel)
 	}
+	f := &flow{scr: scr, o: o, rep: rep, verb: "Roll back", prep: "on", armed: true, force: rollbackFlags.force,
+		yes: rollbackFlags.yes && !t.IsLive(), showDiff: rollbackFlags.showDiff,
+		plan: view.Plan{Title: "Rollback", Meta: []string{"undo " + m.ID}}}
 	if n := len(o.identical); n > 0 {
-		term.Info(fmt.Sprintf("%d %s already restored on the server", n, plural(n, "file is", "files are")))
+		f.plan.Notes = append(f.plan.Notes, view.Muted(fmt.Sprintf("%d %s already restored on the server", n, plural(n, "file is", "files are"))))
 	}
-	if drift := o.drift(o.uploads, o.deletes); len(drift) > 0 {
-		for _, st := range drift {
-			rep.Drift = append(rep.Drift, jsonDrift{st.Item.Rel, st.Drift})
+	dirs := removableDirs(client, o.removeDirs)
+	for _, d := range o.removeDirs {
+		if dirs[d] {
+			f.plan.Notes = append(f.plan.Notes, view.Muted("removes the folder "+d+" (created by "+m.ID+")"))
+		} else if m.Kind == deploy.KindMkdir {
+			f.plan.Notes = append(f.plan.Notes, view.Muted("keeps the folder "+d+": it is no longer empty"))
 		}
-		if !rollbackFlags.force {
-			printDrift(o, drift, "roll back")
-			rep.Result = "drift"
-			return rep.done(silentExit(exitDrift))
+	}
+	if saved != nil {
+		err := saved.apply(ctx, f)
+		if o.kept && o.executed {
+			markRolledBack(o, m)
 		}
-		term.Warn(fmt.Sprintf("--force: replacing %d %s changed on the server since the push", len(drift), plural(len(drift), "file")))
+		return err
+	}
+	if m.Kind == deploy.KindMkdir && len(dirs) > 0 {
+		f.extra = len(dirs)
+		f.ask = func(int, int, int64) string {
+			return fmt.Sprintf("Remove %d empty %s on %s?", len(dirs), plural(len(dirs), "folder"), t.Name)
+		}
+		if rollbackFlags.plan {
+			return savePlanFor(f, "rollback", nil)
+		}
+		if _, _, _, err := f.confirm("rollback"); err != nil {
+			return rep.done(err)
+		}
+		return f.execute(ctx, nil, nil, false)
 	}
 	if len(o.uploads)+len(o.deletes) == 0 {
-		fmt.Fprintln(term.W, "Nothing to roll back: the server already matches the state before "+m.ID+".")
+		f.plan.Empty = "Nothing to roll back: the server already matches the state before " + m.ID + "."
+		scr.print(view.PlanCard(term.T, f.card(), term.Width))
 		rep.Result = "nothing"
 		return rep.done(nil)
 	}
-	if !preconfirmed {
-		if err := confirmPlain(t.IsLive(), t.Host, "roll back"); err != nil {
-			return rep.done(err)
-		}
+	if rollbackFlags.plan {
+		return savePlanFor(f, "rollback", nil)
 	}
-	err = executePlain(ctx, o, o.uploads, o.deletes, false, rep)
+	ups, dels, clean, err := f.confirm("rollback")
+	if err != nil {
+		return rep.done(err)
+	}
+	err = f.execute(ctx, ups, dels, clean)
 	if o.kept && o.executed {
 		markRolledBack(o, m)
 	}
@@ -311,51 +344,20 @@ func markRolledBack(o *op, m *deploy.Manifest) {
 	}
 }
 
-func rollbackTUI(s *session, m *deploy.Manifest, rp deploy.RollbackPlan) error {
-	var o *op
-	info := targetInfo(s)
-	info.Extra = "backup: " + m.ID
-	in := tui.PushInput{
-		Theme: term.T, Target: info, Title: "rollback", Verb: "Roll back", DeletesArmed: true, DeleteTitle: "FILES THE PUSH CREATED",
-		Force: rollbackFlags.force, Temp: s.target.TempFile(), Connect: tuiConnect(s.target, rollbackFlags.trustHost, false),
-		Prepare: func(ctx context.Context, c remote.Client, progress func(string)) (*tui.Review, error) {
-			var err error
-			var current *deploy.Marker
-			o, current, err = rollbackOp(ctx, s, c, m, rp, func(done, total int) {
-				progress(fmt.Sprintf("Backing up and checking server files: %d of %d", done, total))
-			})
-			if err != nil {
-				return nil, err
-			}
-			r := reviewOf(o, o.uploads, o.deletes)
-			r.RangeLabel = "undo " + m.ID
-			if current != nil {
-				r.Extra = fmt.Sprintf("backup: %s %s deployed: %s", m.ID, term.T.Glyphs.Sep, gitdiff.Short(current.Commit))
-			}
-			if len(o.uploads)+len(o.deletes) == 0 {
-				r.Empty = "Nothing to roll back: the server already matches the state before " + m.ID + "."
-			}
-			return r, nil
-		},
-		Execute: func(ctx context.Context, c remote.Client, ups, dels []deploy.Item, clean bool, on func(deploy.Event)) deploy.Outcome {
-			out, _ := o.execute(ctx, ups, dels, clean, on)
-			return out
-		},
-	}
-	res, err := tui.RunPush(in)
-	if res.Client != nil {
-		defer res.Client.Close()
-	}
-	ferr := finishTUI(res, err, o, "roll back")
-	if o != nil && o.kept && res.Outcome != nil {
-		markRolledBack(o, m)
-	}
-	return ferr
-}
-
 func orDash(s string) string {
 	if s == "" {
 		return "-"
 	}
 	return s
+}
+
+// removableDirs reports which of the folders exist and are empty.
+func removableDirs(c remote.Client, dirs []string) map[string]bool {
+	out := map[string]bool{}
+	for _, d := range dirs {
+		if es, err := c.List(d); err == nil && len(es) == 0 {
+			out[d] = true
+		}
+	}
+	return out
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/rasalas/hoist/internal/term"
+	"github.com/spf13/pflag"
 )
 
 // fakeTTY makes run look like a terminal session (for hoist edit).
@@ -34,7 +35,7 @@ func run(t *testing.T, dir string, args ...string) (stdout, stderr string, code 
 	planFlags.since, planFlags.sinceDate, planFlags.uncommitted, planFlags.all = "", "", false, false
 	pushFlags.delete, pushFlags.dryRun, pushFlags.yes, pushFlags.confirmHost, pushFlags.trustHost = false, false, false, "", false
 	pushFlags.force, pushFlags.showDiff, pushFlags.clean, pushFlags.json = false, false, false, false
-	pushFlags.withIncludes, pushFlags.fast = false, false
+	pushFlags.withIncludes, pushFlags.fast, pushFlags.plan, pushFlags.apply = false, false, false, ""
 	statusFlags.porcelain, statusFlags.offline, statusFlags.json = false, false, false
 	rollbackFlags = struct {
 		list        bool
@@ -45,6 +46,8 @@ func run(t *testing.T, dir string, args ...string) (stdout, stderr string, code 
 		force       bool
 		showDiff    bool
 		json        bool
+		plan        bool
+		apply       string
 	}{}
 	jsonW = nil
 	verifyFlags.ref, verifyFlags.extra, verifyFlags.fast, verifyFlags.json = "", false, false, false
@@ -57,6 +60,11 @@ func run(t *testing.T, dir string, args ...string) (stdout, stderr string, code 
 	backupFlags.list, backupFlags.prune, backupFlags.keep, backupFlags.json, backupFlags.trustHost = false, false, 0, false, false
 	restoreFlags.from, restoreFlags.excludes, restoreFlags.delete, restoreFlags.fast, restoreFlags.dryRun = "", nil, false, false, false
 	restoreFlags.yes, restoreFlags.confirmHost, restoreFlags.trustHost, restoreFlags.json = false, "", false, false
+	restoreFlags.plan, restoreFlags.apply, restoreArgs = false, "", nil
+	initFlags.remoteRoot, initFlags.env, initFlags.password, initFlags.port = "", "", "", 0
+	for _, c := range rootCmd.Commands() {
+		c.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
+	}
 	tty := fakeTTY
 	isTerminal = func(uintptr) bool { return tty }
 	rootCmd.SetArgs(args)
@@ -130,7 +138,7 @@ func TestStatusPlainShowsLiveTargetAndDeletes(t *testing.T) {
 	if code != 0 {
 		t.Fatal(code)
 	}
-	for _, want := range []string{"LIVE", "sftp://u@deploy.example.invalid:22/www", "UPLOAD (1 file", "REMOTE DELETES (1 file, excluded by default", "origin/main..HEAD (1 commit,"} {
+	for _, want := range []string{"[LIVE]", "sftp://u@deploy.example.invalid:22/www", "~ index.php", "- old.php", "stays on the server unless deletes are armed", "1 commit"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status output missing %q:\n%s", want, out)
 		}
@@ -140,19 +148,21 @@ func TestStatusPlainShowsLiveTargetAndDeletes(t *testing.T) {
 	}
 }
 
-func TestPushRefusesLiveWithoutConfirmHost(t *testing.T) {
+func TestPushRefusesLiveWithoutTerminal(t *testing.T) {
 	dir := project(t, "")
 	_, errOut, code := run(t, dir, "push")
-	if code != exitUsage || !strings.Contains(errOut, "hoist push --confirm-host deploy.example.invalid") {
+	if code != exitUsage || !strings.Contains(errOut, "hoist push --plan") || !strings.Contains(errOut, "hoist push --apply <plan id>") {
 		t.Errorf("code %d, stderr:\n%s", code, errOut)
 	}
 	_, errOut, code = run(t, dir, "push", "--yes")
-	if code != exitUsage || !strings.Contains(errOut, "--yes alone") {
+	if code != exitUsage || !strings.Contains(errOut, "--yes only confirms staging and dev") {
 		t.Errorf("--yes on LIVE: code %d, stderr:\n%s", code, errOut)
 	}
-	_, _, code = run(t, dir, "push", "--confirm-host", "other.example.invalid")
-	if code != exitUsage {
-		t.Errorf("mismatched --confirm-host: code %d", code)
+	for _, c := range []string{"push", "rollback", "restore", "edit"} {
+		_, errOut, code = run(t, dir, c, "--confirm-host", "deploy.example.invalid")
+		if code != exitUsage || !strings.Contains(errOut, "--confirm-host was removed") {
+			t.Errorf("%s --confirm-host: code %d, stderr:\n%s", c, code, errOut)
+		}
 	}
 }
 
@@ -170,15 +180,15 @@ func TestDryRunNeverConnects(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d: %s", code, errOut)
 	}
-	if !strings.Contains(out, "Dry run: nothing was uploaded or deleted.") || !strings.Contains(out, "ARMED") {
+	if !strings.Contains(out, "Dry run: nothing was uploaded or deleted.") || !strings.Contains(out, "- old.php") || strings.Contains(out, "stays on the server") {
 		t.Errorf("dry run output:\n%s", out)
 	}
 }
 
 func TestConfirmedPushFailsToConnectWithExitOne(t *testing.T) {
-	dir := project(t, "")
+	dir := project(t, "staging")
 	t.Setenv("HOIST_KNOWN_HOSTS", filepath.Join(t.TempDir(), "kh"))
-	_, errOut, code := run(t, dir, "push", "--confirm-host", "DEPLOY.example.invalid")
+	_, errOut, code := run(t, dir, "push", "--yes")
 	if code != exitFailure || !strings.Contains(errOut, "connect to deploy.example.invalid") {
 		t.Errorf("code %d, stderr: %s", code, errOut)
 	}

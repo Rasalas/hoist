@@ -117,7 +117,7 @@ func TestWithIncludesFastSkipsEqualSizes(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
 	}
-	if !strings.Contains(out, "INCLUDE FILES (2 files") || strings.Contains(out, "--with-includes uploads") {
+	if !strings.Contains(out, "dist/app.js") || !strings.Contains(out, "dist/new.js") || strings.Contains(out, "--with-includes uploads") {
 		t.Errorf("include_with_ranges should upload by size and print no hint:\n%s", out)
 	}
 	if got := mustGet(t, mem, "/www/dist/eq.js"); got != "xyz" {

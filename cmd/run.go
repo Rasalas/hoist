@@ -41,6 +41,7 @@ type op struct {
 	marker       func(uploads int, backupID string) []byte
 	removeMarker bool
 	removeDirs   []string
+	mkdirs       []string       // folders to create (remote picker)
 	extraDrift   []deploy.State // drift that is not tied to a file, e.g. a newer marker
 }
 
@@ -119,7 +120,7 @@ func (o *op) execute(ctx context.Context, ups, dels []deploy.Item, clean bool, o
 	m := &deploy.Manifest{ID: o.backupID, Kind: o.kind, Target: t.Name, RemoteRoot: t.RemoteRoot, CreatedAt: time.Now().UTC().Truncate(time.Second),
 		Commit: o.commit, Base: o.baseCommit, RollsBack: o.rollsBack, Snapshot: o.snapshot, HadMarker: o.prevMarker != nil, PreviousMarker: o.prevMarker}
 	job := &deploy.Job{RemoteRoot: t.RemoteRoot, Uploads: ups, Deletes: dels, Temp: t.TempFile(), Inspection: o.insp,
-		BackupDir: o.backupDir, Manifest: m, RemoveMarker: o.removeMarker, RemoveDirs: o.removeDirs}
+		BackupDir: o.backupDir, Manifest: m, RemoveMarker: o.removeMarker, RemoveDirs: o.removeDirs, Mkdirs: o.mkdirs}
 	if o.marker != nil {
 		job.Marker = o.marker(fromGit(ups)+fromGit(o.identical), o.backupID)
 	}
@@ -181,4 +182,40 @@ func failedCount(out deploy.Outcome) int {
 		}
 	}
 	return n
+}
+
+// mkdirOp prepares creating a folder: a backup folder whose manifest records
+// the new levels, so hoist rollback removes them while they are empty.
+func mkdirOp(s *session, c remote.Client, dir string) (*op, error) {
+	o := newOp(s, c, deploy.KindMkdir)
+	in, err := deploy.InspectDirs(c, []string{dir})
+	if err != nil {
+		return nil, err
+	}
+	if len(in.NewDirs) == 0 {
+		return nil, fmt.Errorf("%s already exists", dir)
+	}
+	id, bdir, err := o.backups.Create(time.Now(), s.target.Name)
+	if err != nil {
+		return nil, fmt.Errorf("create backup folder: %w", err)
+	}
+	o.backupID, o.backupDir, o.insp, o.mkdirs = id, bdir, in, []string{dir}
+	if _, raw, err := deploy.ReadMarker(c, s.target.RemoteRoot); err == nil || raw != nil {
+		o.prevMarker = raw
+	}
+	return o, nil
+}
+
+// createFolder creates dir on the server through the deploy engine.
+func createFolder(ctx context.Context, s *session, c remote.Client, dir string) (string, error) {
+	o, err := mkdirOp(s, c, dir)
+	if err != nil {
+		return "", err
+	}
+	out, _ := o.execute(ctx, nil, nil, false, nil)
+	o.finish(&out)
+	if out.State != deploy.Complete {
+		return "", fmt.Errorf("create %s: %v", dir, out.Err)
+	}
+	return o.backupID, nil
 }

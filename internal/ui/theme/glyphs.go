@@ -5,38 +5,38 @@ import (
 	"strings"
 )
 
-// Glyphs are the symbols from DESIGN.md §2.5, each with an ASCII fallback.
+// Glyphs are the symbols from DESIGN.md §2.4, each with an ASCII fallback.
 type Glyphs struct {
-	Cursor, Checked, Unchecked string
-	OK, Fail, Warn, Queued     string
-	Up, Down, Delete           string
-	FolderOpen, FolderClosed   string
-	Lock, PasswordMask         string
-	Sep, Bar, Rule             string
-	ProgressFull, ProgressNone rune
-	VSplit, Ellipsis           string
+	Cursor, Checked, Unchecked, Partial string
+	OK, Fail, Warn, Info, Queued        string
+	Added, Modified, Removed, Renamed   string
+	Up, Down                            string
+	FolderOpen, FolderClosed            string
+	Lock, PasswordMask                  string
+	Sep, Bar, Rule, Ellipsis            string
+	ProgressFull, ProgressNone          rune
 }
 
 var unicodeGlyphs = Glyphs{
-	Cursor: "▸", Checked: "✓", Unchecked: "·",
-	OK: "✓", Fail: "✗", Warn: "!", Queued: "○",
-	Up: "↑", Down: "↓", Delete: "×",
+	Cursor: "›", Checked: "✓", Unchecked: "·", Partial: "◦",
+	OK: "✓", Fail: "✗", Warn: "!", Info: "·", Queued: "○",
+	Added: "+", Modified: "~", Removed: "−", Renamed: "→",
+	Up: "↑", Down: "↓",
 	FolderOpen: "▾", FolderClosed: "▸",
 	Lock: "⚿", PasswordMask: "•",
-	Sep: "·", Bar: "┃", Rule: "─",
+	Sep: "·", Bar: "┃", Rule: "─", Ellipsis: "…",
 	ProgressFull: '█', ProgressNone: '░',
-	VSplit: "│", Ellipsis: "…",
 }
 
 var asciiGlyphs = Glyphs{
-	Cursor: ">", Checked: "x", Unchecked: " ",
-	OK: "OK", Fail: "ERR", Warn: "!", Queued: ".",
-	Up: "^", Down: "v", Delete: "-",
+	Cursor: ">", Checked: "x", Unchecked: " ", Partial: "~",
+	OK: "ok", Fail: "x", Warn: "!", Info: "-", Queued: ".",
+	Added: "+", Modified: "~", Removed: "-", Renamed: ">",
+	Up: "^", Down: "v",
 	FolderOpen: "v", FolderClosed: ">",
 	Lock: "*", PasswordMask: "*",
-	Sep: "|", Bar: "|", Rule: "-",
+	Sep: "|", Bar: "|", Rule: "-", Ellipsis: "...",
 	ProgressFull: '#', ProgressNone: '-',
-	VSplit: "|", Ellipsis: "...",
 }
 
 // asciiEnv reports whether HOIST_ASCII=1 or a C locale asks for ASCII output.

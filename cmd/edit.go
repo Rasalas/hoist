@@ -22,6 +22,7 @@ import (
 	"github.com/rasalas/hoist/internal/ui/format"
 	"github.com/rasalas/hoist/internal/ui/prompt"
 	"github.com/rasalas/hoist/internal/ui/tui"
+	"github.com/rasalas/hoist/internal/ui/view"
 	"github.com/spf13/cobra"
 )
 
@@ -50,15 +51,17 @@ you started editing, nothing is uploaded (exit 3) and your edited copy is kept
 so you can merge. The upload is backed up in .hoist/backups like a push, so
 hoist rollback undoes it; the deploy marker does not move.
 
-Uploading is confirmed like a push: LIVE targets need the host name typed (or
---confirm-host HOST); others accept --yes. hoist edit needs a terminal and has
-no --json mode. Directories, binary files, files above --max-size, files
+Uploading is confirmed like a push in the action row (enter uploads, e opens
+the editor again, esc cancels); staging and dev targets accept --yes. hoist
+edit needs a terminal and has no --json or --plan mode. Without a path it
+opens the remote file picker. Directories, binary files, files above --max-size, files
 below .hoist/ and files that do not exist yet are refused.`,
 	Example: `  hoist edit .htaccess
-  hoist edit wp-config.php --confirm-host www.example.com
+  hoist edit
+  hoist edit wp-config.php
   hoist edit /etc/php/conf.d/custom.ini
   VISUAL="nano" hoist edit -t staging robots.txt --yes`,
-	Args: cobra.ExactArgs(1),
+	Args: cobra.MaximumNArgs(1),
 	RunE: runEdit,
 }
 
@@ -66,7 +69,8 @@ func init() {
 	f := editCmd.Flags()
 	f.StringVar(&editFlags.maxSize, "max-size", defaultMaxEditSize, "refuse files larger than this (e.g. 512K, 5MiB)")
 	f.BoolVarP(&editFlags.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
-	f.StringVar(&editFlags.confirmHost, "confirm-host", "", "confirm a LIVE target by its host name, skipping the prompt")
+	f.StringVar(&editFlags.confirmHost, "confirm-host", "", "removed; confirm in the action row")
+	_ = f.MarkHidden("confirm-host")
 	f.BoolVar(&editFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
 	rootCmd.AddCommand(editCmd)
 }
@@ -97,6 +101,9 @@ type editSession struct {
 }
 
 func runEdit(cmd *cobra.Command, args []string) error {
+	if editFlags.confirmHost != "" {
+		return usagef("--confirm-host was removed: hoist no longer asks for the host name; confirm in the action row (staging and dev also accept --yes)")
+	}
 	if !ui.stdinTTY || !isTerminal(os.Stdout.Fd()) {
 		return usagef("hoist edit needs a terminal for the editor; there is no --json or CI mode")
 	}
@@ -109,39 +116,34 @@ func runEdit(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	t := s.target
-	if editFlags.confirmHost != "" && !hostMatches(editFlags.confirmHost, t.Host) {
-		return usagef("--confirm-host %q does not match the target host", editFlags.confirmHost)
-	}
-	preconfirmed := editFlags.confirmHost != "" || (editFlags.yes && !t.IsLive())
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	conn := newConnector(t, editFlags.trustHost)
-	client, err := conn.dial(ctx)
+	scr := newScreen("edit", projectMeta(s))
+	defer scr.stop()
+	client, conn, err := scr.connect(ctx, t, editFlags.trustHost)
 	if err != nil {
 		return failure(err)
 	}
 	defer client.Close()
-	e, err := openEdit(s, client, args[0], limit)
+	scr.stop()
+	scr.print(scr.targetCard(s, connStatus(client, conn)))
+	target := ""
+	if len(args) == 1 {
+		target = args[0]
+	} else {
+		if target, err = pickRemote(s, client, pickFile); err != nil {
+			return err
+		}
+	}
+	e, err := openEdit(s, client, target, limit)
 	if err != nil {
 		return err
 	}
 	defer e.cleanup()
-	e.auth = conn.AuthSource()
-
 	if err := e.runEditor(ctx); err != nil {
 		return err
 	}
-	if content, err := e.content(); err != nil {
-		return failure(err)
-	} else if bytes.Equal(content, e.orig) {
-		fmt.Fprintln(term.W, "No changes; nothing uploaded.")
-		return nil
-	}
-	if ui.interactive && !preconfirmed {
-		return e.runTUI()
-	}
-	_, err = e.runPlain(ctx, preconfirmed)
+	_, err = e.review(ctx, scr, editFlags.yes && !t.IsLive())
 	return err
 }
 
@@ -269,13 +271,18 @@ func (e *editSession) prepareOp(ctx context.Context) (*op, error) {
 }
 
 // driftExit explains a server change made while the file was being edited.
-func (e *editSession) driftExit(diff string) error {
+func (e *editSession) driftExit(scr *screen, diff string) error {
 	e.keep = true
-	term.Fail(fmt.Sprintf("%s changed on the server since you started editing; nothing was uploaded.", e.remote))
+	scr.message(false, e.remote+" changed on the server since you started editing",
+		view.Muted("nothing was uploaded"),
+		view.Text("your edited copy is kept at "+e.file+" (readable only by you)"),
+		view.Muted("merge it into the current version with hoist edit, then delete "+e.dir))
 	if diff != "" {
-		fmt.Fprintln(term.W, colorDiff(diff))
+		for _, l := range view.DiffLines(term.T, diff, term.Width, 0) {
+			fmt.Fprintln(term.W, l)
+		}
+		fmt.Fprintln(term.W)
 	}
-	fmt.Fprintf(term.E, "Your edited copy is kept at %s (readable only by you).\nMerge it into the current version with hoist edit, then delete %s.\n", e.file, e.dir)
 	return silentExit(exitDrift)
 }
 
@@ -329,178 +336,85 @@ func askLine(ctx context.Context, q string) (string, error) {
 	}
 }
 
-func (e *editSession) printHeader() {
-	st := term.T.Styles
+// review shows the change, asks and uploads; e reopens the editor. It
+// returns a one-line result for hoist browse.
+func (e *editSession) review(ctx context.Context, scr *screen, preconfirmed bool) (string, error) {
 	t := e.sess.target
-	badge := envLabel(t)
-	if !term.T.Plain {
-		badge = st.BadgeStaging.Render(badge)
-		if t.IsLive() {
-			badge = st.BadgeLive.Render(envLabel(t))
-		}
-	}
-	label := func(x string) string { return st.TextMuted.Render(fmt.Sprintf("%-7s", x)) }
-	fmt.Fprintln(term.W, st.AppTitle.Render("hoist edit"))
-	fmt.Fprintf(term.W, "%s %s  %s\n", label("target:"), badge, t.URL())
-	fmt.Fprintf(term.W, "%s %s\n\n", label("file:"), e.remote)
-}
-
-// runPlain shows the diff, asks what to do and uploads. It returns a one-line result.
-func (e *editSession) runPlain(ctx context.Context, preconfirmed bool) (string, error) {
-	aborted := func() (string, error) {
-		fmt.Fprintln(term.E, "Aborted; nothing uploaded.")
-		return "", silentExit(exitAbort)
-	}
-	e.printHeader()
 	for {
 		content, err := e.content()
 		if err != nil {
 			return "", failure(err)
 		}
 		if bytes.Equal(content, e.orig) {
-			fmt.Fprintln(term.W, "No changes left; nothing uploaded.")
+			scr.print(term.T.Styles.Muted.Render("No changes; nothing uploaded."))
 			return "no changes", nil
 		}
-		fmt.Fprintln(term.W, colorDiff(e.diff(content)))
-		fmt.Fprintln(term.W)
+		diff := e.diff(content)
+		add, del, _ := gitdiff.Count(e.orig, content)
+		file := view.File{Path: e.rel, Sym: view.Modified, Add: add, Del: del, Lines: true, Size: int64(len(content))}
+		p := view.Plan{Title: "Edit", Meta: []string{e.remote}, Files: []view.File{file}, Body: view.DiffLines(term.T, diff, max(0, term.Width-2), 200)}
 		if e.local != "" {
-			term.Warn(e.trackedNote())
+			p.Notes = append(p.Notes, view.Note(term.T, e.trackedNote()))
 		}
+		scr.print(view.PlanCard(term.T, p, term.Width))
 		if preconfirmed {
 			break
 		}
-		a, err := askLine(ctx, "[u]pload, [e]dit again or [q]uit? ")
-		if err != nil {
-			return aborted()
-		}
-		a = strings.ToLower(a)
-		if a == "u" || a == "upload" {
+		if !ui.interactive {
+			a, err := askLine(ctx, "[u]pload, [e]dit again or [q]uit? ")
+			if err != nil {
+				return "", tui.ErrCancelled
+			}
+			switch strings.ToLower(a) {
+			case "u", "upload":
+			case "e", "edit":
+				if err := e.runEditor(ctx); err != nil {
+					return "", err
+				}
+				continue
+			default:
+				return "", tui.ErrCancelled
+			}
 			break
 		}
-		if a == "e" || a == "edit" {
-			if err := e.runEditor(ctx); err != nil {
-				return "", err
-			}
-			continue
+		res, err := tui.RunReview(tui.ReviewInput{Theme: term.T, Verb: "Upload", Target: t.Name, Env: envLabel(t), Plan: p,
+			Alt: "Edit again", AltKey: "e", Ask: func(int, int, int64) string { return "Upload " + path.Base(e.remote) + " to " + t.Name + "?" }}, term.Width, term.Height())
+		fmt.Fprintln(term.W)
+		if err != nil {
+			return "", err
 		}
-		return aborted()
-	}
-	t := e.sess.target
-	if !preconfirmed {
-		if err := confirmPlain(t.IsLive(), t.Host, "upload"); err != nil {
+		if !res.Alt {
+			break
+		}
+		if err := e.runEditor(ctx); err != nil {
 			return "", err
 		}
 	}
+	scr.spin("Backing up and checking " + e.remote)
 	o, err := e.prepareOp(ctx)
+	scr.stop()
 	if err != nil {
 		return "", failure(err)
 	}
 	defer o.discard()
 	if drift := o.drift(o.uploads, nil); len(drift) > 0 {
-		return "", e.driftExit(o.diff(drift[0]))
+		return "", e.driftExit(scr, o.diff(drift[0]))
 	}
 	if len(o.uploads) == 0 {
-		fmt.Fprintln(term.W, "The server already has this content; nothing uploaded.")
+		scr.print(term.T.Styles.Muted.Render("The server already has this content; nothing uploaded."))
 		return "server already up to date", nil
 	}
-	if err := executePlain(ctx, o, o.uploads, nil, false, newRunReport("edit", nil)); err != nil {
+	f := &flow{scr: scr, o: o, rep: newRunReport("edit", nil), verb: "Upload", prep: "to"}
+	if err := f.execute(ctx, o.uploads, nil, false); err != nil {
 		return "", err
 	}
 	e.offerWorkingTree()
 	return fmt.Sprintf("Uploaded %s (backup %s)", e.rel, o.backupID), nil
 }
 
-// runTUI reviews the change in the push screen; e reopens the editor there.
-func (e *editSession) runTUI() error {
-	var (
-		o         *op
-		last      *deploy.Outcome
-		driftDiff string
-		empty     bool
-	)
-	t := e.sess.target
-	in := tui.PushInput{
-		Theme: term.T, Target: targetInfo(e.sess), Title: "edit", Verb: "Upload", Temp: t.TempFile(),
-		Connect: func(context.Context, *tui.Bridge) (remote.Client, string, error) { return e.client, e.auth, nil },
-		Prepare: func(ctx context.Context, c remote.Client, progress func(string)) (*tui.Review, error) {
-			content, err := e.content()
-			if err != nil {
-				return nil, err
-			}
-			r := &tui.Review{RangeLabel: e.remote}
-			if empty = bytes.Equal(content, e.orig); empty {
-				r.Empty = "No changes left; nothing to upload."
-				return r, nil
-			}
-			r.Uploads, r.Diff = []deploy.Item{e.item(len(content))}, e.diff(content)
-			if e.local != "" {
-				r.Notices = append(r.Notices, e.trackedNote())
-			}
-			return r, nil
-		},
-		Execute: func(ctx context.Context, c remote.Client, ups, dels []deploy.Item, clean bool, on func(deploy.Event)) deploy.Outcome {
-			if o != nil {
-				o.finish(last)
-			}
-			var err error
-			if o, err = e.prepareOp(ctx); err != nil {
-				o = nil
-				return deploy.Outcome{State: deploy.Unchanged, Stage: deploy.StageUpload, Err: err}
-			}
-			if drift := o.drift(o.uploads, nil); len(drift) > 0 {
-				driftDiff = o.diff(drift[0])
-				return deploy.Outcome{State: deploy.Unchanged, Err: errEditDrift}
-			}
-			if len(o.uploads) == 0 {
-				return deploy.Outcome{State: deploy.Unchanged, Err: errEditSame}
-			}
-			out, _ := o.execute(ctx, o.uploads, nil, false, on)
-			last = &out
-			return out
-		},
-		Edit: func() *exec.Cmd {
-			cmd, err := e.editorCmd()
-			if err != nil {
-				return nil
-			}
-			return cmd
-		},
-		Final: func(out deploy.Outcome) bool {
-			return errors.Is(out.Err, errEditDrift) || errors.Is(out.Err, errEditSame)
-		},
-	}
-	res, err := tui.RunPush(in)
-	if err != nil {
-		return failure(err)
-	}
-	if res.Outcome != nil && errors.Is(res.Outcome.Err, errEditDrift) {
-		o.discard()
-		return e.driftExit(driftDiff)
-	}
-	if res.Outcome != nil && errors.Is(res.Outcome.Err, errEditSame) {
-		o.discard()
-		fmt.Fprintln(term.W, "The server already has this content; nothing uploaded.")
-		return nil
-	}
-	if res.Outcome == nil && res.PrepareErr == nil && res.ConnectErr == nil && empty {
-		fmt.Fprintln(term.W, "No changes left; nothing uploaded.")
-		return nil
-	}
-	if res.Outcome != nil && o == nil {
-		return failure(res.Outcome.Err)
-	}
-	if err := finishTUI(res, nil, o, "upload"); err != nil {
-		return err
-	}
-	if res.Outcome != nil && res.Outcome.State == deploy.Complete {
-		e.offerWorkingTree()
-	}
-	return nil
-}
-
 // browseEdit runs hoist edit from hoist browse, with the TUI suspended.
-func browseEdit(s *session) func(remote.Client, string) (string, error) {
-	return func(c remote.Client, p string) (string, error) {
+func browseEdit(s *session, c remote.Client) func(string) (string, error) {
+	return func(p string) (string, error) {
 		limit, _ := format.ParseSize(defaultMaxEditSize)
 		ctx := context.Background()
 		pause := func(err error) (string, error) {
@@ -527,7 +441,7 @@ func browseEdit(s *session) func(remote.Client, string) (string, error) {
 		} else if bytes.Equal(content, e.orig) {
 			return "No changes to " + path.Base(p), nil
 		}
-		note, err := e.runPlain(ctx, false)
+		note, err := e.review(ctx, &screen{anim: ui.interactive}, false)
 		if err != nil {
 			return pause(err)
 		}

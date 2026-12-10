@@ -12,7 +12,6 @@ import (
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
-	"github.com/rasalas/hoist/internal/ui/format"
 	"github.com/spf13/cobra"
 )
 
@@ -58,8 +57,12 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	scr := &screen{quiet: true}
+	if !statusFlags.json && !statusFlags.porcelain {
+		scr = newScreen("status", projectMeta(pl.sess))
+	}
 	if pl.wantsMarker() && !statusFlags.offline {
-		err := withClient(pl.sess.target, remoteFlags.trustHost, pl.readMarker)
+		err := scr.withClient(pl.sess.target, remoteFlags.trustHost, pl.readMarker)
 		if err != nil {
 			if planFlags.since == "remote" {
 				return failure(err)
@@ -76,21 +79,23 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	case statusFlags.porcelain:
 		printPorcelain(pl.plan)
 	default:
-		printHeader("status", pl)
-		printPlan(pl.plan, false)
+		scr.print(scr.targetCard(pl.sess, offlineStatus(pl)))
+		scr.print(offlineCard(pl, false, planNotes(pl, nil)))
 	}
 	return nil
 }
 
-// withClient connects, runs fn and disconnects.
-func withClient(t *config.Target, trust bool, fn func(remote.Client) error) error {
+// withClient connects with a spinner, runs fn and disconnects.
+func (s *screen) withClient(t *config.Target, trust bool, fn func(remote.Client) error) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	c, err := newConnector(t, trust).dial(ctx)
+	defer s.stop()
+	c, _, err := s.connect(ctx, t, trust)
 	if err != nil {
 		return err
 	}
 	defer c.Close()
+	s.spin("Reading the deploy marker")
 	return fn(c)
 }
 
@@ -128,118 +133,6 @@ func rangeLabel(pl *planned) string {
 		return fmt.Sprintf("%s..%s (%s; last commit %s: %s)", gitdiff.Short(r.Base), what, n, r.BaseRef, pl.repo.Describe(r.Base))
 	}
 	return fmt.Sprintf("%s..%s (%s, merge-base %s)", r.BaseRef, what, n, gitdiff.Short(r.Base))
-}
-
-// printHeader prints the target block shared by status, push and dry runs.
-func printHeader(title string, pl *planned) {
-	st := term.T.Styles
-	t := pl.sess.target
-	badge := st.BadgeStaging.Render(envLabel(t))
-	if t.IsLive() {
-		badge = st.BadgeLive.Render(envLabel(t))
-	}
-	if term.T.Plain {
-		badge = envLabel(t)
-	}
-	label := func(s string) string { return st.TextMuted.Render(fmt.Sprintf("%-9s", s)) }
-	fmt.Fprintf(term.W, "%s\n", st.AppTitle.Render("hoist "+title))
-	url := t.URL()
-	if t.Protocol == "ftp" {
-		url += "  " + st.TextWarning.Render("(TLS attempted, plaintext fallback)")
-	}
-	fmt.Fprintf(term.W, "%s %s  %s\n", label("target:"), badge, url)
-	fmt.Fprintf(term.W, "%s %s (%s)\n", label("config:"), t.Name, pl.sess.project.Source)
-	fmt.Fprintf(term.W, "%s %s\n", label("auth:"), authLabel(t))
-	switch {
-	case pl.marker != nil:
-		fmt.Fprintf(term.W, "%s %s, %s\n", label("deployed:"), gitdiff.Short(pl.marker.Commit), markerSummary(pl.marker))
-	case pl.markerRead:
-		fmt.Fprintf(term.W, "%s no deploy marker on the server yet\n", label("deployed:"))
-	case pl.mode == modeMergeBase:
-		fmt.Fprintf(term.W, "%s not checked (offline); a deploy marker on the server would change the base\n", label("deployed:"))
-	}
-	fmt.Fprintf(term.W, "%s %s\n", label("range:"), rangeLabel(pl))
-	if len(pl.dirty) > 0 {
-		fmt.Fprintf(term.W, "%s %d uncommitted local files not included (use --uncommitted)\n", label("notice:"), len(pl.dirty))
-	}
-	if pl.dirtyPlanned > 0 {
-		fmt.Fprintf(term.W, "%s %d planned files have uncommitted edits; the working-tree version is uploaded\n", label("notice:"), pl.dirtyPlanned)
-	}
-	fmt.Fprintln(term.W)
-}
-
-func kindStyle(k gitdiff.Kind) string {
-	st := term.T.Styles
-	switch k {
-	case gitdiff.Added:
-		return st.DiffAdd.Render("A")
-	case gitdiff.Deleted:
-		return st.DiffDelete.Render("D")
-	case gitdiff.Renamed:
-		return st.DiffRename.Render("R")
-	default:
-		return st.DiffModify.Render("M")
-	}
-}
-
-func printPlan(p deploy.Plan, deleteArmed bool) {
-	st := term.T.Styles
-	if p.Empty() {
-		fmt.Fprintln(term.W, "Nothing to hoist.")
-		printSkipped(p)
-		return
-	}
-	width := 40
-	for _, it := range p.Uploads {
-		if n := len(displayPath(it)); n > width {
-			width = n
-		}
-	}
-	var git, inc deploy.Plan
-	for _, it := range p.Uploads {
-		if it.Include {
-			inc.Uploads = append(inc.Uploads, it)
-		} else {
-			git.Uploads = append(git.Uploads, it)
-		}
-	}
-	for _, g := range []struct {
-		title string
-		p     deploy.Plan
-	}{{"UPLOAD (%d %s, %s):", git}, {"INCLUDE FILES (%d %s, %s; not in git, not drift-checked):", inc}} {
-		n := len(g.p.Uploads)
-		if n == 0 {
-			continue
-		}
-		fmt.Fprintln(term.W, st.SectionHeader.Render(fmt.Sprintf(g.title, n, plural(n, "file"), format.Size(g.p.UploadBytes()))))
-		for _, it := range g.p.Uploads {
-			fmt.Fprintf(term.W, "  %s  %-*s  %9s\n", kindStyle(it.Kind), width, displayPath(it), format.Size(it.Size))
-		}
-		fmt.Fprintln(term.W)
-	}
-	if len(p.Deletes) > 0 {
-		head := fmt.Sprintf("REMOTE DELETES (%d %s, excluded by default — pass --delete to include):", len(p.Deletes), plural(len(p.Deletes), "file"))
-		if deleteArmed {
-			head = fmt.Sprintf("REMOTE DELETES (%d %s, ARMED):", len(p.Deletes), plural(len(p.Deletes), "file"))
-		}
-		fmt.Fprintln(term.W, st.SectionHeader.Render(head))
-		for _, it := range p.Deletes {
-			fmt.Fprintf(term.W, "  %s  %s\n", kindStyle(it.Kind), it.Rel)
-		}
-		fmt.Fprintln(term.W)
-	}
-	printSkipped(p)
-}
-
-func printSkipped(p deploy.Plan) {
-	if len(p.Skipped) == 0 {
-		return
-	}
-	fmt.Fprintln(term.W, term.T.Styles.SectionHeader.Render(fmt.Sprintf("SKIPPED (%d):", len(p.Skipped))))
-	for _, s := range p.Skipped {
-		fmt.Fprintf(term.W, "  %s  %s\n", s.Path, term.T.Styles.TextMuted.Render("("+s.Reason+")"))
-	}
-	fmt.Fprintln(term.W)
 }
 
 func displayPath(it deploy.Item) string {

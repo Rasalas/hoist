@@ -74,7 +74,7 @@ func TestPushWritesMarkerThatBecomesTheBase(t *testing.T) {
 	}
 
 	out, errOut, code = run(t, dir, "status")
-	if code != 0 || !strings.Contains(out, "deployed:") || !strings.Contains(out, "Nothing to hoist") || strings.Contains(out, "uncommitted") {
+	if code != 0 || !strings.Contains(out, "deployed ") || !strings.Contains(out, "Nothing to hoist") || strings.Contains(out, "uncommitted") {
 		t.Errorf("status after push: code %d\n%s\n%s", code, out, errOut)
 	}
 }
@@ -261,12 +261,12 @@ func TestVerifyReportsMissingDifferentAndExtraFiles(t *testing.T) {
 	if code != exitDrift {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
 	}
-	for _, want := range []string{"MISSING ON THE SERVER (1", "img/logo.svg", "DIFFERENT ON THE SERVER (1", "same size, different content", "ONLY ON THE SERVER (1", "stray.txt"} {
+	for _, want := range []string{"missing on the server  img/logo.svg", "different  index.php  (same size, different content)", "only on the server  stray.txt", "2 of 2 files do not match"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	if _, body, _ := strings.Cut(out, "Checking"); strings.Contains(body, ".hoist") {
+	if _, body, _ := strings.Cut(out, "compared with"); strings.Contains(body, ".hoist") {
 		t.Errorf(".hoist must not be reported:\n%s", out)
 	}
 
@@ -297,7 +297,7 @@ func TestVerifySinceChecksDeletesAreGone(t *testing.T) {
 	dir := project(t, "staging")
 	fakeServer(t, map[string]string{"/www/index.php": "v2", "/www/old.php": "x"})
 	out, _, code := run(t, dir, "verify", "--since", "origin/main")
-	if code != exitDrift || !strings.Contains(out, "DELETED LOCALLY, STILL ON THE SERVER (1") {
+	if code != exitDrift || !strings.Contains(out, "deleted locally, still on the server  old.php") {
 		t.Errorf("code %d\n%s", code, out)
 	}
 }
@@ -311,7 +311,7 @@ func TestCleanRemovesLeftovers(t *testing.T) {
 		"/www/.hoist/.deployed.json.hoist-ab12.tmp": "{}",
 	})
 	out, _, code := run(t, dir, "clean", "--dry-run")
-	if code != 0 || !strings.Contains(out, "3 leftover files") {
+	if code != 0 || !strings.Contains(out, "3 files") {
 		t.Fatalf("code %d\n%s", code, out)
 	}
 	if _, _, code = run(t, dir, "clean"); code != exitUsage {

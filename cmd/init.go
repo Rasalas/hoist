@@ -10,9 +10,11 @@ import (
 	"strings"
 
 	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/secret"
 	"github.com/rasalas/hoist/internal/term"
 	"github.com/rasalas/hoist/internal/ui/prompt"
+	"github.com/rasalas/hoist/internal/ui/tui"
 	"github.com/spf13/cobra"
 )
 
@@ -33,7 +35,13 @@ var initCmd = &cobra.Command{
 	Use:   "init",
 	Short: "Create .hoist/config.toml in the current directory",
 	Long: `Create .hoist/config.toml in the current directory and add
-.hoist/config.local.toml, .hoist/backups/ and .hoist/snapshots/ to .gitignore.
+.hoist/config.local.toml, .hoist/backups/, .hoist/snapshots/ and .hoist/plans/
+to .gitignore.
+
+On a terminal without --host and --user (or without --remote-root), hoist asks
+for the connection details, connects, and lets you choose the remote folder in
+the remote picker, starting at / (or the login folder when / cannot be listed);
+n creates a missing folder, backed up so hoist rollback removes it again.
 
 With --from-vscode, convert .vscode/sftp.json. Plaintext passwords are not
 copied: the target gets password = "keychain:hoist/<user>@<host>" and, when run
@@ -72,11 +80,21 @@ func runInit(cmd *cobra.Command, args []string) error {
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
+	if err := initConfig(cwd, dest); err != nil {
+		return err
+	}
 	if err := ensureGitignore(cwd); err != nil {
 		term.Warn("could not update .gitignore: " + err.Error())
 	}
+	return nil
+}
+
+func initConfig(cwd, dest string) error {
 	if initFlags.fromVSCode {
 		return initFromVSCode(cwd, dest)
+	}
+	if ui.interactive && (initFlags.host == "" || initFlags.user == "" || initFlags.remoteRoot == "") {
+		return initInteractive(cwd, dest)
 	}
 	if initFlags.host == "" || initFlags.user == "" {
 		if err := os.WriteFile(dest, []byte(initTemplate), 0o644); err != nil {
@@ -96,6 +114,89 @@ func runInit(cmd *cobra.Command, args []string) error {
 	if err := t.Validate(); err != nil {
 		return usageErr(err)
 	}
+	return writeConfig(dest, &config.File{Targets: map[string]*config.Target{t.Name: t}})
+}
+
+// ask asks one question with a default.
+func ask(q, def string) (string, error) {
+	if def != "" {
+		q += " [" + def + "]"
+	}
+	a, err := promptLine("  " + q + ": ")
+	if err != nil {
+		return "", err
+	}
+	if a == "" {
+		return def, nil
+	}
+	return a, nil
+}
+
+// initInteractive asks for the connection, connects and picks remote_root.
+func initInteractive(cwd, dest string) error {
+	scr := newScreen("init", filepath.Base(cwd))
+	t := &config.Target{Name: initFlags.name, Env: initFlags.env, Protocol: strings.ToLower(initFlags.protocol),
+		Host: initFlags.host, Port: initFlags.port, User: initFlags.user, Password: initFlags.password}
+	var err error
+	questions := []struct {
+		label string
+		v     *string
+	}{{"Target name", &t.Name}, {"Environment: live, staging or dev", &t.Env}, {"Protocol: sftp, ftp, ftps or ftps-implicit", &t.Protocol}, {"Host", &t.Host}, {"User", &t.User}}
+	if t.Host != "" && t.User != "" {
+		questions = nil // given as flags: only the remote folder is missing
+	}
+	for _, q := range questions {
+		def := *q.v
+		if q.v == &t.Env && def == "" {
+			def = config.EnvLive
+		}
+		for {
+			if *q.v, err = ask(q.label, def); err != nil {
+				return err
+			}
+			if *q.v != "" {
+				break
+			}
+		}
+	}
+	if t.Env == config.EnvLive {
+		t.Env = ""
+	}
+	if t.Password == "" {
+		t.Password = config.DefaultKeychainRef(t)
+	}
+	if questions != nil {
+		if t.Password, err = ask("Password reference (keychain:..., pass://..., env:VAR)", t.Password); err != nil {
+			return err
+		}
+	}
+	t.RemoteRoot = "/"
+	if err := t.Validate(); err != nil {
+		return usageErr(err)
+	}
+	fmt.Fprintln(term.W)
+	sess := &session{project: &config.Project{Root: cwd, Source: config.FileName}, target: t}
+	ctx := context.Background()
+	client, conn, err := scr.connect(ctx, t, false)
+	if err != nil {
+		return failure(err)
+	}
+	defer client.Close()
+	scr.stop()
+	scr.print(scr.targetCard(sess, connStatus(client, conn)))
+	start := "/"
+	if _, err := client.List("/"); err != nil {
+		start = remote.Home(client)
+	}
+	t.RemoteRoot = ""
+	in := pickerInput(sess, client, tui.PickDir, start)
+	in.Title = "Choose the remote folder that matches this project"
+	root, err := tui.RunPicker(in, term.Width, term.Height())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(term.W)
+	t.RemoteRoot = root
 	return writeConfig(dest, &config.File{Targets: map[string]*config.Target{t.Name: t}})
 }
 
@@ -167,7 +268,7 @@ func writeConfig(dest string, f *config.File) error {
 }
 
 // gitignoreEntries keep personal overrides, backups and snapshots out of the repository.
-var gitignoreEntries = []string{"/.hoist/config.local.toml", "/.hoist/backups/", "/.hoist/snapshots/"}
+var gitignoreEntries = []string{"/.hoist/config.local.toml", "/.hoist/backups/", "/.hoist/snapshots/", "/.hoist/plans/"}
 
 // ensureGitignore appends the entries that .gitignore does not list yet.
 func ensureGitignore(dir string) error {
@@ -198,7 +299,7 @@ func ensureGitignore(dir string) error {
 	if len(data) > 0 {
 		b.WriteString("\n")
 	}
-	b.WriteString("# hoist: personal overrides, deploy backups and snapshots\n")
+	b.WriteString("# hoist: personal overrides, deploy backups, snapshots and saved plans\n")
 	for _, e := range add {
 		b.WriteString(e + "\n")
 	}
@@ -216,7 +317,7 @@ const initTemplate = `# hoist deploy targets. See https://github.com/rasalas/hoi
 # default = "production"
 
 [targets.production]
-# env = "live"                # live (default), staging or dev; LIVE needs the host typed to confirm
+# env = "live"                # live (default), staging or dev; LIVE needs --plan/--apply without a terminal
 protocol = "sftp"             # ftp (tries TLS first), ftps, ftps-implicit or sftp
 host = ""
 # port = 22

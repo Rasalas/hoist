@@ -13,6 +13,7 @@ import (
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
 	"github.com/rasalas/hoist/internal/ui/format"
+	"github.com/rasalas/hoist/internal/ui/view"
 	"github.com/spf13/cobra"
 )
 
@@ -127,11 +128,15 @@ func runVerify(cmd *cobra.Command, args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	c, err := newConnector(t, verifyFlags.trustHost).dial(ctx)
+	scr := newScreen("verify", projectMeta(pl.sess))
+	defer scr.stop()
+	c, conn, err := scr.connect(ctx, t, verifyFlags.trustHost)
 	if err != nil {
 		return fail(failure(err))
 	}
 	defer c.Close()
+	scr.stop()
+	scr.print(scr.targetCard(pl.sess, connStatus(c, conn)))
 	if planFlags.since == "remote" {
 		if err := pl.readMarker(c); err != nil {
 			return fail(failure(err))
@@ -150,13 +155,10 @@ func runVerify(cmd *cobra.Command, args []string) error {
 		return fail(err)
 	}
 
-	printVerifyHeader(pl, ref, commit, rep.Scope)
-	what := "content"
-	if verifyFlags.fast {
-		what = "sizes only"
-	}
-	fmt.Fprintf(term.W, "Checking %d %s on the server (%s)…\n", len(wants), plural(len(wants), "file"), what)
-	checks, err := deploy.Verify(ctx, c, wants, verifyFlags.fast, nil)
+	checks, err := deploy.Verify(ctx, c, wants, verifyFlags.fast, func(done, total int) {
+		scr.spin(fmt.Sprintf("Comparing with the server  %d of %d", done, total))
+	})
+	scr.stop()
 	if err != nil {
 		return fail(failure(err))
 	}
@@ -179,6 +181,7 @@ func runVerify(cmd *cobra.Command, args []string) error {
 			}
 			return m.Excluded(abs, false)
 		}
+		scr.spin("Looking for files only on the server")
 		for _, dir := range extraDirs(pl, args) {
 			ex, err := deploy.Extra(c, t.RemoteRoot, dir, known, skip)
 			if err != nil {
@@ -194,7 +197,8 @@ func runVerify(cmd *cobra.Command, args []string) error {
 	if !ok {
 		rep.Result, rep.ExitCode = "mismatch", exitDrift
 	}
-	printVerify(rep)
+	scr.stop()
+	scr.verifyCard(pl, rep)
 	if jsonW != nil {
 		emitJSON(rep)
 	}
@@ -320,61 +324,52 @@ func extraDirs(pl *planned, args []string) []string {
 	return dirs
 }
 
-func printVerifyHeader(pl *planned, ref, commit, scope string) {
-	st := term.T.Styles
-	t := pl.sess.target
-	label := func(s string) string { return st.TextMuted.Render(fmt.Sprintf("%-9s", s)) }
-	fmt.Fprintln(term.W, st.AppTitle.Render("hoist verify"))
-	fmt.Fprintf(term.W, "%s %s  %s\n", label("target:"), envLabel(t), t.URL())
-	fmt.Fprintf(term.W, "%s %s (%s)\n", label("config:"), t.Name, pl.sess.project.Source)
-	if commit != "" {
-		fmt.Fprintf(term.W, "%s %s, %s\n", label("compare:"), ref, pl.repo.Describe(commit))
-	} else {
-		fmt.Fprintf(term.W, "%s working tree (not a git repository)\n", label("compare:"))
+// verifyCompare names what the server was compared with.
+func verifyCompare(pl *planned, rep jsonVerify) string {
+	what := "working tree (not a git repository)"
+	if rep.Commit != "" {
+		what = rep.Ref + " " + term.T.Glyphs.Sep + " " + pl.repo.Describe(rep.Commit)
 	}
-	if scope == "range" {
-		fmt.Fprintf(term.W, "%s %s\n", label("range:"), rangeLabel(pl))
+	if rep.Scope == "range" {
+		what += " " + term.T.Glyphs.Sep + " " + rangeLabel(pl)
 	}
-	fmt.Fprintln(term.W)
+	if rep.Fast {
+		what += " " + term.T.Glyphs.Sep + " sizes only"
+	}
+	return what
 }
 
-func printVerify(rep jsonVerify) {
-	st := term.T.Styles
-	groups := []struct{ status, title string }{
-		{deploy.VerifyMissing, "MISSING ON THE SERVER"},
-		{deploy.VerifyDiffers, "DIFFERENT ON THE SERVER"},
-		{deploy.VerifyUnexpected, "DELETED LOCALLY, STILL ON THE SERVER"},
+// verifyCard prints the result of a verify.
+func (s *screen) verifyCard(pl *planned, rep jsonVerify) {
+	th := term.T
+	var parts []view.Part
+	parts = append(parts, view.Muted("compared with "+verifyCompare(pl, rep)))
+	shown := 0
+	add := func(p view.Part) {
+		if shown < 200 {
+			parts = append(parts, p)
+		}
+		shown++
 	}
-	for _, g := range groups {
-		var rows []deploy.Check
-		for _, ch := range rep.Problems {
-			if ch.Status == g.status {
-				rows = append(rows, ch)
+	for _, ch := range rep.Problems {
+		switch ch.Status {
+		case deploy.VerifyMissing:
+			add(view.Bad(th, "missing on the server  "+ch.Rel))
+		case deploy.VerifyDiffers:
+			detail := "same size, different content"
+			if ch.LocalSize != ch.RemoteSize {
+				detail = fmt.Sprintf("local %s, server %s", format.Size(ch.LocalSize), format.Size(ch.RemoteSize))
 			}
+			add(view.Bad(th, "different  "+ch.Rel+"  ("+detail+")"))
+		case deploy.VerifyUnexpected:
+			add(view.Warn(th, "deleted locally, still on the server  "+ch.Rel))
 		}
-		if len(rows) == 0 {
-			continue
-		}
-		fmt.Fprintln(term.W, st.SectionHeader.Render(fmt.Sprintf("%s (%d):", g.title, len(rows))))
-		for _, ch := range rows {
-			detail := ""
-			if g.status == deploy.VerifyDiffers {
-				if ch.LocalSize != ch.RemoteSize {
-					detail = fmt.Sprintf("  local %s, server %s", format.Size(ch.LocalSize), format.Size(ch.RemoteSize))
-				} else {
-					detail = "  same size, different content"
-				}
-			}
-			fmt.Fprintf(term.W, "  %s%s\n", ch.Rel, st.TextMuted.Render(detail))
-		}
-		fmt.Fprintln(term.W)
 	}
-	if len(rep.Extra) > 0 {
-		fmt.Fprintln(term.W, st.SectionHeader.Render(fmt.Sprintf("ONLY ON THE SERVER (%d):", len(rep.Extra))))
-		for _, ch := range rep.Extra {
-			fmt.Fprintf(term.W, "  %s%s\n", ch.Rel, st.TextMuted.Render("  "+format.Size(ch.RemoteSize)))
-		}
-		fmt.Fprintln(term.W)
+	for _, ch := range rep.Extra {
+		add(view.Warn(th, "only on the server  "+ch.Rel+"  ("+format.Size(ch.RemoteSize)+")"))
+	}
+	if shown > 200 {
+		parts = append(parts, view.Muted(fmt.Sprintf("and %d more (--json lists all)", shown-200)))
 	}
 	if rep.Result == "match" {
 		msg := fmt.Sprintf("All %d %s match", rep.Checked, plural(rep.Checked, "file"))
@@ -382,10 +377,10 @@ func printVerify(rep jsonVerify) {
 			msg += " by size"
 		}
 		if rep.ExtraDone {
-			msg += ", and the server has no extra files"
+			msg += "; no extra files on the server"
 		}
-		term.Pass(msg + ".")
+		s.message(true, msg, parts...)
 		return
 	}
-	term.Fail(fmt.Sprintf("%d of %d %s do not match; %d extra on the server.", len(rep.Problems), rep.Checked, plural(rep.Checked, "file"), len(rep.Extra)))
+	s.message(false, fmt.Sprintf("%d of %d %s do not match %s %d extra on the server", len(rep.Problems), rep.Checked, plural(rep.Checked, "file"), th.Glyphs.Sep, len(rep.Extra)), parts...)
 }

@@ -47,6 +47,9 @@ and can browse the remote side.`,
 		ui.styled = outTTY && !flags.plain && os.Getenv("TERM") != "dumb"
 		ui.interactive = ui.styled && ui.stdinTTY
 		term.Setup(!ui.styled)
+		if !outTTY {
+			term.Width = 0
+		}
 	},
 }
 

@@ -5,24 +5,24 @@ import (
 	"github.com/muesli/termenv"
 )
 
-// Styles is the inventory from DESIGN.md §5.3.
+// Styles is the inventory from DESIGN.md §5.
 type Styles struct {
-	AppBar, AppTitle, AppMeta                                       lipgloss.Style
-	TargetBannerLive, TargetBannerStaging, TargetHost, TargetMeta   lipgloss.Style
-	BadgeLive, BadgeStaging, BadgePlaintext                         lipgloss.Style
-	BadgeSuccess, BadgeError                                        lipgloss.Style
-	NoticeWarning, NoticeInfo, NoticeDanger, CardSuccess, CardError lipgloss.Style
-	SectionHeader, Divider                                          lipgloss.Style
-	RowNormal, RowSelected, RowDisabled                             lipgloss.Style
-	PathDir, PathBase                                               lipgloss.Style
-	DiffAdd, DiffModify, DiffDelete, DiffRename                     lipgloss.Style
-	FileSize                                                        lipgloss.Style
-	PaneHeader, PaneHeaderFocused, PaneDivider, LineNumber          lipgloss.Style
-	Modal, ModalDanger                                              lipgloss.Style
-	ButtonPrimary, ButtonDanger, ButtonNeutral, ButtonDisabled      lipgloss.Style
-	Footer, FooterKey, FooterDesc, Spinner                          lipgloss.Style
-	// Plain-text accents for line output.
-	TextSuccess, TextDanger, TextWarning, TextInfo, TextMuted, TextPrimary lipgloss.Style
+	Brand, Command, Title, Text, Muted, Subtle lipgloss.Style
+
+	BadgeLive, BadgeStaging lipgloss.Style
+	// Cards carry their meaning in a left bar.
+	CardLive, CardStaging, CardPlan, CardOK, CardFail, CardWarn lipgloss.Style
+
+	PathDir, PathBase, Folder               lipgloss.Style
+	SymAdd, SymMod, SymDel, SymRename       lipgloss.Style
+	NumAdd, NumDel                          lipgloss.Style
+	DiffAdd, DiffDel, DiffHunk, DiffContext lipgloss.Style
+
+	ButtonFocus, ButtonIdle, ButtonOff lipgloss.Style
+	Cursor, RowFocus, RowOff           lipgloss.Style
+	Hint, HintKey                      lipgloss.Style
+
+	OK, Fail, Warn, Info, Spinner lipgloss.Style
 }
 
 // Theme bundles palette, glyphs and styles.
@@ -38,6 +38,11 @@ type Theme struct {
 // Options override environment detection.
 type Options struct {
 	Plain bool // --plain or non-TTY output: no ANSI at all, ASCII glyphs
+	// Scheme, NoColor and ASCII force a variant regardless of the environment (golden tests).
+	Scheme  Scheme
+	NoColor bool
+	ASCII   bool
+	Fixed   bool // ignore NO_COLOR, HOIST_COLOR_SCHEME and HOIST_ASCII
 }
 
 // Default builds a theme from NO_COLOR, HOIST_COLOR_SCHEME and HOIST_ASCII.
@@ -46,23 +51,32 @@ func Default() Theme { return New(Options{}) }
 // New builds a theme. Plain mode also switches the global Lip Gloss renderer
 // to the ASCII profile so no style emits escape codes.
 func New(o Options) Theme {
-	t := Theme{NoColor: NoColorEnv() || o.Plain, ASCII: asciiEnv() || o.Plain, Plain: o.Plain}
+	t := Theme{NoColor: o.NoColor || o.Plain, ASCII: o.ASCII || o.Plain, Plain: o.Plain}
+	scheme := o.Scheme
+	if !o.Fixed {
+		t.NoColor = t.NoColor || NoColorEnv()
+		t.ASCII = t.ASCII || asciiEnv()
+		if scheme == SchemeAuto {
+			scheme = schemeFromEnv()
+		}
+	}
 	if o.Plain {
 		lipgloss.SetColorProfile(termenv.Ascii)
 	}
-	t.Palette = newPalette(schemeFromEnv(), t.NoColor)
+	t.Palette = newPalette(scheme, t.NoColor)
 	t.Glyphs = unicodeGlyphs
 	if t.ASCII {
 		t.Glyphs = asciiGlyphs
 	}
-	t.Styles = newStyles(t.Palette, t.NoColor)
+	t.Styles = newStyles(t.Palette, t.Glyphs, t.NoColor)
 	return t
 }
 
-func newStyles(p Palette, noColor bool) Styles {
+func newStyles(p Palette, g Glyphs, noColor bool) Styles {
 	s := lipgloss.NewStyle
-	leftBar := func(c lipgloss.TerminalColor) lipgloss.Style {
-		return s().Border(lipgloss.ThickBorder(), false, false, false, true).BorderForeground(c).Padding(0, 1)
+	bar := lipgloss.Border{Left: g.Bar}
+	card := func(c lipgloss.TerminalColor) lipgloss.Style {
+		return s().Border(bar, false, false, false, true).BorderForeground(c).PaddingLeft(1)
 	}
 	fill := func(bg, fg lipgloss.TerminalColor) lipgloss.Style {
 		if noColor {
@@ -70,11 +84,11 @@ func newStyles(p Palette, noColor bool) Styles {
 		}
 		return s().Background(bg).Foreground(fg).Bold(true).Padding(0, 1)
 	}
-	fg := func(c lipgloss.TerminalColor, bold bool) lipgloss.Style {
+	fg := func(c lipgloss.TerminalColor) lipgloss.Style {
 		if noColor {
-			return s().Bold(bold)
+			return s()
 		}
-		return s().Foreground(c).Bold(bold)
+		return s().Foreground(c)
 	}
 	faint := func(c lipgloss.TerminalColor) lipgloss.Style {
 		if noColor {
@@ -84,71 +98,58 @@ func newStyles(p Palette, noColor bool) Styles {
 	}
 
 	st := Styles{
-		AppBar:     s().Padding(0, 1),
-		AppTitle:   fg(p.Primary, true),
-		AppMeta:    faint(p.Muted),
-		TargetHost: s().Bold(true),
-		TargetMeta: faint(p.Muted),
+		Brand:   fill(p.Primary, p.OnPrimary),
+		Command: fg(p.Text).Bold(true),
+		Title:   fg(p.Text).Bold(true),
+		Text:    fg(p.Text),
+		Muted:   faint(p.Muted),
+		Subtle:  faint(p.Subtle),
 
-		BadgeLive:      fill(p.Danger, p.OnDanger),
-		BadgeStaging:   fill(p.Accent, p.OnAccent),
-		BadgePlaintext: fill(p.Warning, p.OnWarning),
-		BadgeSuccess:   fill(p.Success, p.OnSuccess),
-		BadgeError:     fill(p.Danger, p.OnDanger),
+		BadgeLive:    fill(p.Danger, p.OnDanger),
+		BadgeStaging: fill(p.Accent, p.OnAccent),
 
-		TargetBannerLive:    leftBar(p.Danger).Background(p.SurfaceDanger).Foreground(p.OnSurfaceDanger),
-		TargetBannerStaging: leftBar(p.Accent).Background(p.Surface).Foreground(p.OnSurface),
-		NoticeWarning:       leftBar(p.Warning).Background(p.SurfaceWarning).Foreground(p.OnSurfaceWarning),
-		NoticeInfo:          leftBar(p.Info),
-		NoticeDanger:        leftBar(p.Danger),
-		CardSuccess:         leftBar(p.Success),
-		CardError:           leftBar(p.Danger).Background(p.SurfaceDanger).Foreground(p.OnSurfaceDanger),
+		CardLive:    card(p.Danger),
+		CardStaging: card(p.Accent),
+		CardPlan:    card(p.Primary),
+		CardOK:      card(p.Success),
+		CardFail:    card(p.Danger),
+		CardWarn:    card(p.Warning),
 
-		SectionHeader: fg(p.Muted, true),
-		Divider:       faint(p.Border),
+		PathDir:   faint(p.Muted),
+		PathBase:  fg(p.Text),
+		Folder:    fg(p.Primary),
+		SymAdd:    fg(p.Success).Bold(true),
+		SymMod:    fg(p.Warning).Bold(true),
+		SymDel:    fg(p.Danger).Bold(true),
+		SymRename: fg(p.Info).Bold(true),
+		NumAdd:    fg(p.Success),
+		NumDel:    fg(p.Danger),
 
-		RowNormal:   s(),
-		RowSelected: s().Background(p.SurfaceRaised).Foreground(p.OnSurface).Bold(true),
-		RowDisabled: faint(p.Subtle).Faint(true),
+		DiffAdd:     fg(p.Success).Background(p.AddBg),
+		DiffDel:     fg(p.Danger).Background(p.DelBg),
+		DiffHunk:    fg(p.Primary),
+		DiffContext: faint(p.Muted),
 
-		PathDir:  faint(p.Muted).Faint(true),
-		PathBase: s(),
+		ButtonFocus: fill(p.Primary, p.OnPrimary),
+		ButtonIdle:  s().Background(p.Raised).Foreground(p.OnRaised).Padding(0, 1),
+		ButtonOff:   faint(p.Subtle).Padding(0, 1),
+		Cursor:      fg(p.Primary).Bold(true),
+		RowFocus:    s().Bold(true),
+		RowOff:      faint(p.Subtle),
+		Hint:        faint(p.Muted).Italic(true),
+		HintKey:     faint(p.Muted).Bold(true),
 
-		DiffAdd:    fg(p.Success, true),
-		DiffModify: fg(p.Warning, true),
-		DiffDelete: fg(p.Danger, true),
-		DiffRename: fg(p.Info, true),
-
-		FileSize:          faint(p.Muted).Width(9).Align(lipgloss.Right),
-		PaneHeader:        fg(p.Muted, true),
-		PaneHeaderFocused: fg(p.Primary, true),
-		PaneDivider:       faint(p.Border),
-		LineNumber:        faint(p.Subtle).Width(4).Align(lipgloss.Right),
-
-		Modal:       s().Border(lipgloss.RoundedBorder()).BorderForeground(p.BorderActive).Padding(1, 2),
-		ModalDanger: s().Border(lipgloss.RoundedBorder()).BorderForeground(p.Danger).Padding(1, 2),
-
-		ButtonPrimary:  fill(p.Accent, p.OnAccent).Padding(0, 2),
-		ButtonDanger:   fill(p.Danger, p.OnDanger).Padding(0, 2),
-		ButtonNeutral:  s().Background(p.SurfaceRaised).Foreground(p.OnSurface).Padding(0, 2),
-		ButtonDisabled: faint(p.Subtle).Faint(true).Padding(0, 2),
-
-		Footer:     s().Padding(0, 1),
-		FooterKey:  s().Bold(true),
-		FooterDesc: faint(p.Muted),
-		Spinner:    fg(p.Primary, false),
-
-		TextSuccess: fg(p.Success, false),
-		TextDanger:  fg(p.Danger, false),
-		TextWarning: fg(p.Warning, false),
-		TextInfo:    fg(p.Info, false),
-		TextMuted:   faint(p.Muted),
-		TextPrimary: fg(p.Primary, false),
+		OK:      fg(p.Success),
+		Fail:    fg(p.Danger),
+		Warn:    fg(p.Warning),
+		Info:    faint(p.Muted),
+		Spinner: fg(p.Primary),
 	}
 	if noColor {
-		st.RowSelected = s().Reverse(true).Bold(true)
-		st.PaneHeaderFocused = s().Bold(true).Underline(true)
-		st.ButtonNeutral = s().Padding(0, 2)
+		st.ButtonIdle = s().Padding(0, 1)
+		st.ButtonOff = s().Faint(true).Padding(0, 1)
+		st.DiffAdd, st.DiffDel = s(), s()
+		st.Folder = s().Underline(true)
 	}
 	return st
 }

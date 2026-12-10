@@ -13,7 +13,7 @@ func TestNoColorUsesNoColorEverywhere(t *testing.T) {
 	if !th.NoColor {
 		t.Fatal("empty NO_COLOR must disable colors")
 	}
-	for name, c := range map[string]lipgloss.TerminalColor{"Primary": th.Palette.Primary, "Danger": th.Palette.Danger, "Surface": th.Palette.Surface} {
+	for name, c := range map[string]lipgloss.TerminalColor{"Primary": th.Palette.Primary, "Danger": th.Palette.Danger, "AddBg": th.Palette.AddBg} {
 		if _, ok := c.(lipgloss.NoColor); !ok {
 			t.Errorf("%s = %T, want NoColor", name, c)
 		}
@@ -38,7 +38,7 @@ func TestSchemeOverride(t *testing.T) {
 func TestASCIIGlyphs(t *testing.T) {
 	t.Setenv("HOIST_ASCII", "1")
 	g := Default().Glyphs
-	for _, s := range []string{g.Cursor, g.OK, g.Fail, g.Up, g.Delete, g.Bar, g.Rule, g.Sep, g.PasswordMask} {
+	for _, s := range []string{g.Cursor, g.OK, g.Fail, g.Up, g.Removed, g.Bar, g.Rule, g.Sep, g.PasswordMask, g.Checked, g.Partial, g.FolderClosed} {
 		for _, r := range s {
 			if r > 127 {
 				t.Errorf("glyph %q is not ASCII", s)
@@ -49,9 +49,12 @@ func TestASCIIGlyphs(t *testing.T) {
 
 func TestPlainEmitsNoEscapes(t *testing.T) {
 	th := New(Options{Plain: true})
-	out := th.Styles.BadgeLive.Render("LIVE") + th.Styles.DiffAdd.Render("A") + th.Styles.TargetBannerLive.Render("x")
+	out := th.Styles.BadgeLive.Render("LIVE") + th.Styles.SymAdd.Render("+") + th.Styles.CardLive.Render("x") + th.Styles.ButtonFocus.Render("Upload")
 	if strings.Contains(out, "\x1b[") {
 		t.Errorf("plain output contains escape codes: %q", out)
+	}
+	if !strings.Contains(out, "|") || strings.Contains(out, "┃") {
+		t.Errorf("plain cards need an ASCII bar: %q", out)
 	}
 	if !th.ASCII {
 		t.Error("plain implies ASCII glyphs")

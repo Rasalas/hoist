@@ -14,6 +14,7 @@ hoist push   <project> | web
 Uploading to temp names
   [1/3] ok UPLOAD css/site.css
   [2/3] ok UPLOAD index.php
+Checking the server for changes
 Renaming into place
 Deleting
   [3/3] ok DELETE old.php

@@ -101,6 +101,10 @@ _Avoid_: full deploy
 A server file whose content differs from what hoist expected before changing it: edited on the server since the base, or added locally while it already exists remotely.
 _Avoid_: conflict, divergence
 
+**Re-check**:
+The second look at the server right before the swap: one listing per folder of the run (or the release checksums and `current`), compared with the inspection. A change stops the run before anything goes live (exit 3).
+_Avoid_: second drift check
+
 **Backup**:
 The local copy of every server file a run replaced or deleted, with a manifest of what the run did.
 _Avoid_: archive. Not the same as a snapshot, although `hoist backup` takes snapshots.

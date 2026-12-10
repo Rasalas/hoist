@@ -174,7 +174,7 @@ func TestExecuteSwapsDeletesAndWritesMarkerLast(t *testing.T) {
 			t.Errorf("temp file left: %s", p)
 		}
 	}
-	if want := []Stage{StageClean, StageUpload, StageSwap, StageDelete, StageMarker}; !reflect.DeepEqual(stages, want) {
+	if want := []Stage{StageClean, StageUpload, StageRecheck, StageSwap, StageDelete, StageMarker}; !reflect.DeepEqual(stages, want) {
 		t.Errorf("stages = %v, want %v", stages, want)
 	}
 	// All renames come after all uploads, and the marker comes last.

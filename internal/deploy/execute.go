@@ -38,11 +38,13 @@ const (
 	StageAfterSwitch  // after_switch (or after_rollback) tasks
 	StagePrune        // removing old releases
 	StageRemove       // removing a release that did not go live
+	// StageRecheck compares the server with the inspection right before the swap (ADR 046).
+	StageRecheck
 )
 
 func (s Stage) String() string {
 	return [...]string{"clean", "upload", "swap", "delete", "marker", "restore",
-		"build", "release", "shared", "before_switch", "switch", "after_switch", "prune", "remove"}[s]
+		"build", "release", "shared", "before_switch", "switch", "after_switch", "prune", "remove", "recheck"}[s]
 }
 
 // Job is an approved run: the items, the remote state they were checked
@@ -133,6 +135,8 @@ type Outcome struct {
 	Tasks                    []task.Result
 	// Pruned are old releases removed after the switch.
 	Pruned []string
+	// Recheck is what the check before the swap cost; nil when it did not run.
+	Recheck *Recheck
 }
 
 // Live reports whether the run changed live files.
@@ -150,12 +154,15 @@ type runner struct {
 	nUp     int
 	runID   string
 	temps   []string
-	sums    map[string][32]byte // remote path -> sha256 of what was written
-	sizes   map[string]int64
+	// stagedAt is when each temp upload finished (local clock).
+	stagedAt []time.Time
+	sums     map[string][32]byte // remote path -> sha256 of what was written
+	sizes    map[string]int64
 
 	includesRemoved bool // the old include manifest was removed in phase 2
 	warnings        []string
 	pruned          []string // Job.PruneDirs that were removed
+	rechecked       *Recheck
 }
 
 func (r *runner) emit(stage Stage, i int, status Status, bytes int64, err error, took time.Duration) {
@@ -194,7 +201,7 @@ func execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Out
 		r.results = append(r.results, Result{Item: it, Status: Queued})
 	}
 	out := r.run()
-	out.Results, out.Took, out.RemovedDirs = r.results, time.Since(start), r.pruned
+	out.Results, out.Took, out.RemovedDirs, out.Recheck = r.results, time.Since(start), r.pruned, r.rechecked
 	out.Warnings = append(out.Warnings, r.warnings...)
 	if job.Manifest != nil {
 		job.Manifest.State = map[OutcomeState]string{Complete: StateDeployed, MarkerFailed: StateDeployed, Unchanged: StateUnchanged,
@@ -234,7 +241,7 @@ func (r *runner) run() Outcome {
 
 	// Phase 1.
 	if job.Temp {
-		r.temps = make([]string, r.nUp)
+		r.temps, r.stagedAt = make([]string, r.nUp), make([]time.Time, r.nUp)
 		for i, it := range job.Uploads {
 			if r.ctx.Err() != nil {
 				r.abortPhase1(i)
@@ -253,12 +260,25 @@ func (r *runner) run() Outcome {
 				out.State, out.Err, out.Stage = Unchanged, fmt.Errorf("%s: %w", it.Rel, err), StageUpload
 				return out
 			}
-			r.temps[i] = tmp
+			r.temps[i], r.stagedAt[i] = tmp, time.Now()
 			r.emit(StageUpload, i, Staged, it.Size, nil, time.Since(t0))
 		}
 	} else if r.ctx.Err() != nil {
 		r.skipFrom(0)
 		out.State, out.Err, out.Stage = Unchanged, r.ctx.Err(), StageUpload
+		return out
+	}
+	// Before the tasks too, so a stop never follows a task that changed the database.
+	if changed, err := r.recheck(); changed != nil || err != nil {
+		r.abortPhase1(len(r.temps))
+		out.State, out.Stage = Unchanged, StageRecheck
+		out.Err = err
+		if changed != nil {
+			out.Err = changed
+		}
+		if r.ctx.Err() != nil {
+			out.Err = r.ctx.Err()
+		}
 		return out
 	}
 	if h := job.Hooks; h != nil && h.Before != "" {

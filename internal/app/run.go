@@ -248,9 +248,13 @@ func exitCode(out deploy.Outcome, cancelled bool) int {
 	case deploy.Unchanged:
 		if cancelled && failedCount(out) == 0 {
 			switch out.Stage {
-			case deploy.StageUpload, deploy.StageBuild, deploy.StageRelease, deploy.StageShared, deploy.StageBeforeSwitch:
+			case deploy.StageUpload, deploy.StageBuild, deploy.StageRelease, deploy.StageShared, deploy.StageBeforeSwitch, deploy.StageRecheck:
 				return ExitAbort
 			}
+		}
+		var ch *deploy.ChangedError
+		if errors.As(out.Err, &ch) {
+			return ExitDrift
 		}
 	}
 	return ExitFailure

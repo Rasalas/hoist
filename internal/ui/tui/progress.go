@@ -85,6 +85,8 @@ func StageTitle(s deploy.Stage, temp bool) string {
 		return "Removing old releases"
 	case deploy.StageRemove:
 		return "Removing the unfinished release"
+	case deploy.StageRecheck:
+		return "Checking the server for changes"
 	}
 	return s.String()
 }
@@ -103,7 +105,7 @@ func (p *Progress) Event(e deploy.Event) {
 	p.mu.Lock()
 	p.stage = e.Stage
 	p.detail = e.Detail
-	if !fileStage(e.Stage) && e.Stage != deploy.StageMarker {
+	if !fileStage(e.Stage) && e.Stage != deploy.StageMarker && e.Stage != deploy.StageRecheck {
 		p.release = true
 	}
 	if e.Stage == deploy.StageRelease {
@@ -141,15 +143,16 @@ func (p *Progress) render(spin string) []string {
 			head += " " + st.Muted.Render(g.Sep+" "+format.Size(p.released)+" packed")
 		}
 		hint := "stop (the live release stays)"
-		if (p.stage >= deploy.StageSwitch && p.stage != deploy.StageRemove) || p.stage == deploy.StageMarker {
+		if (p.stage >= deploy.StageSwitch && p.stage != deploy.StageRemove && p.stage != deploy.StageRecheck) || p.stage == deploy.StageMarker {
 			hint = "stop the remaining tasks"
 		}
 		return []string{head, "  " + view.Hint(p.th, p.width-2, "ctrl+c", hint)}
 	}
-	if p.n > 0 && p.stage != deploy.StageMarker {
+	items := p.stage != deploy.StageMarker && p.stage != deploy.StageRecheck
+	if p.n > 0 && items {
 		head += "  " + st.Muted.Render(fmt.Sprintf("%d of %d", min(p.index+1, p.n), p.n))
 	}
-	if p.current != "" && p.stage != deploy.StageMarker {
+	if p.current != "" && items {
 		head += " " + st.Muted.Render(g.Sep) + " " + p.current
 	}
 	lines := []string{head}

@@ -356,6 +356,11 @@ func uploadedPHP(rs []deploy.Result) bool {
 // result reports the card that ends a run.
 func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 	o := f.o
+	var ch *deploy.ChangedError
+	if out.State == deploy.Unchanged && errors.As(out.Err, &ch) {
+		f.changed(ch)
+		return
+	}
 	if o.spec.Release != nil {
 		f.releaseResult(ctx, out)
 		return
@@ -436,6 +441,28 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 		notes = append(notes, muted("the next --since remote uses the previous marker"), backup)
 		f.a.emit(Message{Kind: MessageWarn, Title: []string{"All files are live, but the deploy marker was not written: " + errText(out.Err)}, Notes: notes})
 	}
+}
+
+// changed reports a run the re-check stopped before the swap (ADR 046).
+func (f *flow) changed(ch *deploy.ChangedError) {
+	f.rep.Result = "drift"
+	var notes []Note
+	for _, c := range ch.Changes {
+		f.rep.Drift = append(f.rep.Drift, Drift{c.Rel, c.What + " during the run"})
+		notes = append(notes, badNote(c.Rel+"  "+c.What))
+	}
+	what := "temp files were removed"
+	if f.o.spec.Release != nil {
+		what = "the new release folder was removed"
+	}
+	notes = append(notes, muted("nothing on the server was changed; "+what))
+	hint := "run hoist " + f.command + " again to review the change"
+	if f.command == "push" {
+		hint += ", or hoist pull to merge it first"
+	}
+	notes = append(notes, textNote(hint))
+	n := len(ch.Changes)
+	f.a.emit(Message{Kind: MessageFail, Title: []string{fmt.Sprintf("Stopped before the swap: %d %s changed on the server since the check", n, plural(n, "file"))}, Notes: notes})
 }
 
 // markerUpdated names the commit and overlay a written marker records.

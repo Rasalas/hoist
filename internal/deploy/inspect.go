@@ -82,6 +82,7 @@ type Inspection struct {
 	Docroot  string
 	byRemote map[string]int
 	listed   map[string][]remote.Entry // folder listings, by folder
+	listedAt map[string]time.Time      // when each folder was listed (local clock)
 }
 
 // State returns the state for a remote path.
@@ -111,20 +112,9 @@ func Inspect(ctx context.Context, c remote.Client, root string, items []Item, ba
 	if progress == nil {
 		progress = func(int, int) {}
 	}
-	in := &Inspection{byRemote: map[string]int{}, listed: map[string][]remote.Entry{}}
+	in := &Inspection{byRemote: map[string]int{}, listed: map[string][]remote.Entry{}, listedAt: map[string]time.Time{}}
 	dirs := map[string]bool{}
-	saved := savedNames(items)
-	for i, it := range items {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		progress(i, len(items))
-		st, err := inspectOne(ctx, c, it, base, dir, saved[i])
-		if err != nil {
-			return nil, err
-		}
-		in.byRemote[it.Remote] = len(in.States)
-		in.States = append(in.States, st)
+	for _, it := range items {
 		for d := path.Dir(it.Remote); ; d = path.Dir(d) {
 			dirs[d] = true
 			if d == "." || d == "/" || d == path.Clean(root) || d == "" {
@@ -132,14 +122,15 @@ func Inspect(ctx context.Context, c remote.Client, root string, items []Item, ba
 			}
 		}
 	}
-	progress(len(items), len(items))
-
 	sorted := make([]string, 0, len(dirs))
 	for d := range dirs {
 		sorted = append(sorted, d)
 	}
 	sort.Strings(sorted) // parents before children
+	// Folders are listed before the files are read: the re-check before the
+	// swap compares with these listings (ADR 046).
 	for _, d := range sorted {
+		in.listedAt[d] = time.Now()
 		entries, err := c.List(ctx, d)
 		if errors.Is(err, fs.ErrNotExist) {
 			in.NewDirs = append(in.NewDirs, d)
@@ -155,6 +146,20 @@ func Inspect(ctx context.Context, c remote.Client, root string, items []Item, ba
 			}
 		}
 	}
+	saved := savedNames(items)
+	for i, it := range items {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		progress(i, len(items))
+		st, err := inspectOne(ctx, c, it, base, dir, saved[i])
+		if err != nil {
+			return nil, err
+		}
+		in.byRemote[it.Remote] = len(in.States)
+		in.States = append(in.States, st)
+	}
+	progress(len(items), len(items))
 	return in, nil
 }
 

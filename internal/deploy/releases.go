@@ -648,6 +648,12 @@ func (r *releaseRun) push() {
 		return
 	}
 	r.step(StageRelease, Done, id, nil)
+	// Before the tasks, so a stop never follows a task that changed the database.
+	if err := r.recheck(); err != nil {
+		r.removeRelease(release, id)
+		r.fail(StageRecheck, err)
+		return
+	}
 
 	if failed, destructive := r.tasks(hookBeforeSwitch, release); failed {
 		r.removeRelease(release, id)
@@ -1098,6 +1104,13 @@ func (r *releaseRun) switchBack() {
 	id := r.rp.SwitchTo
 	if r.ctx.Err() != nil {
 		r.fail(StageSwitch, r.ctx.Err())
+		return
+	}
+	if cur, err := readCurrent(r.ctx, r.sc, r.root); err != nil || cur != r.rs.Current {
+		if err == nil {
+			err = &ChangedError{Changes: []ServerChange{{meta.CurrentLink, "now points at release " + cur}}}
+		}
+		r.fail(StageRecheck, err)
 		return
 	}
 	if err := r.switchTo(id); err != nil {

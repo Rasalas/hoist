@@ -91,6 +91,14 @@ func (m *Mem) Put(p, content string) {
 	m.put(m.real(p, true), []byte(content))
 }
 
+// Rewrite replaces a file's content and keeps its modification time, as a
+// listing with minute precision shows a write within the same minute.
+func (m *Mem) Rewrite(p, content string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Files[m.real(p, true)] = []byte(content)
+}
+
 // Get returns a file's content and whether it exists.
 func (m *Mem) Get(p string) (string, bool) {
 	m.mu.Lock()

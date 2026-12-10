@@ -44,8 +44,11 @@ func TestServerStaysInItsFolder(t *testing.T) {
 func TestServerReleaseCommands(t *testing.T) {
 	s := newServer(t.TempDir(), pace{}, &taskSim{})
 	ctx := context.Background()
-	must(s.Put("/app/releases/r1/index.php", "v1"))
-	must(s.Put("/app/shared/.env", "KEY=1"))
+	for p, c := range map[string]string{"/app/releases/r1/index.php": "v1", "/app/shared/.env": "KEY=1"} {
+		if err := s.Put(p, c); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := s.Symlink(ctx, "../../shared/.env", "/app/releases/r1/.env"); err != nil {
 		t.Fatal(err)
 	}

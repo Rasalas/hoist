@@ -294,6 +294,29 @@ func TestPushRecordsIncludeFilesTheServerAlreadyHas(t *testing.T) {
 	}
 }
 
+// With no git changes since the marker, include files the server already
+// has are still recorded.
+func TestEmptyRangeStillRecordsIncludeFiles(t *testing.T) {
+	t.Parallel()
+	dir := includeProject(t)
+	files := includeServer()
+	files["/www/dist/app.js"] = "new build"
+	files["/www/dist/eq.js"] = "abc"
+	files["/www/dist/new.js"] = "n"
+	mem := fakeServer(t, files)
+	pushJSON(t, dir, 0, "--yes", "--no-includes", "--delete")
+	if _, ok := mem.Get("/www/.hoist/includes.json"); ok {
+		t.Fatal("--no-includes wrote the manifest")
+	}
+	doc := pushJSON(t, dir, 0, "--yes")
+	if doc.Result != "nothing" || !doc.IncludesW || len(readIncludes(t, mem).Files) != 5 {
+		t.Errorf("expected the manifest to be recorded: %+v", doc)
+	}
+	if bs, _ := filepath.Glob(filepath.Join(dir, ".hoist", "backups", "2*")); len(bs) != 1 {
+		t.Errorf("backups %v", bs)
+	}
+}
+
 func TestNoIncludesLeavesIncludeFilesOut(t *testing.T) {
 	t.Parallel()
 	dir := includeProject(t)

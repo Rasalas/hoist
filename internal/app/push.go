@@ -221,6 +221,13 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 		f.plan.Empty = "Nothing to hoist: no changes in " + rangeLabel(pl) + "."
 		f.printPlan()
 		rep.Result = "nothing"
+		if o.prep != nil {
+			defer o.discard()
+			// Include files the server already has are still recorded.
+			if !po.Plan && o.prep.IncludesPending() {
+				a.recordIncludes(ctx, o, rep)
+			}
+		}
 		return a.done(rep, nil)
 	}
 	defer o.discard()

@@ -352,7 +352,7 @@ type Checked struct {
 	Uploads, Deletes []Item
 	Leftovers        []string // removed first; empty unless Clean
 	Forced           []State  // drift that --force overrides
-	RiskyLeftOut     []Item   // risky uploads dropped on LIVE without AllowRisky
+	RiskyLeftOut     []Item   // risky uploads of a LIVE run that do not run
 	// PruneDirs are the folders the include deletes leave empty, deepest first.
 	PruneDirs []string
 }
@@ -379,8 +379,17 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 	if ch.Uploads, err = p.subset("upload", req.Uploads, p.uploads); err != nil {
 		return Checked{}, err
 	}
-	if p.spec.Live && !req.AllowRisky {
-		ch.Uploads, ch.RiskyLeftOut = splitRisky(ch.Uploads)
+	if p.spec.Live {
+		if !req.AllowRisky {
+			ch.Uploads, _ = splitRisky(ch.Uploads)
+		}
+		// Deselected in the review counts as left out too: neither makes the deploy partial.
+		_, risky := splitRisky(p.uploads)
+		for _, it := range risky {
+			if !slices.Contains(ch.Uploads, it) {
+				ch.RiskyLeftOut = append(ch.RiskyLeftOut, it)
+			}
+		}
 	}
 	dels := req.Deletes
 	if !req.Armed {

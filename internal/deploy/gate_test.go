@@ -243,3 +243,36 @@ func mustGet(t *testing.T, f *fixture, p string) string {
 	}
 	return s
 }
+
+func TestRiskyUploadsNotRunOnLiveAreLeftOut(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, map[string]string{"a.php": "A2", "dump.sql": "D"}, map[string]string{"www/a.php": "A1"})
+	risky := f.up("dump.sql", gitdiff.Added)
+	risky.Risky = "*.sql"
+	spec := Spec{Kind: KindDeploy, Target: "t", Live: true, RemoteRoot: "www", Temp: true, Backups: Backups{Dir: t.TempDir()},
+		Uploads: []Item{f.up("a.php", gitdiff.Modified), risky}}
+	p, err := Prepare(context.Background(), f.srv, spec, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name    string
+		ups     []Item
+		allow   bool
+		run     int
+		leftOut int
+	}{
+		{"not allowed", p.Uploads(), false, 1, 1},
+		{"deselected in the review", p.Uploads()[:1], true, 1, 1},
+		{"chosen", p.Uploads(), true, 2, 0},
+	} {
+		a, err := Authorize(p, Request{Uploads: c.ups, AllowRisky: c.allow, Confirm: ConfirmInteractive})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ups, _ := a.Selection()
+		if len(ups) != c.run || len(a.RiskyLeftOut()) != c.leftOut {
+			t.Errorf("%s: runs %d, left out %v", c.name, len(ups), a.RiskyLeftOut())
+		}
+	}
+}

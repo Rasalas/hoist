@@ -186,7 +186,8 @@ func MakeRow(th theme.Theme, files []File, n *Node) Row {
 
 func num(th theme.Theme, n int, sign string, off bool) string {
 	if n == 0 {
-		return ""
+		// A grey 0 keeps both number columns a straight edge.
+		return th.Styles.Subtle.Render("0")
 	}
 	style := th.Styles.NumAdd
 	if n < 0 {

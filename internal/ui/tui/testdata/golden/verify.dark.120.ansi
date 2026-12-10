@@ -5,7 +5,7 @@
 
 [38;2;248;113;113m┃[0m [1;38;2;248;113;113m3 of 412 files do not match · 1 extra on the server[0m
 [38;2;248;113;113m┃[0m [38;2;139;147;167mcompared with HEAD · 8e41b07 2026-12-10 Validate the IBAN at checkout[0m
-[38;2;248;113;113m┃[0m [38;2;248;113;113m✗[0m [38;2;248;113;113mmissing on the server  app/Services/Payment/InvoiceCsv.php[0m
+[38;2;248;113;113m┃[0m [38;2;248;113;113m✗[0m [38;2;248;113;113mmissing on the server  app/Services/Payment/InvoiceExport.php[0m
 [38;2;248;113;113m┃[0m [38;2;248;113;113m✗[0m [38;2;248;113;113mdifferent  public/css/app.css  (local 18.0 KB, server 17.6 KB)[0m
 [38;2;248;113;113m┃[0m [38;2;251;191;36m![0m [38;2;251;191;36mdeleted locally, still on the server  public/js/legacy-checkout.js[0m
 [38;2;248;113;113m┃[0m [38;2;251;191;36m![0m [38;2;251;191;36monly on the server  public/phpinfo.php  (20 B)[0m

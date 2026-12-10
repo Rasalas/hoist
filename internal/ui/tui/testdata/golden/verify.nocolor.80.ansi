@@ -6,7 +6,7 @@
 
 ┃ [1m3 of 412 files do not match · 1 extra on the server[0m
 ┃ [2mcompared with HEAD · 8e41b07 2026-12-10 Validate the IBAN at checkout[0m
-┃ ✗ missing on the server  app/Services/Payment/InvoiceCsv.php
+┃ ✗ missing on the server  app/Services/Payment/InvoiceExport.php
 ┃ ✗ different  public/css/app.css  (local 18.0 KB, server 17.6 KB)
 ┃ ! deleted locally, still on the server  public/js/legacy-checkout.js
 ┃ ! only on the server  public/phpinfo.php  (20 B)

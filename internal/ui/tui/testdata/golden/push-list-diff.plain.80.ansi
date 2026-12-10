@@ -7,13 +7,13 @@ hoist push   acme-shop | production
 | Plan  3f9c2a1..8e41b07 | 4 commits | 6 files | 53.0 KB
 |
 | ~ app/Http/Controllers/CheckoutController.php      +12   -3
-| + app/Services/Payment/InvoiceCsv.php             +184
+| + app/Services/Payment/InvoiceExport.php          +184    0
 | ~ public/css/app.css                               +27   -2
 | ~ resources/views/checkout/summary.blade.php        +4   -4
-| ~ routes/web.php                                    +1
+| ~ routes/web.php                                    +1    0
 | + vendor/acme/pay/src/Client.php               17.8 KB
 |
-| - public/js/legacy-checkout.js                          -40
+| - public/js/legacy-checkout.js                       0  -40
 |   stays on the server unless deletes are armed (d, or --delete)
 
 > x ~ app/Http/Controllers/CheckoutController.php      +12   -3
@@ -29,7 +29,7 @@ hoist push   acme-shop | production
                event(new OrderPlaced($order));
                return redirect()->route('checkout.done', $order);
            }
-  x + app/Services/Payment/InvoiceCsv.php             +184
+  x + app/Services/Payment/InvoiceExport.php          +184    0
   x ~ public/css/app.css                               +27   -2
   x ~ resources/views/checkout/summary.blade.php        +4   -4
   1-16 of 21 lines

@@ -86,7 +86,7 @@ func stagingTarget(p *page) view.Target {
 func smallPlan(p *page) view.Plan {
 	files := []view.File{
 		{Path: "app/Http/Controllers/CheckoutController.php", Sym: view.Modified, Add: 12, Del: 3, Lines: true, Size: 6120},
-		{Path: "app/Services/Payment/InvoiceCsv.php", Sym: view.Added, Add: 184, Lines: true, Size: 7420},
+		{Path: "app/Services/Payment/InvoiceExport.php", Sym: view.Added, Add: 184, Lines: true, Size: 7420},
 		{Path: "public/css/app.css", Sym: view.Modified, Add: 27, Del: 2, Lines: true, Size: 18400},
 		{Path: "resources/views/checkout/summary.blade.php", Sym: view.Modified, Add: 4, Del: 4, Lines: true, Size: 2210},
 		{Path: "routes/web.php", Sym: view.Modified, Add: 1, Lines: true, Size: 1904},
@@ -291,7 +291,7 @@ var screens = []struct {
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
 		files := []view.File{{Path: "app/Http/Controllers/CheckoutController.php", Sym: view.Modified, Add: 3, Del: 12, Lines: true, Size: 5810},
 			{Path: "public/css/app.css", Sym: view.Modified, Add: 2, Del: 27, Lines: true, Size: 17950}}
-		dels := []view.File{{Path: "app/Services/Payment/InvoiceCsv.php", Sym: view.Removed, Del: 184, Lines: true}}
+		dels := []view.File{{Path: "app/Services/Payment/InvoiceExport.php", Sym: view.Removed, Del: 184, Lines: true}}
 		pl := view.Plan{Title: "Rollback", Meta: []string{"undo 20261210T091500Z-production", view.Summary(p.th, files)}, Files: files, Deletes: dels,
 			Notes: []view.Part{view.Muted("the deploy marker goes back to commit 3f9c2a1")}}
 		p.block(view.PlanCard(p.th, pl, p.w))
@@ -313,7 +313,7 @@ var screens = []struct {
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
 		p.message(false, "3 of 412 files do not match"+p.sep()+"1 extra on the server",
 			view.Muted("compared with HEAD"+p.sep()+"8e41b07 2026-12-10 Validate the IBAN at checkout"),
-			view.Bad(p.th, "missing on the server  app/Services/Payment/InvoiceCsv.php"),
+			view.Bad(p.th, "missing on the server  app/Services/Payment/InvoiceExport.php"),
 			view.Bad(p.th, "different  public/css/app.css  (local 18.0 KB, server 17.6 KB)"),
 			view.Warn(p.th, "deleted locally, still on the server  public/js/legacy-checkout.js"),
 			view.Warn(p.th, "only on the server  public/phpinfo.php  (20 B)"))

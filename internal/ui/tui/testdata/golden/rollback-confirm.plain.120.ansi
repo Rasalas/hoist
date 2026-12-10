@@ -8,7 +8,7 @@ hoist rollback   acme-shop | production
 | ~ app/Http/Controllers/CheckoutController.php  +3   -12
 | ~ public/css/app.css                           +2   -27
 |
-| - app/Services/Payment/InvoiceCsv.php              -184
+| - app/Services/Payment/InvoiceExport.php        0  -184
 |
 | the deploy marker goes back to commit 3f9c2a1
 

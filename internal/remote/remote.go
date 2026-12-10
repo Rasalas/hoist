@@ -24,6 +24,8 @@ type Entry struct {
 	IsDir   bool
 	IsLink  bool
 	Mode    fs.FileMode // zero when the server does not report it
+	// LinkTarget is where a link points, when the caller read it (hoist ls, browse).
+	LinkTarget string
 }
 
 // Client is a connected session. Implementations are not safe for concurrent use.

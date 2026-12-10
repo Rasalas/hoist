@@ -408,7 +408,7 @@ func TestReleaseTargetsRefuseOtherCommands(t *testing.T) {
 		dialed = true
 		return nil, fmt.Errorf("no")
 	}
-	for _, args := range [][]string{{"ls"}, {"backup"}, {"clean"}, {"doctor"}} {
+	for _, args := range [][]string{{"backup"}, {"clean"}, {"doctor"}} {
 		_, errOut, code := run(t, dir, args...)
 		if code != 2 || !strings.Contains(errOut, "does not handle release targets yet") || dialed {
 			t.Errorf("%v: code %d dialed %v\n%s", args, code, dialed, errOut)

@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strings"
 
+	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/editor"
 	"github.com/rasalas/hoist/internal/gitdiff"
@@ -26,6 +28,7 @@ const DefaultMaxEditSize = "5MiB"
 type EditOptions struct {
 	Path      string // empty: pick one
 	MaxSize   string
+	From      string // local file the editor starts with; the server file may not exist yet
 	Yes       bool
 	TrustHost bool
 }
@@ -40,14 +43,15 @@ type editSession struct {
 	dir    string // private temp folder
 	file   string
 	orig   []byte
+	exists bool   // the server had the file when editing started
 	local  string // working-tree file, when git tracks it
 	keep   bool   // leave the temp folder behind (drift)
 }
 
 // Edit edits one server file in the user's editor and uploads it (hoist edit).
 func (a *App) Edit(ctx context.Context, o EditOptions) error {
-	if err := a.notOnReleases("edit"); err != nil {
-		return err
+	if o.From != "" && o.Path == "" {
+		return Usagef("--from needs the server path to write, e.g. hoist edit .env --from .env.example")
 	}
 	if !a.RT.StdinTTY || !a.RT.StdoutTTY {
 		return Usagef("hoist edit needs a terminal for the editor; there is no --json or CI mode")
@@ -76,7 +80,7 @@ func (a *App) Edit(ctx context.Context, o EditOptions) error {
 			return err
 		}
 	}
-	e, err := a.openEdit(ctx, s, c, target, limit)
+	e, err := a.openEdit(ctx, s, c, target, limit, o.From)
 	if err != nil {
 		return err
 	}
@@ -102,20 +106,28 @@ func RemoteDir(root, arg string) string {
 	return remote.Join(root, arg)
 }
 
-// openEdit checks the remote file and downloads it into a private temp folder.
-func (a *App) openEdit(ctx context.Context, s *Session, c remote.Client, arg string, limit int64) (*editSession, error) {
+// openEdit checks the remote file and downloads it into a private temp
+// folder. With from, the editor starts with that local file instead, and the
+// server file may be missing.
+func (a *App) openEdit(ctx context.Context, s *Session, c remote.Client, arg string, limit int64, from string) (*editSession, error) {
 	t := s.Target
-	p := path.Clean(RemoteDir(t.LiveRoot(), arg))
+	p, rel, err := editTarget(t, remote.Home(c), arg)
+	if err != nil {
+		return nil, err
+	}
 	if meta.IsReserved(p) {
 		if meta.IsLeftover(path.Base(p)) {
 			return nil, Usagef("%s is a temp file of an interrupted run; hoist clean removes it", p)
 		}
 		return nil, Usagef("%s is below .hoist/, where hoist keeps its deploy marker; hoist edit leaves it alone", p)
 	}
+	exists := true
 	ent, err := c.Stat(ctx, p)
 	switch {
+	case errors.Is(err, fs.ErrNotExist) && from != "":
+		exists = false
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, Usagef("%s does not exist on the server; hoist edit only changes existing files and cannot create new ones", p)
+		return nil, Usagef("%s does not exist on the server; hoist edit %s --from <local file> creates it from a local file", p, arg)
 	case err != nil:
 		return nil, failuref("check %s: %w", p, err)
 	case ent.IsDir:
@@ -123,34 +135,99 @@ func (a *App) openEdit(ctx context.Context, s *Session, c remote.Client, arg str
 	case ent.Size > limit:
 		return nil, Usagef("%s is %s, above the --max-size limit of %s", p, format.Size(ent.Size), format.Size(limit))
 	}
-	var buf bytes.Buffer
-	if err := c.Download(ctx, p, &buf, limit+1); err != nil {
-		return nil, failuref("download %s: %w", p, err)
+	var data []byte
+	if exists {
+		var buf bytes.Buffer
+		if err := c.Download(ctx, p, &buf, limit+1); err != nil {
+			return nil, failuref("download %s: %w", p, err)
+		}
+		data = buf.Bytes()
+		if int64(len(data)) > limit {
+			return nil, Usagef("%s is larger than the --max-size limit of %s", p, format.Size(limit))
+		}
+		if isBinary(data) {
+			return nil, Usagef("%s looks like a binary file (it contains NUL bytes); hoist edit only opens text files", p)
+		}
 	}
-	data := buf.Bytes()
-	if int64(len(data)) > limit {
-		return nil, Usagef("%s is larger than the --max-size limit of %s", p, format.Size(limit))
-	}
-	if bytes.IndexByte(data[:min(len(data), 8<<10)], 0) >= 0 {
-		return nil, Usagef("%s looks like a binary file (it contains NUL bytes); hoist edit only opens text files", p)
+	start := data
+	if from != "" {
+		if start, err = readFrom(a.AbsPath(from), limit); err != nil {
+			return nil, err
+		}
 	}
 	dir, err := os.MkdirTemp(a.RT.TempDir, "hoist-edit-*")
 	if err != nil {
 		return nil, Failure(err)
 	}
-	e := &editSession{a: a, sess: s, client: c, remote: p, rel: p, dir: dir, file: filepath.Join(dir, path.Base(p)), orig: data}
-	if err := os.WriteFile(e.file, data, 0o600); err != nil {
+	e := &editSession{a: a, sess: s, client: c, remote: p, rel: rel, dir: dir, file: filepath.Join(dir, path.Base(p)), orig: data, exists: exists}
+	if err := os.WriteFile(e.file, start, 0o600); err != nil {
 		e.cleanup()
 		return nil, Failure(err)
 	}
-	if rel, ok := remote.Rel(t.LiveRoot(), p); ok {
-		e.rel = rel
-		local := filepath.Join(t.LocalDir(s.Project.Root), filepath.FromSlash(rel))
+	if lrel, ok := remote.Rel(t.LiveRoot(), p); ok && !t.IsReleases() {
+		local := filepath.Join(t.LocalDir(s.Project.Root), filepath.FromSlash(lrel))
 		if gitdiff.Tracked(local) {
 			e.local = local
 		}
 	}
 	return e, nil
+}
+
+func isBinary(b []byte) bool { return bytes.IndexByte(b[:min(len(b), 8<<10)], 0) >= 0 }
+
+// readFrom reads the local file hoist edit --from starts with.
+func readFrom(p string, limit int64) ([]byte, error) {
+	fi, err := os.Stat(p)
+	switch {
+	case err != nil:
+		return nil, Usagef("--from: %v", err)
+	case fi.IsDir():
+		return nil, Usagef("--from: %s is a directory", p)
+	case fi.Size() > limit:
+		return nil, Usagef("--from: %s is %s, above the --max-size limit of %s", p, format.Size(fi.Size()), format.Size(limit))
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil, Usagef("--from: %v", err)
+	}
+	if isBinary(b) {
+		return nil, Usagef("--from: %s looks like a binary file; hoist edit only opens text files", p)
+	}
+	return b, nil
+}
+
+// editTarget resolves the server path hoist edit writes and how plans show
+// it. On a release target, shared paths resolve into shared/; files of a
+// release are refused, because releases never change after a push.
+func editTarget(t *config.Target, home, arg string) (p, rel string, err error) {
+	p = path.Clean(RemoteDir(t.LiveRoot(), arg))
+	if !t.IsReleases() {
+		if r, ok := remote.Rel(t.LiveRoot(), p); ok {
+			return p, r, nil
+		}
+		return p, p, nil
+	}
+	root := t.RemoteRoot
+	if path.IsAbs(p) && !path.IsAbs(root) && home != "" {
+		root = path.Join(home, root)
+	}
+	shared := remote.Join(root, meta.SharedDir)
+	if r, ok := remote.Rel(remote.Join(root, meta.CurrentLink), p); ok {
+		if !inShared(t.Shared, r) {
+			return "", "", Usagef("%s belongs to the live release, and releases do not change after a push: change it in git and hoist push, or list it under shared", r)
+		}
+		return remote.Join(shared, r), meta.SharedDir + "/" + r, nil
+	}
+	if r, ok := remote.Rel(remote.Join(root, meta.ReleasesDir), p); ok && r != "." {
+		return "", "", Usagef("%s lies inside a release folder; releases do not change after a push: change it in git and hoist push", p)
+	}
+	if r, ok := remote.Rel(shared, p); ok && r != "." {
+		return p, meta.SharedDir + "/" + r, nil
+	}
+	if r, ok := remote.Rel(root, p); ok && r != meta.Dir && !strings.HasPrefix(r, meta.Dir+"/") {
+		return "", "", Usagef("%s is part of the release layout hoist manages in %s; hoist edit changes shared paths (shared/)", p, root)
+	}
+	return p, p, nil
 }
 
 func (e *editSession) cleanup() {
@@ -189,7 +266,11 @@ func (e *editSession) runEditor(ctx context.Context) error {
 }
 
 func (e *editSession) item(size int) deploy.Item {
-	return deploy.Item{Op: deploy.Upload, Kind: gitdiff.Modified, Rel: e.rel, Local: e.file, Remote: e.remote, Size: int64(size)}
+	kind := gitdiff.Modified
+	if !e.exists {
+		kind = gitdiff.Added
+	}
+	return deploy.Item{Op: deploy.Upload, Kind: kind, Rel: e.rel, Local: e.file, Remote: e.remote, Size: int64(size)}
 }
 
 func (e *editSession) diff(content []byte) string {
@@ -215,9 +296,14 @@ func (e *editSession) prepareOp(ctx context.Context) (*op, error) {
 	if err != nil && raw == nil {
 		return nil, err
 	}
-	o := e.a.newOp(e.sess, e.client, deploy.KindEdit)
+	o := e.a.newOp(fileSession(e.sess), e.client, deploy.KindEdit)
 	o.spec.Uploads = []deploy.Item{e.item(len(content))}
-	o.spec.Base = func(deploy.Item) (deploy.Expect, error) { return deploy.ExpectContent(e.orig), nil }
+	o.spec.Base = func(deploy.Item) (deploy.Expect, error) {
+		if !e.exists {
+			return deploy.ExpectAbsent(), nil
+		}
+		return deploy.ExpectContent(e.orig), nil
+	}
 	o.baseLabel = "when you started editing"
 	o.spec.PrevMarker = raw
 	if err := o.inspect(ctx, nil); err != nil {
@@ -273,12 +359,15 @@ func (e *editSession) review(ctx context.Context, preconfirmed bool) (string, er
 		if err != nil {
 			return "", Failure(err)
 		}
-		if bytes.Equal(content, e.orig) {
+		if e.exists && bytes.Equal(content, e.orig) {
 			a.emit(Remark{Text: "No changes; nothing uploaded.", Gap: true})
 			return "no changes", nil
 		}
 		add, del, _ := gitdiff.Count(e.orig, content)
 		file := File{Path: e.rel, Change: Modified, Add: add, Del: del, Lines: true, Size: int64(len(content))}
+		if !e.exists {
+			file.Change = Added
+		}
 		p := Plan{Title: "Edit", Meta: []string{e.remote}, Files: []File{file}, Diff: e.diff(content)}
 		if e.local != "" {
 			p.Notes = append(p.Notes, infoNote(e.trackedNote()))
@@ -358,7 +447,7 @@ func (a *App) browseEdit(s *Session, c remote.Client) func(string) (string, erro
 			}
 			return "", err
 		}
-		e, err := a.openEdit(ctx, s, c, p, limit)
+		e, err := a.openEdit(ctx, s, c, p, limit, "")
 		if err != nil {
 			return pause(err)
 		}

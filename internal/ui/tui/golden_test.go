@@ -166,6 +166,10 @@ func fakeTree(dir string) ([]remote.Entry, error) {
 		return entries(dir, "acme-shop/", "html/", "staging/"), nil
 	case "/var/www/acme-shop":
 		return entries(dir, "app/", "public/", "resources/", ".env", ".htaccess", "composer.json", "index.php"), nil
+	case "/srv/shop":
+		// A release target: current links to the live release.
+		es := entries(dir, "releases/", "shared/")
+		return append(es, remote.Entry{Name: "current", Path: dir + "/current", IsDir: true, IsLink: true, LinkTarget: "releases/20261210T091500Z-8e41b07"}), nil
 	}
 	return nil, nil
 }
@@ -517,6 +521,13 @@ var screens = []struct {
 		in := PickerInput{Mode: Browse, Start: "/var/www/acme-shop", Mkdir: func(string) (string, error) { return "", nil },
 			Download: func(remote.Entry, string) (string, error) { return "", nil }, Edit: func(string) (string, error) { return "", nil }}
 		p.model(picker(p, in, "G", "space"))
+	}},
+	{"browse-release", func(p *page) {
+		p.header("browse", "acme-shop"+p.sep()+"production")
+		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
+		in := PickerInput{Mode: Browse, Start: "/srv/shop", Mkdir: func(string) (string, error) { return "", nil },
+			Download: func(remote.Entry, string) (string, error) { return "", nil }, Edit: func(string) (string, error) { return "", nil }}
+		p.model(picker(p, in))
 	}},
 }
 

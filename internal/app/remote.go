@@ -10,15 +10,13 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/ui/format"
 )
 
 // Ls lists a remote directory (hoist ls).
 func (a *App) Ls(ctx context.Context, dir string, trust bool) error {
-	if err := a.notOnReleases("ls"); err != nil {
-		return err
-	}
 	s, err := a.LoadSession()
 	if err != nil {
 		return err
@@ -29,13 +27,33 @@ func (a *App) Ls(ctx context.Context, dir string, trust bool) error {
 	}
 	defer c.Close()
 	dir = RemoteDir(s.Target.RemoteRoot, dir)
-	entries, err := c.List(ctx, dir)
+	entries, err := listLinks(ctx, c, dir)
 	if err != nil {
 		return failuref("list %s: %w", dir, err)
 	}
 	sortEntries(entries)
 	a.emit(Listing{Entries: entries})
 	return nil
+}
+
+// listLinks lists dir and, where the server can tell, where its links point.
+func listLinks(ctx context.Context, c remote.Client, dir string) ([]remote.Entry, error) {
+	es, err := c.List(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	sc, ok := remote.AsShell(c)
+	if !ok {
+		return es, nil
+	}
+	for i, e := range es {
+		if e.IsLink {
+			if target, err := sc.ReadLink(ctx, e.Path); err == nil {
+				es[i].LinkTarget = target
+			}
+		}
+	}
+	return es, nil
 }
 
 // sortEntries puts directories first, then sorts by name.
@@ -50,9 +68,6 @@ func sortEntries(es []remote.Entry) {
 
 // BrowseRemote runs the remote navigator (hoist browse).
 func (a *App) BrowseRemote(ctx context.Context, dir string, trust bool) error {
-	if err := a.notOnReleases("browse"); err != nil {
-		return err
-	}
 	s, err := a.LoadSession()
 	if err != nil {
 		return err
@@ -80,6 +95,9 @@ func (a *App) BrowseRemote(ctx context.Context, dir string, trust bool) error {
 	b := Browse{Pick: a.pickInput(ctx, s, c, PickFile, start)}
 	b.LocalPath = func(remotePath string) string {
 		rel, ok := remote.Rel(root, remotePath)
+		if t.IsReleases() {
+			rel, ok = releaseRel(root, remotePath)
+		}
 		if !ok {
 			return ""
 		}
@@ -94,17 +112,41 @@ func (a *App) BrowseRemote(ctx context.Context, dir string, trust bool) error {
 	return nil
 }
 
+// releaseRel maps a path below current/ or releases/<id>/ to the project path it deploys.
+func releaseRel(root, p string) (string, bool) {
+	if rel, ok := remote.Rel(path.Join(root, meta.CurrentLink), p); ok {
+		return rel, rel != "."
+	}
+	rel, ok := remote.Rel(path.Join(root, meta.ReleasesDir), p)
+	if !ok {
+		return "", false
+	}
+	_, rest, found := strings.Cut(rel, "/")
+	return rest, found && rest != ""
+}
+
 // pickInput wires the navigator to a connected client; new folders go through the gate.
 func (a *App) pickInput(ctx context.Context, s *Session, c remote.Client, mode PickMode, start string) Pick {
 	t := s.Target
 	return Pick{Mode: mode, Start: start, Target: t.Name, Live: t.IsLive(),
-		List:  func(dir string) ([]remote.Entry, error) { return c.List(ctx, dir) },
-		Mkdir: func(dir string) (string, error) { return a.CreateFolder(ctx, s, c, dir) }}
+		List: func(dir string) ([]remote.Entry, error) { return listLinks(ctx, c, dir) },
+		Mkdir: func(dir string) (string, error) {
+			if t.IsReleases() {
+				if _, _, err := editTarget(t, remote.Home(c), path.Join(dir, "x")); err != nil {
+					return "", fmt.Errorf("%s is part of the release layout; hoist creates folders only in shared/ and outside %s", dir, t.RemoteRoot)
+				}
+			}
+			return a.CreateFolder(ctx, s, c, dir)
+		}}
 }
 
-// pickRemote lets the user choose a remote path, starting at the remote root.
+// pickRemote lets the user choose a remote path, starting at the remote root
+// (shared/ on a release target, when it exists).
 func (a *App) pickRemote(ctx context.Context, s *Session, c remote.Client, mode PickMode) (string, error) {
 	start := s.Target.RemoteRoot
+	if sr := s.Target.SharedRoot(); sr != "" && mode == PickFile && rootExists(ctx, c, sr) {
+		start = sr
+	}
 	if !strings.HasPrefix(start, "/") {
 		start = path.Join(remote.Home(c), start)
 	}
@@ -114,7 +156,8 @@ func (a *App) pickRemote(ctx context.Context, s *Session, c remote.Client, mode 
 		in.Title = "Choose a folder"
 	}
 	p, err := a.Ask.Pick(ctx, in)
-	if mode == PickFile {
+	// Release targets resolve absolute paths themselves (shared/ is not below current).
+	if mode == PickFile && !s.Target.IsReleases() {
 		return rootRel(c, s.Target.RemoteRoot, p), err
 	}
 	return p, err

@@ -506,6 +506,9 @@ func (m *pickerModel) View() string {
 			}
 			line = view.Pad(name, nameW) + "  " + view.LPad(st.Muted.Render(format.Size(e.Size)), 9) + "  " + st.Subtle.Render(dateOf(e))
 		}
+		if ok && e.LinkTarget != "" {
+			line += "  " + st.Muted.Render(th.Glyphs.Renamed+" "+e.LinkTarget)
+		}
 		out = append(out, view.Fit(th, cur+line, w))
 	}
 	if m.rows() == 0 && !m.loading {

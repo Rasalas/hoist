@@ -144,7 +144,7 @@ func TestEditRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"new.php"}, "cannot create"},
+		{[]string{"new.php"}, "--from"},
 		{[]string{"img"}, "is a directory"},
 		{[]string{"img/logo.png"}, "binary"},
 		{[]string{".hoist/deployed.json"}, ".hoist/"},

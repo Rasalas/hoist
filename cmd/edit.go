@@ -33,12 +33,21 @@ hoist rollback undoes it; the deploy marker does not move.
 Uploading is confirmed like a push in the action row (enter uploads, e opens
 the editor again, esc cancels); staging and dev targets accept --yes. hoist
 edit needs a terminal and has no --json or --plan mode. Without a path it
-opens the remote file picker. Directories, binary files, files above --max-size, files
-below .hoist/ and files that do not exist yet are refused.`,
+opens the remote file picker. Directories, binary files, files above --max-size and
+files below .hoist/ are refused.
+
+--from <local file> starts the editor with that file's content instead of the
+server's, e.g. .env.example for a new .env; the server file may not exist yet.
+Without --from, files that do not exist yet are refused.
+
+On a release target, shared paths are edited in shared/ (hoist edit .env
+writes shared/.env); files of a release never change after a push and are
+refused (exit 2).`,
 		Example: `  hoist edit .htaccess
   hoist edit
   hoist edit wp-config.php
   hoist edit /etc/php/conf.d/custom.ini
+  hoist edit .env --from .env.example
   VISUAL="nano" hoist edit -t staging robots.txt --yes`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error { return c.runEdit(cmd, args, o) },
@@ -46,6 +55,7 @@ below .hoist/ and files that do not exist yet are refused.`,
 	f := cmd.Flags()
 	f.StringVar(&o.MaxSize, "max-size", app.DefaultMaxEditSize, "refuse files larger than this (e.g. 512K, 5MiB)")
 	f.BoolVarP(&o.Yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
+	f.StringVar(&o.From, "from", "", "start the editor with this local file; creates the server file when it does not exist")
 	f.StringVar(&o.confirmHost, "confirm-host", "", "removed; confirm in the action row")
 	_ = f.MarkHidden("confirm-host")
 	f.BoolVar(&o.TrustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")

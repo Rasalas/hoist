@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -119,4 +121,122 @@ func hasCommand(mem *remotetest.ShellMem, cmd string) bool {
 		}
 	}
 	return false
+}
+
+func TestReleaseEditShared(t *testing.T) {
+	t.Parallel()
+	dir, mem, _, id := liveReleaseProject(t, "shared = [\".env\"]\n", map[string]string{"/www/shared/.env": "K=v\n"})
+	editEnv(t, `echo "DEBUG=0" >> "$1"`)
+	out, errOut, code := run(t, dir, "--plain", "edit", ".env", "--yes")
+	if code != 0 {
+		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
+	}
+	if got := mustGet(t, mem.Mem, "/www/shared/.env"); got != "K=v\nDEBUG=0\n" {
+		t.Errorf("shared .env = %q", got)
+	}
+	if l, ok := mem.Link("/www/releases/" + id + "/.env"); !ok || l != "../../shared/.env" || currentRelease(t, mem) != id {
+		t.Errorf("link %q %v, current %s", l, ok, currentRelease(t, mem))
+	}
+	if !strings.Contains(out, "shared/.env") {
+		t.Errorf("plan does not name shared/.env:\n%s", out)
+	}
+	// hoist rollback undoes the edit in shared/.
+	if _, errOut, code := run(t, dir, "rollback", lastBackup(t, dir), "--yes"); code != 0 {
+		t.Fatalf("rollback %d\n%s", code, errOut)
+	}
+	if got := mustGet(t, mem.Mem, "/www/shared/.env"); got != "K=v\n" || currentRelease(t, mem) != id {
+		t.Errorf("after rollback: %q, current %s", got, currentRelease(t, mem))
+	}
+}
+
+func TestReleaseEditRefusesReleaseFiles(t *testing.T) {
+	t.Parallel()
+	dir, mem, _, id := liveReleaseProject(t, "shared = [\".env\"]\n", map[string]string{"/www/shared/.env": "K=v\n"})
+	for _, args := range [][]string{{"index.php"}, {"/www/releases/" + id + "/index.php"}, {"/www/current"}, {"index.php", "--from", "index.php"}} {
+		tmp := editEnv(t, `echo x >> "$1"`)
+		_, errOut, code := run(t, dir, append([]string{"--plain", "edit", "--yes"}, args...)...)
+		if code != exitUsage || !strings.Contains(errOut, "do not change after a push") && !strings.Contains(errOut, "release layout") {
+			t.Errorf("%v: code %d\n%s", args, code, errOut)
+		}
+		if l := leftovers(t, tmp); len(l) > 0 {
+			t.Errorf("%v: temp folders left: %v", args, l)
+		}
+	}
+	if got := mustGet(t, mem.Mem, "/www/current/index.php"); got != "v2" {
+		t.Errorf("index.php = %q", got)
+	}
+}
+
+func TestEditFromCreatesTheMissingSharedFile(t *testing.T) {
+	t.Parallel()
+	dir := sshProject(t, "shared = [\".env\"]\n")
+	write(t, dir, ".env.example", "APP_KEY=\n")
+	mem, _ := releaseServer(t, nil)
+	out, errOut, code := run(t, dir, "push", "--yes")
+	if code != exitUsage || !strings.Contains(out+errOut, "hoist edit .env --from .env.example") {
+		t.Fatalf("push without .env: code %d\n%s", code, errOut)
+	}
+	editEnv(t, `sed -i.bak 's/APP_KEY=/APP_KEY=base64:x/' "$1"; rm -f "$1.bak"`)
+	out, errOut, code = run(t, dir, "--plain", "edit", ".env", "--from", ".env.example", "--yes")
+	if code != 0 {
+		t.Fatalf("edit --from: code %d\n%s\n%s", code, out, errOut)
+	}
+	if got := mustGet(t, mem.Mem, "/www/shared/.env"); got != "APP_KEY=base64:x\n" {
+		t.Errorf("shared .env = %q", got)
+	}
+	if out, errOut, code := run(t, dir, "push", "--yes"); code != 0 {
+		t.Fatalf("push after edit --from: %d\n%s\n%s", code, out, errOut)
+	}
+	if got, _ := mem.Get("/www/current/.env"); got != "APP_KEY=base64:x\n" {
+		t.Errorf(".env through the link = %q", got)
+	}
+}
+
+func TestEditFromOnAFilePhaseTarget(t *testing.T) {
+	t.Parallel()
+	dir := project(t, "staging")
+	mem := fakeServer(t, editServer())
+	write(t, dir, "robots.txt.dist", "User-agent: *\n")
+	editEnv(t, `true`)
+	out, errOut, code := run(t, dir, "--plain", "edit", "public/robots.txt", "--from", "robots.txt.dist", "--yes")
+	if code != 0 {
+		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
+	}
+	if got := mustGet(t, mem, "/www/public/robots.txt"); got != "User-agent: *\n" {
+		t.Errorf("robots.txt = %q", got)
+	}
+	// Someone creates it meanwhile: the next --from stops as drift.
+	editEnv(t, `echo more >> "$1"`)
+	if _, errOut, code := run(t, dir, "--plain", "edit", "public/robots.txt", "--from", "robots.txt.dist", "--yes"); code != 0 {
+		t.Fatalf("second edit --from of an existing file: %d\n%s", code, errOut)
+	}
+	if got := mustGet(t, mem, "/www/public/robots.txt"); got != "User-agent: *\nmore\n" {
+		t.Errorf("robots.txt = %q", got)
+	}
+	if _, errOut, code := run(t, dir, "--plain", "edit", "--from", "robots.txt.dist", "--yes"); code != exitUsage || !strings.Contains(errOut, "--from needs the server path") {
+		t.Errorf("--from without path: %d %s", code, errOut)
+	}
+}
+
+func TestReleaseLsShowsLinks(t *testing.T) {
+	t.Parallel()
+	dir, _, _, id := liveReleaseProject(t, "shared = [\".env\"]\n", map[string]string{"/www/shared/.env": "K=v\n"})
+	out, errOut, code := run(t, dir, "ls")
+	if code != 0 || !strings.Contains(out, "current/ -> releases/"+id) || !strings.Contains(out, "shared/") {
+		t.Errorf("code %d\n%s\n%s", code, out, errOut)
+	}
+	out, _, _ = run(t, dir, "ls", "current")
+	if !strings.Contains(out, ".env -> ../../shared/.env") {
+		t.Errorf("ls current:\n%s", out)
+	}
+}
+
+// lastBackup is the newest backup id of the project.
+func lastBackup(t *testing.T, dir string) string {
+	t.Helper()
+	es, err := os.ReadDir(filepath.Join(dir, ".hoist", "backups"))
+	if err != nil || len(es) == 0 {
+		t.Fatalf("no backups: %v", err)
+	}
+	return es[len(es)-1].Name()
 }

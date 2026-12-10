@@ -305,6 +305,9 @@ func listing(th theme.Theme, w io.Writer, entries []remote.Entry) {
 		}
 		if e.IsLink {
 			kind = "link"
+			if e.LinkTarget != "" {
+				name += " -> " + e.LinkTarget
+			}
 		}
 		mod := "-"
 		if !e.ModTime.IsZero() {

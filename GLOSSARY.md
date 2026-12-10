@@ -150,8 +150,24 @@ A command a hook runs: a built-in such as `composer:install`, or one defined und
 _Avoid_: job, script, step
 
 **Hook**:
-A point in a release push where tasks run: `build` (locally, before upload), `before_switch`, `after_switch` and `after_rollback`.
+A point in a release push where tasks run: `build` (locally, before upload), `before_switch`, `after_switch` and `after_rollback`. Filephase targets over `ssh` run `before_switch` between the two phases and `after_switch` after the marker (ADR 040).
 _Avoid_: event, stage
+
+**Build**:
+The `build` hook of a release push: local tasks in a clean checkout of HEAD (plus the working tree with `-u`) in the user cache folder, whose output becomes the release (ADR 038).
+_Avoid_: compile step, CI build
+
+**Switch**:
+Pointing `current` at another release in one rename. Before it, a failure leaves the live release untouched; after it, the new release is live whatever the remaining tasks do.
+_Avoid_: activate, flip, cut-over
+
+**Partial release**:
+A release made from the live one plus explicit paths from the working tree, without a build.
+_Avoid_: hotfix release, patch release
+
+**Hot edit**:
+A file in the live release that differs from the release's recorded checksum: someone changed it on the server. It blocks the next push like drift.
+_Avoid_: server change (that is drift on filephase targets)
 
 **Staging (phase 1)**:
 Uploading every file of a run under a temporary name next to its target, without touching live files.

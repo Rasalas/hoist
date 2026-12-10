@@ -185,7 +185,7 @@ Killed runs can leave `.hoist-*.tmp` or `.tmp.bak` files behind. `push` notices 
 
 ### PHP OPcache
 
-PHP keeps compiled scripts in OPcache and checks the files for changes only every `opcache.revalidate_freq` seconds (on some hosts never, with `opcache.validate_timestamps=0`). Right after a deploy the site can therefore run old code, or a mix of old and new files. hoist says so in a muted line after any run that uploaded `.php` files. If the host does not revalidate, reset OPcache from the host's panel or with a small script; a built-in `opcache:reset` task is planned.
+PHP keeps compiled scripts in OPcache and checks the files for changes only every `opcache.revalidate_freq` seconds (on some hosts never, with `opcache.validate_timestamps=0`). Right after a deploy the site can therefore run old code, or a mix of old and new files. hoist says so in a muted line after any run that uploaded `.php` files. If the host does not revalidate, reset OPcache from the host's panel or with a small script; on `ssh` targets the `opcache:reset` task runs the command in `opcache_reset` after the switch.
 
 ### The deploy lock
 
@@ -238,7 +238,7 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
 | 1 | Transfer, connection or auth failure, or another run holds the deploy lock. The server is unchanged or was restored. For `backup`: the snapshot is incomplete. |
 | 2 | Config, git range, missing marker or missing confirmation. |
 | 3 | Drift found by push or rollback, a verify mismatch, or a file that `hoist doctor` found exposed. Nothing changed. |
-| 4 | The server is inconsistent: a failed run could not put every file back. See the listed files and the backup. |
+| 4 | The server is inconsistent: a failed run could not put every file back, or an `after_switch` task failed after the files went live. See the listed files, tasks and the backup. |
 | 130 | Aborted by the user. |
 
 ## Configuration
@@ -310,7 +310,7 @@ Unknown keys are an error, so typos do not pass silently.
 
 `protocol = "ssh"` needs an account with shell access; an SFTP-only account fails with a hint to use `sftp`. It reads `~/.ssh/config` and your SSH agent (see [SFTP and SSH logins](#sftp-and-ssh-logins)).
 
-With the default `strategy` such a target deploys release folders: every push uploads a new folder below `releases/`, links `shared/` paths into it and switches the `current` symlink at once. **This version reads and checks the configuration below, but does not deploy release folders or run tasks yet**: a release target, or a target with `[targets.<name>.tasks]`, stops with exit 2. `strategy = "filephase"` uploads in place over `ssh` today.
+With the default `strategy` such a target deploys release folders: every push uploads a new folder below `releases/`, links `shared/` paths into it and switches the `current` symlink at once. `strategy = "filephase"` uploads in place over `ssh` instead and runs the same `before_switch`/`after_switch` tasks around the swap.
 
 ```toml
 [targets.production]
@@ -342,12 +342,32 @@ where = "local"
 | `docroot` | — | A fixed web folder (`~/public_html`) that hoist replaces once with a link to `current/<public_dir>`. Must lie outside `remote_root`. |
 | `transfer` | `auto` | `auto`, `tar` (stream a tar.gz) or `rsync` (needs key or agent logins, not `password`). |
 | `php`, `composer` | `php`, `composer` | How tasks call PHP and Composer on the server. |
-| `opcache_reset` | — | A command that resets PHP-FPM's OPcache (`php -r` does not). Without it, `opcache:reset` needs `url`. |
+| `opcache_reset` | — | A command that resets PHP-FPM's OPcache (`php -r` does not). `opcache:reset` needs it; a reset through `url` is planned. |
 | `[targets.<name>.build]` | — | `tasks` run locally in a clean checkout of HEAD; `cache` folders survive between builds; `include` patterns add gitignored build output; `env` holds literals or secret references. |
 | `[targets.<name>.tasks]` | — | Task names for `before_switch`, `after_switch` and `after_rollback`. |
 | `[tasks.<name>]` (top level) | — | `run` (shell command), `where` (`remote` or `local`; build tasks must be `local`), `timeout` (`10m`), `on_failure` (`fail`, or `warn` in after hooks only), `destructive` (changes data, e.g. a migration). |
 
-Built-in tasks: `composer:install` (also in `build`), `laravel:migrate` (destructive), `laravel:optimize`, `laravel:cache:clear`, `laravel:storage:link`, `laravel:queue:restart`, `opcache:reset`, `doctor` (needs `url`). Names with `:` are reserved for them.
+Built-in tasks: `composer:install` (also in `build`), `laravel:migrate` (destructive), `laravel:optimize`, `laravel:cache:clear`, `laravel:storage:link`, `laravel:queue:restart`, `opcache:reset`, `doctor` (needs `url`). Names with `:` are reserved for them. Without `after_rollback`, a rollback runs the cache tasks of `after_switch` (`laravel:optimize`, `laravel:cache:clear`, `opcache:reset`).
+
+#### What a release push does
+
+`hoist push` compares the committed HEAD with the checksums of the live release (`.hoist/releases/<id>.sha256`), so the plan lists what the new release changes, deletes included; the release always holds the whole tree, there is nothing to select. After you confirm:
+
+1. `build` tasks run locally in a clean checkout of HEAD (`git archive`) in the user cache folder; `cache` folders and Composer/npm caches survive between builds (`--no-cache` starts without them). `env` secret references are resolved only now and masked in all output.
+2. The live release is copied on the server (`cp -a --reflink=auto`) and only changed files are sent as a tar.gz; the first release, or a failed copy, gets everything.
+3. `shared` paths are linked in; a missing shared folder is created from the release's copy, a missing shared file stops the push before anything is uploaded (create it with `hoist edit .env --from .env.example`, planned).
+4. `before_switch` tasks run in the new release folder. A failure removes the release: the server is unchanged (exit 1).
+5. `current` is switched atomically, the release recorded as active and the deploy marker written.
+6. `after_switch` tasks run. A failed task stops the remaining ones, the release stays live and nothing rolls back (exit 4); `hoist rollback` switches back.
+7. Releases beyond `keep_releases` are removed.
+
+`-u` adds the working tree on top of HEAD; such a release gets a `-wip` id and the marker lists the uncommitted files. The next push over it asks first (exit 3 without a terminal unless `--force`). Explicit paths make a partial release: the live release plus those files from the working tree, without a build. Files edited on the server since their release block the push like drift; `--force` replaces them. A folder at `current` (a site deployed in place) stops with exit 2: point the web server at a new folder, or keep `strategy = "filephase"`. `--dry-run` and `--since` do not apply; `--plan`/`--apply` work and refuse a plan when the live release or the release settings changed.
+
+`hoist rollback` reads the server, so it works without a local backup: without an argument it switches back to the release before the live one, with a release id to that release. It restores the marker and runs `after_rollback`.
+
+Task output shows as a spinner with the last lines; plain output prints `==> [1/3] name` and the lines indented. Full logs (mode 0600) go to `tasks/<hook>.log` in the run's backup folder. `--json` gains `release`, `previous_release`, `tasks` and `pruned`.
+
+`status`, `verify`, `edit`, `browse`, `ls`, `backup`, `restore`, `clean`, `mark` and `doctor` do not handle release targets yet and stop with exit 2.
 
 ### Passwords
 
@@ -397,7 +417,7 @@ Target names: the slugged `name` (or `default`), `config-N` for unnamed array en
 - `NO_COLOR` (even empty) removes colors but keeps bold/reverse. `HOIST_COLOR_SCHEME=light|dark` overrides detection. `HOIST_ASCII=1` forces ASCII symbols.
 - `hoist status --json` adds `lock` (owner, operation, acquired and expiry time) while another run holds the deploy lock.
 - `hoist status --porcelain` prints `KIND<TAB>PATH` (renames: `R<TAB>OLD<TAB>NEW`; skipped files: `!<TAB>PATH<TAB>REASON`, such as `symbolic link`).
-- `--json` on `status`, `push`, `verify`, `rollback`, `backup`, `restore` and `doctor` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `locked`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; their entries and those in `files` and `deletes` carry `"include": true`), `include_check` (`mode`: `manifest`, `compare` or `off`, `unchanged`, `folders_listed`, `tampered`), `includes_written`, `case_clashes`, `risky_left_out` (risky files left out on LIVE) and `removed_dirs` (empty folders removed after include deletes); uploads that are risky carry `risky` (the pattern); a delete that belongs to a case-only rename carries `case_of` (the new path); verify adds `result` (`match`, `mismatch`), `checked`, `problems`, `extra` and `overlay` (files holding what the marker records as uploaded uncommitted). restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`; doctor prints `url`, `result` (`ok`, `exposed`, `error`), `exit_code`, `checks` (`path`, `url`, `status`, `result`: `protected`, `exposed` or `unclear`, `note`) and `unchecked`. New fields may appear; existing ones keep their names and meaning within a schema version.
+- `--json` on `status`, `push`, `verify`, `rollback`, `backup`, `restore` and `doctor` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `task-failed`, `drift`, `nothing`, `locked`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; their entries and those in `files` and `deletes` carry `"include": true`), `include_check` (`mode`: `manifest`, `compare` or `off`, `unchanged`, `folders_listed`, `tampered`), `includes_written`, `case_clashes`, `risky_left_out` (risky files left out on LIVE) `removed_dirs` (empty folders removed after include deletes), and on release targets `release`, `previous_release`, `tasks` (`name`, `hook`, `status`: `done`, `failed`, `warned` or `skipped`, `exit_code`, `took_ms`, `error`, `tail` with secrets masked, `destructive`) and `pruned`; filephase runs with tasks add `tasks` too; uploads that are risky carry `risky` (the pattern); a delete that belongs to a case-only rename carries `case_of` (the new path); verify adds `result` (`match`, `mismatch`), `checked`, `problems`, `extra` and `overlay` (files holding what the marker records as uploaded uncommitted). restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`; doctor prints `url`, `result` (`ok`, `exposed`, `error`), `exit_code`, `checks` (`path`, `url`, `status`, `result`: `protected`, `exposed` or `unclear`, `note`) and `unchecked`. New fields may appear; existing ones keep their names and meaning within a schema version.
 
 ## CI
 

@@ -1,6 +1,6 @@
 # 035. Release targets: layout, configuration and metadata
 
-**Status:** Accepted (configuration and metadata; the releases strategy and tasks follow)
+**Status:** Accepted (configuration and metadata; the strategy is ADR 039, tasks ADR 037, builds ADR 038)
 
 ## Context
 
@@ -27,7 +27,7 @@ Hosts with SSH access allow what FTP cannot: build a complete new version next t
 - Release-only keys, rejected on other targets: `shared` (relative, outside `.hoist/`, no overlaps, trailing `/` for folders), `keep_releases` (default 5, at least 1), `docroot` (owner decision: a fixed web folder outside `remote_root` that hoist later converts once into a link to the web root), `transfer` (`auto`, `tar`, `rsync`; rsync refused with a password), `[targets.X.build]` (`tasks`, `cache`, `include`, `env` with literals or secret references).
 - `ssh`-only keys: `php`, `composer`, `opcache_reset`, `[targets.X.tasks]` (`before_switch`, `after_switch`, `after_rollback`).
 - Top-level `[tasks.<name>]`: `run`, `where` (`remote` default, `local`), `timeout` (Go duration, default 10m), `on_failure` (`fail` default, `warn` only in after hooks), `destructive`. Names with `:` are reserved for built-ins (`config.Builtins`). Build tasks must run locally. A hook may not name a task twice or an unknown one. `opcache:reset` needs `opcache_reset` or `url` (owner decision: otherwise a single-use script in the web root fetched through `url`); `doctor` needs `url`.
-- Until the releases strategy and the task runner exist, a target that resolves to releases, or that has `[targets.X.tasks]`, stops every command with exit 2 ("not implemented yet") instead of deploying without them.
+- Until the releases strategy and the task runner existed, release targets and targets with tasks stopped with exit 2. ADR 039 and 040 replace that stop; commands that do not handle the layout yet still refuse release targets.
 
 ### Metadata
 

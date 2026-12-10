@@ -44,6 +44,10 @@ _Avoid_: token, ticket
 Running a saved plan with `--apply <plan id>`: exactly the plan, refused (exit 2 or 3) if the files, the server or the deploy marker differ from when it was saved.
 _Avoid_: execute, replay
 
+**Approval**:
+What lets one checked run change the server, once: a person confirming in a terminal, `--yes` on a staging or dev target, or a saved plan that still matches. Every change to a server, including removing leftovers and creating folders, needs one.
+_Avoid_: confirmation token, permission
+
 **Include pattern**:
 A target pattern that deploys files the ignore file excludes, such as built assets or `vendor/`; git has no history for them, so ranges leave them out unless the push compares them with the server (`--with-includes`).
 _Avoid_: whitelist, force-add

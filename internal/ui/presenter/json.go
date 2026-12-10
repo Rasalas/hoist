@@ -146,6 +146,17 @@ type jsonPlan struct {
 	IncludeChanges int `json:"include_changes,omitempty"`
 	// IncludeCheck says how include files were compared; absent when they were not.
 	IncludeCheck *jsonIncludeCheck `json:"include_check,omitempty"`
+	// Lock is the deploy lock another run holds (status, and runs that were locked out).
+	Lock *jsonLock `json:"lock,omitempty"`
+}
+
+// jsonLock is a deploy lock without its token.
+type jsonLock struct {
+	Owner      meta.LockOwner `json:"owner"`
+	Operation  string         `json:"operation"`
+	Target     string         `json:"target,omitempty"`
+	AcquiredAt time.Time      `json:"acquired_at"`
+	ExpiresAt  time.Time      `json:"expires_at"`
 }
 
 func planJSON(p app.PlanReport) jsonPlan {
@@ -153,6 +164,9 @@ func planJSON(p app.PlanReport) jsonPlan {
 		Uploads: filesJSON(p.Uploads), Deletes: filesJSON(p.Deletes), Skipped: []jsonSkip{}, Includes: filesJSON(p.Includes), IncludeChanges: p.IncludeChanges}
 	for _, s := range p.Skipped {
 		out.Skipped = append(out.Skipped, jsonSkip{s.Path, s.Reason})
+	}
+	if l := p.Lock; l != nil {
+		out.Lock = &jsonLock{Owner: l.Owner, Operation: l.Operation, Target: l.Target, AcquiredAt: l.AcquiredAt, ExpiresAt: l.ExpiresAt}
 	}
 	if ic := p.IncludeCheck; ic != nil {
 		out.IncludeCheck = &jsonIncludeCheck{Mode: ic.Mode, Unchanged: ic.Unchanged, Listed: ic.Listed, Tampered: orEmpty(ic.Tampered), Ignored: ic.Damaged}

@@ -79,7 +79,8 @@ Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that c
   - A file the manifest records is trusted only if its folder's listing (taken when something else in the folder changed) still shows the recorded size and time; otherwise its content is compared. If the server copy differs from what hoist uploaded, the push stops with drift (exit 3) like any other file.
   - Include files hoist uploaded that are gone locally become delete candidates (removed with `--delete`). Server files hoist did not upload are never proposed for deletion.
   - The first push without a manifest compares include files with the server's files once (sizes, then content; `--fast`: sizes only) and writes the manifest. If the server already has them all, hoist only writes the manifest.
-  - `--no-includes` leaves include files out. `--with-includes` and `include_with_ranges` from earlier versions are accepted and change nothing.
+  - `push --all` treats include files the same way: it compares them with the manifest (or with the server's files when there is none yet) and records them. With `--no-includes` it uploads them like other files without the comparison, and still records them.
+  - `--no-includes` leaves include files out of range pushes. `--with-includes` and `include_with_ranges` from earlier versions are accepted and change nothing.
   - Include files are backed up like everything else, and leaving them out does not make a push partial.
   - The target's own `ignore` patterns still win over `include`.
 - **Symbolic links**, sockets and other non-regular files are never uploaded; the plan lists them as skipped with the reason (`symbolic link`), and `--json` and `--porcelain` include them.

@@ -137,6 +137,9 @@ func (pl *planned) build() error {
 		if err != nil {
 			return Usage(err)
 		}
+		for i, it := range p.Uploads {
+			p.Uploads[i].Include = m.Included(it.Local)
+		}
 		pl.plan, pl.mode = p, modeAll
 		pl.countDirty()
 		return nil
@@ -223,23 +226,38 @@ type IncludeCheck struct {
 }
 
 // checkIncludes compares include files with the server on range pushes,
-// which git alone would leave out (ADR 029). With the server's include
+// which git alone would leave out, and on --all (ADR 029). With the server's include
 // manifest the comparison is local: unchanged folders are skipped, changed
 // files join the run, and recorded files gone locally become delete
 // candidates. Without one, every include file is compared with the server
 // once (sizes, then content unless fast) and the run records the manifest.
 func (pl *planned) checkIncludes(ctx context.Context, c remote.Client) error {
 	pl.includes, pl.includeDeletes, pl.incl = nil, nil, IncludeCheck{}
-	if pl.rng == nil || len(pl.sess.Target.Include) == 0 {
+	all := pl.mode == modeAll
+	if (pl.rng == nil && !all) || len(pl.sess.Target.Include) == 0 {
 		return nil
 	}
 	if pl.noIncludes {
 		pl.incl.Mode = includesOff
 		return nil
 	}
-	files, err := pl.mapper.Includes(pl.localPaths())
-	if err != nil {
-		return err
+	var files []deploy.Item
+	if all {
+		// --all takes its include files out of the plan; the check below puts back what the server needs.
+		var rest []deploy.Item
+		for _, it := range pl.plan.Uploads {
+			if it.Include {
+				files = append(files, it)
+			} else {
+				rest = append(rest, it)
+			}
+		}
+		pl.plan.Uploads = rest
+	} else {
+		var err error
+		if files, err = pl.mapper.Includes(pl.localPaths()); err != nil {
+			return err
+		}
 	}
 	inPlan := map[string]bool{}
 	for _, it := range append(append([]deploy.Item{}, pl.plan.Uploads...), pl.plan.Deletes...) {
@@ -477,7 +495,7 @@ func (pl *planned) complete(uploads int) bool {
 	if pl.mode == modePaths || (len(pl.paths) > 0 && pl.mode != modeAll) {
 		return false
 	}
-	return uploads == len(pl.plan.Uploads)
+	return uploads == fromGit(pl.plan.Uploads)
 }
 
 // localUser prefers the CI's actor over the runner's OS account.

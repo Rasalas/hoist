@@ -384,3 +384,66 @@ func TestApplyRefusesWhenTheIncludeManifestChanged(t *testing.T) {
 		t.Errorf("a refused apply changed app.js to %q", got)
 	}
 }
+
+func TestPushAllRecordsIncludeFiles(t *testing.T) {
+	t.Parallel()
+	dir := includeProject(t)
+	mem := remotetest.NewMem(includeServer())
+	lc := &listCounter{Client: mem}
+	fakeServerClient(t, lc)
+	doc := pushJSON(t, dir, 0, "--yes", "--all")
+	if doc.Result != "complete" || !doc.MarkerSet || !doc.IncludesW || doc.IncludeCheck == nil || doc.IncludeCheck.Mode != "compare" {
+		t.Fatalf("first --all: %+v", doc)
+	}
+	if got := includePaths(doc); got != "A dist/new.js,M dist/app.js,M dist/eq.js" {
+		t.Errorf("includes = %v", got)
+	}
+	for _, f := range doc.Files {
+		if strings.HasPrefix(f.Path, "dist/") != f.Include {
+			t.Errorf("%s: include = %v", f.Path, f.Include)
+		}
+	}
+	if m := readIncludes(t, mem); len(m.Files) != 5 {
+		t.Errorf("manifest %v", m.Files)
+	}
+
+	// With the manifest, --all compares include files like a range push.
+	lc.reset()
+	doc = pushJSON(t, dir, 0, "--yes", "--all")
+	_, reads := lc.reset()
+	if doc.Result != "nothing" || doc.IncludeCheck == nil || doc.IncludeCheck.Mode != "manifest" || doc.IncludeCheck.Unchanged != 5 {
+		t.Errorf("second --all: %+v", doc)
+	}
+	for _, r := range reads {
+		if strings.Contains(r, "dist/") {
+			t.Errorf("downloaded %s although the manifest records it", r)
+		}
+	}
+
+	if err := os.Remove(filepath.Join(dir, "dist/new.js")); err != nil {
+		t.Fatal(err)
+	}
+	doc = pushJSON(t, dir, 0, "--yes", "--all", "--delete")
+	if len(doc.Deletes) != 1 || !doc.Deletes[0].Include || doc.Result != "complete" || !doc.MarkerSet {
+		t.Errorf("--all --delete: %+v", doc)
+	}
+	if _, ok := readIncludes(t, mem).Files["dist/new.js"]; ok {
+		t.Error("the manifest still records the deleted file")
+	}
+}
+
+func TestPushAllNoIncludesUploadsAndRecordsIncludeFiles(t *testing.T) {
+	t.Parallel()
+	dir := includeProject(t)
+	mem := fakeServer(t, includeServer())
+	doc := pushJSON(t, dir, 0, "--yes", "--all", "--no-includes")
+	if doc.Result != "complete" || !doc.MarkerSet || doc.IncludeCheck == nil || doc.IncludeCheck.Mode != "off" {
+		t.Fatalf("--all --no-includes: %+v", doc)
+	}
+	if got := mustGet(t, mem, "/www/dist/app.js"); got != "new build" {
+		t.Errorf("--all still uploads include files, app.js = %q", got)
+	}
+	if m := readIncludes(t, mem); len(m.Files) != 5 {
+		t.Errorf("manifest %v", m.Files)
+	}
+}

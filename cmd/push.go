@@ -40,12 +40,13 @@ that plan and refuses if anything changed since. Remote deletes only happen
 when armed (d in the list, or --delete).
 
 Files deployed through include patterns (vendor/, dist/) are not in git. A
-range push compares them with the include manifest that hoist keeps on the
+range push or --all compares them with the include manifest that hoist keeps on the
 server (.hoist/includes.json): unchanged folders are skipped without listing
 them, changed files join the run, and files hoist uploaded that are gone
 locally become delete candidates. Without a manifest yet, push compares them
 with the server's files once (sizes, then content unless --fast) and records
-the manifest. --no-includes leaves include files out.
+the manifest. --no-includes leaves include files out of range pushes; --all
+then uploads them without the comparison.
 
 Risky files (database dumps, .env files, archives, logs, keys, tests/; see
 README) are marked in the plan. On LIVE targets they start deselected: r in

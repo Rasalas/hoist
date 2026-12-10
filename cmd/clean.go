@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
@@ -161,10 +162,7 @@ func (c *cli) runClean(cmd *cobra.Command, args []string, o *cleanOptions) error
 	if o.plan {
 		return saveCleanPlan(scr, run, named)
 	}
-	switch {
-	case yes:
-		req.Confirm = deploy.ConfirmYes
-	case c.ui.interactive:
+	review := func(req deploy.Request) (deploy.Request, error) {
 		res, err := tui.RunReview(tui.ReviewInput{Theme: term.T, Verb: "Remove", Target: t.Name, Env: envLabel(t), Plan: plan, Armed: true,
 			Ask: func(_, d int, _ int64) string {
 				return fmt.Sprintf("Remove %d leftover %s on %s?", d, plural(d, "file"), t.Name)
@@ -172,7 +170,7 @@ func (c *cli) runClean(cmd *cobra.Command, args []string, o *cleanOptions) error
 			Diff: func(bool, int) string { return "" }}, term.Width, term.Height())
 		fmt.Fprintln(term.W)
 		if err != nil {
-			return err
+			return req, err
 		}
 		req.Leftovers = []string{}
 		for i, on := range res.Deletes {
@@ -180,22 +178,15 @@ func (c *cli) runClean(cmd *cobra.Command, args []string, o *cleanOptions) error
 				req.Leftovers = append(req.Leftovers, found[i].Path)
 			}
 		}
-		req.Confirm = deploy.ConfirmInteractive
-	case c.ui.stdinTTY:
-		ok, err := c.rt.YesNo("Remove them?", false)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return silentExit(exitAbort)
-		}
-		req.Confirm = deploy.ConfirmInteractive
+		return req, nil
 	}
-	a, err := deploy.Authorize(run.prep, req)
-	if errors.Is(err, deploy.ErrUnconfirmed) || errors.Is(err, deploy.ErrYesOnLive) {
+	a, err := app.Confirm(run.prep, req, yes, c.interactor(review), noReport{}, "Remove them?")
+	switch {
+	case errors.Is(err, app.ErrDeclined):
+		return silentExit(exitAbort)
+	case errors.Is(err, deploy.ErrUnconfirmed) || errors.Is(err, deploy.ErrYesOnLive):
 		return refuseUnconfirmed("clean", t.IsLive(), yes)
-	}
-	if err != nil {
+	case err != nil:
 		return failure(err)
 	}
 	return cleanRun(ctx, scr, a, len(a.Leftovers()))

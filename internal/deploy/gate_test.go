@@ -29,6 +29,7 @@ func all(p *Prepared, c ConfirmKind) Request {
 }
 
 func TestExecuteNeedsAnApproval(t *testing.T) {
+	t.Parallel()
 	f, p := gateFixture(t, false, map[string]string{"www/a.php": "A1", "www/old.php": "O"})
 	if out := Execute(context.Background(), Approval{}, nil); !errors.Is(out.Err, ErrNotApproved) || out.State != Unchanged {
 		t.Fatalf("zero approval: %+v", out)
@@ -69,6 +70,7 @@ func TestExecuteNeedsAnApproval(t *testing.T) {
 }
 
 func TestAuthorizeRejectsForeignItems(t *testing.T) {
+	t.Parallel()
 	f, p := gateFixture(t, false, map[string]string{"www/a.php": "A1", "www/old.php": "O"})
 	other := p.Uploads()[0]
 	other.Local = filepath.Join(f.local, "elsewhere.php")
@@ -85,6 +87,7 @@ func TestAuthorizeRejectsForeignItems(t *testing.T) {
 }
 
 func TestDeletesNeedArming(t *testing.T) {
+	t.Parallel()
 	f, p := gateFixture(t, false, map[string]string{"www/a.php": "A1", "www/old.php": "O"})
 	req := all(p, ConfirmYes)
 	req.Armed = false
@@ -104,6 +107,7 @@ func TestDeletesNeedArming(t *testing.T) {
 }
 
 func TestDriftBlocksUnlessForced(t *testing.T) {
+	t.Parallel()
 	_, p := gateFixture(t, false, map[string]string{"www/a.php": "hotfix", "www/old.php": "O"})
 	var drift *DriftError
 	if _, err := Authorize(p, all(p, ConfirmYes)); !errors.As(err, &drift) || len(drift.States) != 1 || drift.States[0].Item.Rel != "a.php" {
@@ -122,6 +126,7 @@ func TestDriftBlocksUnlessForced(t *testing.T) {
 }
 
 func TestLiveConfirmation(t *testing.T) {
+	t.Parallel()
 	server := map[string]string{"www/a.php": "A1", "www/old.php": "O"}
 	_, p := gateFixture(t, true, server)
 	if _, err := Authorize(p, all(p, ConfirmNone)); !errors.Is(err, ErrUnconfirmed) {
@@ -179,6 +184,7 @@ func TestLiveConfirmation(t *testing.T) {
 // Two server files that differ only in letter case must not share a backup
 // copy on a case-insensitive disk (ADR 025).
 func TestCaseCollidingBackupsRollBack(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t, map[string]string{"one.php": "new upper", "two.php": "new lower"},
 		map[string]string{"www/Foo.php": "old upper", "www/foo.php": "old lower"})
 	upper, lower := f.up("one.php", gitdiff.Modified), f.up("two.php", gitdiff.Modified)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/term"
@@ -183,54 +184,38 @@ func (f *flow) confirm(command string) (deploy.Approval, error) {
 	c, t := f.scr.c, f.o.sess.target
 	f.prepare()
 	f.scr.print(view.PlanCard(term.T, f.card(), term.Width))
-	leftovers := len(f.o.prep.Leftovers())
 	f.rep.Leftovers = append(f.rep.Leftovers, f.o.prep.Leftovers()...)
-	if c.ui.interactive && !f.yes && c.jsonW == nil {
-		res, err := tui.RunReview(tui.ReviewInput{Theme: term.T, Verb: f.verb, Target: t.Name, Env: envLabel(t), Plan: f.card(),
-			Armed: f.armed, Force: f.force, Leftovers: leftovers, Clean: f.clean, Ask: f.question, Extra: f.extra,
-			Diff: func(del bool, i int) string {
-				if del {
-					return f.o.itemDiff(f.o.deletes()[i])
-				}
-				return f.o.itemDiff(f.o.uploads()[i])
-			}}, term.Width, term.Height())
-		fmt.Fprintln(term.W)
-		if err != nil {
-			return deploy.Approval{}, err
-		}
-		ups, dels := f.selection(res.Files, res.Deletes)
-		req := f.request(ups, dels, res.Clean)
-		req.Armed, req.Confirm = true, deploy.ConfirmInteractive // the list shows deletes selected only once armed
-		a, err := deploy.Authorize(f.o.prep, req)
-		return a, f.gateErr(err)
-	}
 	ups, dels := f.selection(nil, nil)
-	req := f.request(ups, dels, f.clean)
-	if _, err := f.check(req); err != nil {
-		return deploy.Approval{}, err
-	}
-	if leftovers > 0 && !f.clean {
-		f.scr.notice(fmt.Sprintf("%d temp %s from an interrupted run", leftovers, plural(leftovers, "file")),
-			view.Muted("left in place; pass --clean or run hoist clean to remove them"))
-	}
+	a, err := app.Confirm(f.o.prep, f.request(ups, dels, f.clean), f.yes, c.interactor(f.review), f, f.question(len(ups), len(dels), 0))
 	switch {
-	case f.yes:
-		req.Confirm = deploy.ConfirmYes
-	case c.ui.stdinTTY && c.jsonW == nil:
-		ok, err := c.rt.YesNo(f.question(len(ups), len(dels), 0), false)
-		if err != nil {
-			return deploy.Approval{}, err
-		}
-		if !ok {
-			return deploy.Approval{}, tui.ErrCancelled
-		}
-		req.Confirm = deploy.ConfirmInteractive
-	}
-	a, err := deploy.Authorize(f.o.prep, req)
-	if errors.Is(err, deploy.ErrUnconfirmed) || errors.Is(err, deploy.ErrYesOnLive) {
-		return deploy.Approval{}, refuseUnconfirmed(command, t.IsLive(), f.yes)
+	case errors.Is(err, app.ErrDeclined):
+		return a, tui.ErrCancelled
+	case errors.Is(err, deploy.ErrUnconfirmed) || errors.Is(err, deploy.ErrYesOnLive):
+		return a, refuseUnconfirmed(command, t.IsLive(), f.yes)
 	}
 	return a, f.gateErr(err)
+}
+
+// review is the inline review of the plan: the person picks files, arms
+// deletes and confirms with the primary button.
+func (f *flow) review(deploy.Request) (deploy.Request, error) {
+	t := f.o.sess.target
+	res, err := tui.RunReview(tui.ReviewInput{Theme: term.T, Verb: f.verb, Target: t.Name, Env: envLabel(t), Plan: f.card(),
+		Armed: f.armed, Force: f.force, Leftovers: len(f.o.prep.Leftovers()), Clean: f.clean, Ask: f.question, Extra: f.extra,
+		Diff: func(del bool, i int) string {
+			if del {
+				return f.o.itemDiff(f.o.deletes()[i])
+			}
+			return f.o.itemDiff(f.o.uploads()[i])
+		}}, term.Width, term.Height())
+	fmt.Fprintln(term.W)
+	if err != nil {
+		return deploy.Request{}, err
+	}
+	ups, dels := f.selection(res.Files, res.Deletes)
+	req := f.request(ups, dels, res.Clean)
+	req.Armed = true // the list shows deletes selected only once armed
+	return req, nil
 }
 
 // check runs the gate's checks without a confirmation and reports drift.
@@ -264,7 +249,7 @@ func (f *flow) gateErr(err error) error {
 
 // confirmable refuses before connecting when nobody can confirm the run.
 func (c *cli) confirmable(command string, live, yes, plan bool) error {
-	if plan || c.ui.interactive || c.ui.stdinTTY {
+	if plan || c.asks() {
 		return nil
 	}
 	kind := deploy.ConfirmNone

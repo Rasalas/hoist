@@ -1,0 +1,23 @@
+[7m [0m[1;7mhoist[0m[7m [0m [1mpush[0m   [2macme-shop · production[0m
+
+┃ [7m [0m[1;7mLIVE[0m[7m [0m  [1mproduction[0m  [2mftps://deploy@acme-shop.invalid:21/httpdocs  ·  .hoist/config.toml[0m
+┃ ✓ [2msigned in with Keychain[0m[2m · [0m[2mFTPS[0m[2m · [0m[2mdeployed 3f9c2a1 · 2026-12-08 09:14 UTC by alex from main[0m
+
+┃ [1mPlan[0m  [2m3f9c2a1..8e41b07 · 1 commit · 1 file · 47.1 KB[0m
+┃
+┃ [1m~[0m [2m[0mcomposer.lock                                +4  −31
+┃
+┃ [1m−[0m [2mvendor/acme/legacy-pay/src/[0mClient.php   [2m17.8 KB[0m
+┃ [1m−[0m [2mvendor/acme/legacy-pay/src/[0mGateway.php   [2m7.1 KB[0m
+┃ [1m−[0m [2mvendor/acme/legacy-pay/[0mcomposer.json      [2m912 B[0m
+┃
+┃ [2m3 include files that hoist uploaded are gone locally[0m
+┃ [2mthe deletes leave 2 folders empty, removed with them: vendor/acme/legacy-pay/src/, vendor/acme/legacy-pay/[0m
+
+  [1mUpload 1 file and delete 3 to production?[0m  [2mLIVE · 47.1 KB[0m
+  [7m [0m[1;7m› Upload[0m[7m [0m     Cancel 
+
+┃ [1mDone · 1 uploaded (47.1 KB) · 3 deleted · 2 empty folders removed in 1.2s[0m
+┃ ✓ [2mdeploy marker updated[0m
+┃ [2mbackup 20261210T091500Z-production · undo with hoist rollback 20261210T091500Z-production[0m
+

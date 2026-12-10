@@ -10,6 +10,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/rasalas/hoist/internal/meta"
@@ -52,6 +54,9 @@ type Job struct {
 	// Mkdirs are folders to create in phase 2; Inspection.NewDirs lists
 	// every missing level so a rollback removes them again.
 	Mkdirs []string
+	// PruneDirs are folders the include deletes leave empty, deepest first;
+	// they are removed after the deletes and recorded in the manifest.
+	PruneDirs []string
 	// Includes is the include manifest before the run (nil without one) and
 	// IncludesRaw its bytes; Identical are uploads the server already had.
 	// The run updates the manifest for the files it touches (ADR 029).
@@ -101,6 +106,8 @@ type Outcome struct {
 	MarkerChanged bool
 	// Includes is the include manifest the run wrote, nil when it left it alone.
 	Includes *meta.Includes
+	// RemovedDirs are the empty folders the run removed after the deletes.
+	RemovedDirs []string
 }
 
 // Live reports whether the run changed live files.
@@ -123,6 +130,7 @@ type runner struct {
 
 	includesRemoved bool // the old include manifest was removed in phase 2
 	warnings        []string
+	pruned          []string // Job.PruneDirs that were removed
 }
 
 func (r *runner) emit(stage Stage, i int, status Status, bytes int64, err error, took time.Duration) {
@@ -153,7 +161,7 @@ func execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Out
 		r.results = append(r.results, Result{Item: it, Status: Queued})
 	}
 	out := r.run()
-	out.Results, out.Took = r.results, time.Since(start)
+	out.Results, out.Took, out.RemovedDirs = r.results, time.Since(start), r.pruned
 	out.Warnings = append(out.Warnings, r.warnings...)
 	if job.Manifest != nil {
 		job.Manifest.State = map[OutcomeState]string{Complete: StateDeployed, MarkerFailed: StateDeployed, Unchanged: StateUnchanged,
@@ -163,6 +171,7 @@ func execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Out
 			job.Manifest.WrittenMarker = job.Marker
 		}
 		r.fillNewSums()
+		job.Manifest.RemovedDirs = r.pruned
 		if err := SaveManifest(job.BackupDir, job.Manifest); err != nil {
 			out.Warnings = append(out.Warnings, "could not update the backup manifest: "+err.Error())
 		}
@@ -300,6 +309,7 @@ func (r *runner) run() Outcome {
 		applied = append(applied, i)
 		r.emit(StageDelete, i, Done, 0, nil, time.Since(t0))
 	}
+	r.pruneDirs()
 
 	if r.touchesIncludes() {
 		if next, changed := r.newIncludes(); changed {
@@ -324,6 +334,30 @@ func (r *runner) run() Outcome {
 	}
 	out.State = Complete
 	return out
+}
+
+// pruneDirs removes the folders the deletes left empty. One that is not
+// empty after all stays, with a warning, and so do the folders above it.
+func (r *runner) pruneDirs() {
+	var kept []string
+	for _, d := range r.job.PruneDirs {
+		if slices.ContainsFunc(kept, func(k string) bool { return strings.HasPrefix(k, d+"/") }) {
+			continue
+		}
+		r.between()
+		err := r.c.RemoveDir(r.live, d)
+		if err != nil && remote.IsConnLost(err) && r.reconnect() == nil {
+			if err = r.c.RemoveDir(r.live, d); errors.Is(err, fs.ErrNotExist) {
+				err = nil // removed before the connection dropped
+			}
+		}
+		if err != nil {
+			kept = append(kept, d)
+			r.warn("the folder %s was not removed: %v", d, err)
+			continue
+		}
+		r.pruned = append(r.pruned, d)
+	}
 }
 
 func (r *runner) between() {

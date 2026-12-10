@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -116,6 +117,20 @@ func Prepare(ctx context.Context, c remote.Client, spec Spec, progress func(done
 		p.Discard()
 		return nil, err
 	}
+	if len(spec.Mkdirs) > 0 {
+		// Folders a rollback recreates; the backup records the missing ones.
+		dirs, err := InspectDirs(ctx, c, spec.Mkdirs)
+		if err != nil {
+			p.Discard()
+			return nil, err
+		}
+		for _, d := range dirs.NewDirs {
+			if !slices.Contains(in.NewDirs, d) {
+				in.NewDirs = append(in.NewDirs, d)
+			}
+		}
+		sort.Strings(in.NewDirs) // parents first
+	}
 	p.insp = in
 	for _, it := range spec.Uploads {
 		if st, _ := in.State(it.Remote); st.Same {
@@ -202,6 +217,12 @@ func (p *Prepared) LeftoverEntries() []remote.Entry { return p.leftovers }
 
 // Leftovers are temp files of interrupted runs next to the items (or found by hoist clean).
 func (p *Prepared) Leftovers() []string { return p.insp.Leftovers }
+
+// EmptiedDirs are the folders running ups and dels would leave empty and
+// remove, deepest first (see Inspection.EmptiedDirs).
+func (p *Prepared) EmptiedDirs(ups, dels []Item) []string {
+	return p.insp.EmptiedDirs(p.spec.RemoteRoot, ups, dels, nil, p.spec.Mkdirs)
+}
 
 // NewDirs are the folders the run creates, parents first.
 func (p *Prepared) NewDirs() []string { return p.insp.NewDirs }
@@ -332,6 +353,8 @@ type Checked struct {
 	Leftovers        []string // removed first; empty unless Clean
 	Forced           []State  // drift that --force overrides
 	RiskyLeftOut     []Item   // risky uploads dropped on LIVE without AllowRisky
+	// PruneDirs are the folders the include deletes leave empty, deepest first.
+	PruneDirs []string
 }
 
 // Check applies the rules that do not depend on confirmation: every item
@@ -389,6 +412,7 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 		}
 		ch.Forced = drift
 	}
+	ch.PruneDirs = p.insp.EmptiedDirs(p.spec.RemoteRoot, ch.Uploads, ch.Deletes, ch.Leftovers, p.spec.Mkdirs)
 	return ch, nil
 }
 
@@ -458,6 +482,14 @@ func (a Approval) RiskyLeftOut() []Item {
 		return nil
 	}
 	return a.s.ch.RiskyLeftOut
+}
+
+// PruneDirs are the empty folders the approval removes after the deletes.
+func (a Approval) PruneDirs() []string {
+	if a.s == nil {
+		return nil
+	}
+	return a.s.ch.PruneDirs
 }
 
 // Selection is what the approval runs.
@@ -537,10 +569,10 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 
 	s, ch := p.spec, a.s.ch
 	j := &Job{RemoteRoot: s.RemoteRoot, Uploads: ch.Uploads, Deletes: ch.Deletes, Temp: s.Temp, Inspection: p.insp,
-		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs, approved: true,
+		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs, PruneDirs: ch.PruneDirs, approved: true,
 		Includes: s.Includes, IncludesRaw: s.IncludesRaw, Identical: p.identical, Between: s.Between, RetryDelays: s.RetryDelays}
 	if a.s.metaOnly {
-		j.RemoveDirs, j.Mkdirs, j.Leftovers = nil, nil, nil
+		j.RemoveDirs, j.Mkdirs, j.Leftovers, j.PruneDirs = nil, nil, nil, nil
 		out := p.strategy.Execute(ctx, p.c, j, on)
 		p.Discard()
 		return out

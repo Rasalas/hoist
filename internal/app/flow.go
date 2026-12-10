@@ -287,6 +287,10 @@ func (f *flow) outcome(out deploy.Outcome) {
 		r.Error = out.Err.Error()
 	}
 	r.IncludesWritten = out.Includes != nil
+	r.RemovedDirs = nil
+	for _, d := range out.RemovedDirs {
+		r.RemovedDirs = append(r.RemovedDirs, f.o.relDir(d))
+	}
 	if out.Marker != nil && out.State == deploy.Complete {
 		r.MarkerWritten = true
 		r.Written, _ = meta.ParseMarker(out.Marker)
@@ -316,6 +320,9 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 	}
 	if sum.Deleted > 0 {
 		counts = append(counts, fmt.Sprintf("%d deleted", sum.Deleted))
+	}
+	if n := len(out.RemovedDirs); n > 0 {
+		counts = append(counts, fmt.Sprintf("%d empty %s removed", n, plural(n, "folder")))
 	}
 	if f.done != "" {
 		counts = append(counts, f.done)

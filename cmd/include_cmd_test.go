@@ -447,3 +447,50 @@ func TestPushAllNoIncludesUploadsAndRecordsIncludeFiles(t *testing.T) {
 		t.Errorf("manifest %v", m.Files)
 	}
 }
+
+func TestIncludeDeletesRemoveFoldersTheyLeaveEmpty(t *testing.T) {
+	t.Parallel()
+	dir := includeProject(t)
+	write(t, dir, "dist/pkg/a/one.js", "1")
+	write(t, dir, "dist/pkg/two.js", "2")
+	write(t, dir, "dist/lib/other.js", "o")
+	mem := fakeServer(t, includeServer())
+	pushJSON(t, dir, 0, "--yes")
+	if err := mem.Upload(context.Background(), strings.NewReader("theirs"), "/www/dist/lib/foreign.js"); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"dist/pkg", "dist/lib/deep.js", "dist/lib/other.js"} {
+		if err := os.RemoveAll(filepath.Join(dir, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, errOut, code := run(t, dir, "push", "--delete", "--plan")
+	if code != 0 || !strings.Contains(out+errOut, "the deletes leave 2 folders empty, removed with them: dist/pkg/a/, dist/pkg/") {
+		t.Fatalf("the plan should name the folders: %d\n%s\n%s", code, out, errOut)
+	}
+	var doc struct {
+		includeDoc
+		RemovedDirs []string `json:"removed_dirs"`
+	}
+	out, errOut, code = run(t, dir, "push", "--json", "--yes", "--delete")
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 0 {
+		t.Fatalf("%d %v\n%s\n%s", code, err, out, errOut)
+	}
+	if strings.Join(doc.RemovedDirs, ",") != "dist/pkg/a,dist/pkg" || len(doc.Deletes) != 4 {
+		t.Errorf("removed_dirs = %v, deletes = %+v", doc.RemovedDirs, doc.Deletes)
+	}
+	if mem.Dirs["/www/dist/pkg"] || mem.Dirs["/www/dist/pkg/a"] {
+		t.Error("the emptied package folders should be gone")
+	}
+	if !mem.Dirs["/www/dist/lib"] || mustGet(t, mem, "/www/dist/lib/foreign.js") != "theirs" {
+		t.Error("a folder with a file hoist did not upload must stay")
+	}
+
+	out, errOut, code = run(t, dir, "rollback", "--yes")
+	if code != 0 || !strings.Contains(out, "recreates the folder dist/pkg/a/") {
+		t.Fatalf("rollback: %d\n%s\n%s", code, out, errOut)
+	}
+	if mustGet(t, mem, "/www/dist/pkg/a/one.js") != "1" || mustGet(t, mem, "/www/dist/pkg/two.js") != "2" {
+		t.Errorf("rollback should restore the package: %v", mem.Paths())
+	}
+}

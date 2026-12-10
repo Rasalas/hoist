@@ -65,6 +65,8 @@ type Manifest struct {
 	RolledBackBy string          `json:"rolled_back_by,omitempty"`
 	Entries      []ManifestEntry `json:"entries"`
 	CreatedDirs  []string        `json:"created_dirs,omitempty"`
+	// RemovedDirs are empty folders the run removed after its deletes, deepest first.
+	RemovedDirs []string `json:"removed_dirs,omitempty"`
 	// WroteMarker is set when the run wrote (or removed) deployed.json;
 	// WrittenMarker is what it wrote.
 	WroteMarker   bool            `json:"wrote_marker"`
@@ -223,6 +225,7 @@ type RollbackPlan struct {
 	Marker       []byte // previous deployed.json; nil with RemoveMarker set
 	RemoveMarker bool
 	RemoveDirs   []string // folders the deploy created, deepest first
+	Mkdirs       []string // folders the deploy removed, parents first
 }
 
 // planRollback turns a manifest into the operations that restore the server
@@ -271,6 +274,9 @@ func planRollback(m *Manifest, dir string) (RollbackPlan, error) {
 	}
 	for i := len(m.CreatedDirs) - 1; i >= 0; i-- {
 		rp.RemoveDirs = append(rp.RemoveDirs, m.CreatedDirs[i])
+	}
+	for i := len(m.RemovedDirs) - 1; i >= 0; i-- {
+		rp.Mkdirs = append(rp.Mkdirs, m.RemovedDirs[i])
 	}
 	sortItems(rp.Uploads)
 	sortItems(rp.Deletes)

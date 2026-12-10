@@ -95,6 +95,14 @@ func (o *op) relBackup() string {
 }
 
 // discard drops the backup unless a run changed the server.
+// relDir is a remote folder relative to the remote root, as plans show paths.
+func (o *op) relDir(d string) string {
+	if rel, ok := remote.Rel(o.sess.Target.RemoteRoot, d); ok {
+		return rel
+	}
+	return d
+}
+
 func (o *op) discard() {
 	if o.prep != nil {
 		o.prep.Discard()

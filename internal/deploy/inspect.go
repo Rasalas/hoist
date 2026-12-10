@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/rasalas/hoist/internal/casefold"
@@ -280,4 +281,76 @@ func InspectDirs(ctx context.Context, c remote.Client, dirs []string) (*Inspecti
 		}
 	}
 	return in, nil
+}
+
+// EmptiedDirs are the folders a run leaves empty, deepest first: below the
+// remote root, above an include delete, and listing only include deletes,
+// leftovers in gone and folders that are emptied too. A folder that an
+// upload or a new folder lands in is kept.
+func (in *Inspection) EmptiedDirs(root string, ups, dels []Item, gone, mkdirs []string) []string {
+	root = path.Clean(root)
+	above := func(p string, each func(d string)) {
+		for d := path.Dir(p); d != root && d != "." && d != "/" && d != ""; d = path.Dir(d) {
+			each(d)
+		}
+	}
+	removed, cand, keep := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, it := range dels {
+		if it.Include {
+			removed[it.Remote] = true
+			above(it.Remote, func(d string) { cand[d] = true })
+		}
+	}
+	if len(cand) == 0 {
+		return nil
+	}
+	for _, g := range gone {
+		removed[g] = true
+	}
+	for _, it := range ups {
+		above(it.Remote, func(d string) { keep[d] = true })
+	}
+	for _, d := range mkdirs {
+		keep[path.Clean(d)] = true
+		above(d, func(d string) { keep[d] = true })
+	}
+	order := make([]string, 0, len(cand))
+	for d := range cand {
+		order = append(order, d)
+	}
+	sort.Slice(order, func(i, j int) bool {
+		di, dj := strings.Count(order[i], "/"), strings.Count(order[j], "/")
+		if di != dj {
+			return di > dj
+		}
+		return order[i] < order[j]
+	})
+	emptied := map[string]bool{}
+	var out []string
+	for _, d := range order {
+		entries, listed := in.listed[d]
+		rel := d
+		if root != "." && root != "" {
+			rel = strings.TrimPrefix(strings.TrimPrefix(d, root), "/")
+		}
+		if !listed || keep[d] || meta.IsReserved(rel) {
+			continue
+		}
+		ok := true
+		for _, e := range entries {
+			if e.Name == "." || e.Name == ".." {
+				continue
+			}
+			p := path.Join(d, e.Name)
+			if (e.IsDir && !emptied[p]) || (!e.IsDir && !removed[p]) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			emptied[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
 }

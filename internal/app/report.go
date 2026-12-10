@@ -81,6 +81,8 @@ type RunReport struct {
 	Verify          *VerifyReport
 	// RiskyLeftOut are risky uploads left out on LIVE (ADR 033).
 	RiskyLeftOut []string
+	// RemovedDirs are empty folders the run removed after include deletes, below the remote root.
+	RemovedDirs []string
 }
 
 // VerifyReport is the result of hoist verify (and the check of hoist mark).

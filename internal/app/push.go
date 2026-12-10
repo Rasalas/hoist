@@ -358,6 +358,9 @@ func planNotes(pl *planned, o *op) []Note {
 	}
 	notes = append(notes, includeNotes(pl)...)
 	if o != nil && o.prep != nil {
+		if dirs := o.prep.EmptiedDirs(o.uploads(), o.deletes()); len(dirs) > 0 {
+			notes = append(notes, muted(emptiedNote(o, dirs)))
+		}
 		for _, c := range o.prep.CaseClashes() {
 			notes = append(notes, warnNote(caseClash(c)))
 		}
@@ -371,6 +374,20 @@ func planNotes(pl *planned, o *op) []Note {
 		notes = append(notes, muted("skipped "+s.Path+" ("+s.Reason+")"))
 	}
 	return notes
+}
+
+// emptiedNote names the folders the include deletes leave empty.
+func emptiedNote(o *op, dirs []string) string {
+	var names []string
+	for i, d := range dirs {
+		if i == 3 {
+			names = append(names, fmt.Sprintf("and %d more", len(dirs)-3))
+			break
+		}
+		names = append(names, o.relDir(d)+"/")
+	}
+	n := len(dirs)
+	return fmt.Sprintf("the deletes leave %d %s empty, removed with them: %s", n, plural(n, "folder"), strings.Join(names, ", "))
 }
 
 // riskyNotes count the risky uploads; off says they are left out (LIVE).

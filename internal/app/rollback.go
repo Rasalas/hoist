@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/rasalas/hoist/internal/config"
@@ -148,7 +149,7 @@ func (a *App) rollbackOp(ctx context.Context, s *Session, c remote.Client, force
 	if pm, err := meta.ParseMarker(rp.Marker); err == nil {
 		o.spec.Commit = pm.Commit
 	}
-	o.spec.RemoveDirs = rp.RemoveDirs
+	o.spec.RemoveDirs, o.spec.Mkdirs = rp.RemoveDirs, rp.Mkdirs
 	if rp.Marker != nil || rp.RemoveMarker {
 		o.spec.Marker = func(deploy.MarkerInput) ([]byte, bool) { return rp.Marker, rp.RemoveMarker }
 	}
@@ -243,6 +244,13 @@ func (a *App) rollbackRun(ctx context.Context, s *Session, ro RollbackOptions, m
 			f.plan.Notes = append(f.plan.Notes, muted("keeps the folder "+d+": it is no longer empty"))
 		}
 	}
+	recreate := 0
+	for _, d := range o.prep.NewDirs() {
+		if slices.Contains(rp.Mkdirs, d) {
+			recreate++
+			f.plan.Notes = append(f.plan.Notes, muted("recreates the folder "+o.relDir(d)+"/ (removed by "+m.ID+")"))
+		}
+	}
 	// run confirms (or saves the plan) and executes; with mark it records
 	// the rollback on m (folder removals are not recorded).
 	run := func(mark bool) error {
@@ -278,6 +286,13 @@ func (a *App) rollbackRun(ctx context.Context, s *Session, ro RollbackOptions, m
 		f.extra, f.done = 1, "deploy marker restored"
 		f.plan.Notes = append(f.plan.Notes, muted(markerChange(current, rp.Marker)))
 		f.ask = func(int, int, int64) string { return "Restore the previous deploy marker on " + t.Name + "?" }
+		return run(true)
+	case len(o.uploads())+len(o.deletes()) == 0 && recreate > 0:
+		f.extra = recreate
+		f.done = fmt.Sprintf("%d %s recreated", recreate, plural(recreate, "folder"))
+		f.ask = func(int, int, int64) string {
+			return fmt.Sprintf("Recreate %d %s on %s?", recreate, plural(recreate, "folder"), t.Name)
+		}
 		return run(true)
 	case len(o.uploads())+len(o.deletes()) == 0:
 		f.plan.Empty = "Nothing to roll back: the server already matches the state before " + m.ID + "."

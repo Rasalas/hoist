@@ -252,6 +252,24 @@ var screens = []struct {
 		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl}))
 	}},
+	{"push-include-deletes", func(p *page) {
+		p.header("push", "acme-shop"+p.sep()+"production")
+		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
+		files := []view.File{{Path: "composer.lock", Sym: view.Modified, Add: 4, Del: 31, Lines: true, Size: 48210}}
+		dels := []view.File{
+			{Path: "vendor/acme/legacy-pay/src/Client.php", Sym: view.Removed, Size: 18230, Include: true},
+			{Path: "vendor/acme/legacy-pay/src/Gateway.php", Sym: view.Removed, Size: 7310, Include: true},
+			{Path: "vendor/acme/legacy-pay/composer.json", Sym: view.Removed, Size: 912, Include: true},
+		}
+		pl := view.Plan{Title: "Plan", Meta: []string{"3f9c2a1..8e41b07", "1 commit", view.Summary(p.th, files)}, Files: files, Deletes: dels,
+			Notes: []view.Part{view.Muted("3 include files that hoist uploaded are gone locally"),
+				view.Muted("the deletes leave 2 folders empty, removed with them: vendor/acme/legacy-pay/src/, vendor/acme/legacy-pay/")}}
+		p.block(view.PlanCard(p.th, pl, p.w))
+		p.model(review(p, ReviewInput{Plan: pl, Armed: true}, "enter"))
+		p.lines = append(p.lines, "")
+		p.message(true, "Done"+p.sep()+"1 uploaded (47.1 KB)"+p.sep()+"3 deleted"+p.sep()+"2 empty folders removed in 1.2s", view.OK(p.th, "deploy marker updated"),
+			view.Muted("backup 20261210T091500Z-production"+p.sep()+"undo with hoist rollback 20261210T091500Z-production"))
+	}},
 	{"push-drift-blocked", func(p *page) {
 		p.header("push", "acme-shop"+p.sep()+"production")
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))

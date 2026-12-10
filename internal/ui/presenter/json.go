@@ -220,6 +220,8 @@ type jsonRun struct {
 	Verify     *jsonVerify   `json:"verify,omitempty"`           // hoist mark: the comparison before writing
 	// RiskyLeftOut are risky uploads left out on LIVE (ADR 033).
 	RiskyLeftOut []string `json:"risky_left_out,omitempty"`
+	// RemovedDirs are empty folders the run removed after include deletes.
+	RemovedDirs []string `json:"removed_dirs,omitempty"`
 }
 
 // jsonPlanRef is the plan block of --plan and --apply output.
@@ -246,7 +248,8 @@ func runJSON(r *app.RunReport) jsonRun {
 	out := jsonRun{jsonPlan: planJSON(r.PlanReport), Result: r.Result, ExitCode: r.ExitCode, Backup: r.Backup, RollsBack: r.RollsBack,
 		Snapshot: r.Snapshot, MarkerSet: r.MarkerWritten, Drift: []jsonDrift{}, Identical: orEmpty(r.Identical), Files: outcomeJSON(r.Files),
 		Leftovers: orEmpty(r.Leftovers), Cleaned: orEmpty(r.Cleaned), Error: r.Error, RestoreErr: r.RestoreErrors, Warnings: orEmpty(r.Warnings),
-		Written: r.Written, PlanID: r.PlanID, Commit: r.Commit, IncludesW: r.IncludesWritten, RiskyLeftOut: r.RiskyLeftOut}
+		Written: r.Written, PlanID: r.PlanID, Commit: r.Commit, IncludesW: r.IncludesWritten, RiskyLeftOut: r.RiskyLeftOut,
+		RemovedDirs: r.RemovedDirs}
 	for _, d := range r.Drift {
 		out.Drift = append(out.Drift, jsonDrift{d.Path, d.Reason})
 	}

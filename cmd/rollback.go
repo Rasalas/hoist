@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
@@ -288,6 +290,9 @@ func rollbackRun(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, saved *
 	for _, d := range o.spec.RemoveDirs {
 		if dirs[d] {
 			f.plan.Notes = append(f.plan.Notes, view.Muted("removes the folder "+d+" (created by "+m.ID+")"))
+			if root := absRoot(client, t.RemoteRoot); root == d || strings.HasPrefix(root, strings.TrimSuffix(d, "/")+"/") {
+				f.plan.Notes = append(f.plan.Notes, view.Warn(term.T, "remote_root of "+t.Name+" is "+t.RemoteRoot+"; change it after removing "+d))
+			}
 		} else if m.Kind == deploy.KindMkdir {
 			f.plan.Notes = append(f.plan.Notes, view.Muted("keeps the folder "+d+": it is no longer empty"))
 		}
@@ -379,4 +384,12 @@ func removableDirs(ctx context.Context, c remote.Client, dirs []string) map[stri
 		}
 	}
 	return out
+}
+
+// absRoot resolves a remote root relative to the login folder.
+func absRoot(c remote.Client, root string) string {
+	if !strings.HasPrefix(root, "/") {
+		root = path.Join(remote.Home(c), root)
+	}
+	return path.Clean(root)
 }

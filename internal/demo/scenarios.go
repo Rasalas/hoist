@@ -3,6 +3,7 @@ package demo
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -215,6 +216,13 @@ func initScenario(b *builder) {
 		b.server(p, c)
 	}
 	must(os.MkdirAll(filepath.Join(b.s.Dir, "server", "acme-shop"), 0o755))
+	// The picker shows folder times: the scenario's clock, not the moment of setup.
+	must(filepath.WalkDir(filepath.Join(b.s.Dir, "server"), func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(p, b.clock, b.clock)
+	}))
 }
 
 func browse(b *builder) {

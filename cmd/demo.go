@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"syscall"
+	"time"
 
 	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/demo"
@@ -10,7 +11,8 @@ import (
 
 type demoOptions struct {
 	demo.Options
-	list bool
+	list  bool
+	clock string
 }
 
 func newDemoCmd(c *cli) *cobra.Command {
@@ -35,6 +37,14 @@ Without a scenario, hoist demo lists them.`,
 			if len(args) == 1 && !o.list {
 				o.Scenario = args[0]
 			}
+			if o.clock != "" {
+				at, err := time.Parse(time.RFC3339, o.clock)
+				if err != nil {
+					return usagef("--clock: %v", err)
+				}
+				// The sample history is dated from this clock, so commit ids repeat (make screenshots).
+				c.rt.Now = func() time.Time { return at }
+			}
 			ctx, stop := c.signals()
 			defer stop()
 			// ctrl+c belongs to the commands in the shell; a hangup ends the shell.
@@ -49,6 +59,8 @@ Without a scenario, hoist demo lists them.`,
 	f.BoolVar(&o.Fast, "fast", false, "no simulated latency (recordings, tests)")
 	f.BoolVar(&o.Keep, "keep", false, "keep the demo folder after the shell ends and print its path")
 	f.BoolVar(&o.NoRC, "norc", false, "start the shell without your rc files and with a plain prompt")
+	f.StringVar(&o.clock, "clock", "", "set the sample project up as if it were this time (RFC 3339)")
+	_ = f.MarkHidden("clock")
 	return cmd
 }
 

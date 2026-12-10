@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rasalas/hoist/internal/demo"
 )
@@ -332,5 +333,27 @@ func TestDemoOutputHidesTheLocalAccount(t *testing.T) {
 		if !strings.Contains(all.String(), "by you") {
 			t.Errorf("%s: the person's deploy should read \"by you\":\n%s", name, all.String())
 		}
+	}
+}
+
+// A fixed clock repeats the sample history to the commit id (make screenshots).
+func TestDemoClockRepeatsHistory(t *testing.T) {
+	t.Parallel()
+	sc, _ := demo.Find("push")
+	head := func() string {
+		rt := testRuntime(t)
+		rt.Now = func() time.Time { return time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC) }
+		s, err := demo.Setup(context.Background(), rt, t.TempDir(), sc, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("git", "-C", s.Project(), "rev-parse", "HEAD").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if a, b := head(), head(); a != b {
+		t.Fatalf("HEAD differs with the same clock: %s, %s", a, b)
 	}
 }

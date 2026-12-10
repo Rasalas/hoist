@@ -60,9 +60,6 @@ func inScope(rel string, paths []string) bool {
 
 // Restore puts the server back to a snapshot (hoist restore).
 func (a *App) Restore(ctx context.Context, o RestoreOptions) error {
-	if err := a.notOnReleases("restore"); err != nil {
-		return err
-	}
 	p, err := a.LoadProject()
 	if err != nil {
 		return err
@@ -113,6 +110,9 @@ func (a *App) Restore(ctx context.Context, o RestoreOptions) error {
 		return Usage(err)
 	}
 	for _, rp := range paths {
+		if t.IsReleases() && !inScope(rp, []string{meta.SharedDir}) {
+			return Usagef("%s is not below shared/: hoist restore puts back shared/ on a release target; hoist rollback switches the code back", rp)
+		}
 		if !inScope(rp, m.Paths) {
 			return Usagef("%s is not part of snapshot %s (it covers %s)", rp, m.ID, strings.Join(m.Paths, ", "))
 		}
@@ -133,7 +133,13 @@ func (a *App) Restore(ctx context.Context, o RestoreOptions) error {
 	if err != nil {
 		return Usage(err)
 	}
-	r := &restoreRun{a: a, sess: &Session{Project: p, Target: t, Strategy: strategy}, opts: o, args: args, m: m, dir: store.Path(m.ID), paths: paths}
+	if t.IsReleases() && len(paths) == 0 {
+		if !inScope(meta.SharedDir, m.Paths) {
+			return Usagef("snapshot %s holds no shared/ (it covers %s); code goes back with hoist rollback", m.ID, strings.Join(m.Paths, ", "))
+		}
+		paths = []string{meta.SharedDir}
+	}
+	r := &restoreRun{a: a, sess: fileSession(&Session{Project: p, Target: t, Strategy: strategy}), opts: o, args: args, m: m, dir: store.Path(m.ID), paths: paths}
 	if m.Archive {
 		if r.dir, err = store.Extract(m.ID); err != nil {
 			return Failure(err)
@@ -201,7 +207,7 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool) err
 			}
 		}
 	}
-	cur, raw, err := meta.Store{C: c, Root: t.RemoteRoot}.ReadMarker(ctx)
+	cur, raw, err := meta.Store{C: c, Root: t.MetaRoot()}.ReadMarker(ctx)
 	if err != nil && raw == nil {
 		return err
 	}
@@ -217,6 +223,20 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool) err
 	return run.inspect(ctx, r.a.checkProgress)
 }
 
+// releaseFiles counts the snapshot's files outside shared/ on a release target.
+func (r *restoreRun) releaseFiles() int {
+	if !r.sess.Target.IsReleases() {
+		return 0
+	}
+	n := 0
+	for _, f := range r.m.Files {
+		if !inScope(f.Path, []string{meta.SharedDir}) {
+			n++
+		}
+	}
+	return n
+}
+
 func (r *restoreRun) hasMarker() bool {
 	return len(r.m.Marker) > 0 && string(r.m.Marker) != "null"
 }
@@ -224,6 +244,9 @@ func (r *restoreRun) hasMarker() bool {
 // marker decides what a run does to the deploy marker: only a full
 // restore puts back the snapshot's marker (or removes the current one).
 func (r *restoreRun) marker(in deploy.MarkerInput) ([]byte, bool) {
+	if r.sess.Target.IsReleases() {
+		return nil, false // the marker names the live release, which a restore does not touch
+	}
 	prev := r.o.spec.PrevMarker
 	full := len(r.paths) == 0 && r.m.Full() && len(r.opts.Excludes) == 0 && len(in.Uploads) == len(in.Planned)
 	if !full || sameJSON(prev, r.m.Marker) {
@@ -243,6 +266,9 @@ func (r *restoreRun) marker(in deploy.MarkerInput) ([]byte, bool) {
 }
 
 func (r *restoreRun) markerNote() string {
+	if r.sess.Target.IsReleases() {
+		return "restores shared/ only; the deploy marker and the live release stay as they are"
+	}
 	if len(r.paths) > 0 || !r.m.Full() || len(r.opts.Excludes) > 0 {
 		return "partial restore: the deploy marker stays as it is"
 	}
@@ -312,6 +338,10 @@ func (r *restoreRun) run(ctx context.Context, saved *SavedPlan) error {
 	}
 	if !r.m.Complete {
 		f.plan.Notes = append(f.plan.Notes, warnNote("snapshot "+r.m.ID+" is incomplete: files that failed to copy are not restored"))
+	}
+	if n := r.releaseFiles(); n > 0 {
+		f.plan.Notes = append(f.plan.Notes, muted(fmt.Sprintf("%d %s of release %s in the snapshot %s not restored; hoist rollback %s switches the code back",
+			n, plural(n, "file"), r.m.Release, plural(n, "is", "are"), r.m.Release)))
 	}
 	if saved != nil {
 		return saved.apply(ctx, f)

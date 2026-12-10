@@ -240,3 +240,59 @@ func lastBackup(t *testing.T, dir string) string {
 	}
 	return es[len(es)-1].Name()
 }
+
+func TestReleaseBackupAndRestoreShared(t *testing.T) {
+	t.Parallel()
+	dir, mem, _, id := liveReleaseProject(t, "shared = [\".env\", \"storage/\"]\n",
+		map[string]string{"/www/shared/.env": "K=v\n", "/www/shared/storage/app/a.txt": "a"})
+	out, errOut, code := run(t, dir, "backup", "--json")
+	if code != 0 {
+		t.Fatalf("backup %d\n%s\n%s", code, out, errOut)
+	}
+	var doc struct {
+		Snapshot struct {
+			ID, Release string
+			Paths       []string
+			Files       int
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	s := doc.Snapshot
+	if s.Release != id || strings.Join(s.Paths, ",") != "shared" || s.Files != 2 {
+		t.Fatalf("snapshot %+v", s)
+	}
+	// The server's shared data changes; restore puts it back, without touching the release or the marker.
+	marker := mustGet(t, mem.Mem, "/www/.hoist/deployed.json")
+	mem.Put("/www/shared/.env", "K=broken\n")
+	mem.Put("/www/shared/storage/app/b.txt", "new")
+	out, errOut, code = run(t, dir, "restore", s.ID, "--delete", "--yes")
+	if code != 0 {
+		t.Fatalf("restore %d\n%s\n%s", code, out, errOut)
+	}
+	if got := mustGet(t, mem.Mem, "/www/shared/.env"); got != "K=v\n" {
+		t.Errorf(".env = %q", got)
+	}
+	if _, ok := mem.Get("/www/shared/storage/app/b.txt"); ok {
+		t.Error("b.txt was not deleted")
+	}
+	if mustGet(t, mem.Mem, "/www/.hoist/deployed.json") != marker || currentRelease(t, mem) != id {
+		t.Error("restore changed the marker or the live release")
+	}
+	if _, errOut, code := run(t, dir, "restore", s.ID, "index.php", "--yes"); code != exitUsage || !strings.Contains(errOut, "hoist rollback") {
+		t.Errorf("restore of a release path: %d %s", code, errOut)
+	}
+	// --with-release copies the release too; restore still leaves it alone.
+	out, errOut, code = run(t, dir, "backup", "--with-release", "--json")
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 0 {
+		t.Fatalf("%v %d\n%s\n%s", err, code, out, errOut)
+	}
+	if strings.Join(doc.Snapshot.Paths, ",") != "shared,releases/"+id || doc.Snapshot.Files != 3 {
+		t.Errorf("with release: %+v", doc.Snapshot)
+	}
+	out, _, code = run(t, dir, "restore", doc.Snapshot.ID, "--dry-run")
+	if code != 0 || !strings.Contains(out, "hoist rollback "+id) {
+		t.Errorf("dry run %d\n%s", code, out)
+	}
+}

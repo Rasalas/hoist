@@ -37,13 +37,19 @@ as caches. Files are copied over --jobs connections in parallel.
 
 If files fail to copy, the snapshot is kept, marked incomplete, and hoist exits
 with 1. Snapshots contain the server's secrets (.env, config files): the folder
-is readable by your user only and has a .gitignore that ignores everything.`,
+is readable by your user only and has a .gitignore that ignores everything.
+
+On a release target the snapshot holds shared/ (the data that outlives
+releases), the deploy marker and the id of the live release; releases
+themselves stay on the server and hoist rollback switches between them.
+--with-release copies the live release's folder too.`,
 		Example: `  hoist backup
   hoist backup --exclude /wp-content/cache/ --exclude '*.log'
   hoist backup wp-content/uploads --jobs 8
   hoist backup --archive --to ~/Backups/example
   hoist backup --list
-  hoist backup --prune --keep 5`,
+  hoist backup --prune --keep 5
+  hoist backup --with-release`,
 		RunE: func(cmd *cobra.Command, args []string) error { return c.runBackup(cmd, args, o) },
 	}
 	f := cmd.Flags()
@@ -52,6 +58,7 @@ is readable by your user only and has a .gitignore that ignores everything.`,
 	f.BoolVar(&o.Full, "full", false, "download every file instead of reusing unchanged ones from the previous snapshot")
 	f.IntVarP(&o.Jobs, "jobs", "j", 4, "parallel connections")
 	f.BoolVar(&o.Archive, "archive", false, "store the snapshot as <id>.tar.gz")
+	f.BoolVar(&o.WithRelease, "with-release", false, "release targets: copy the live release folder as well as shared/")
 	f.BoolVar(&o.List, "list", false, "list snapshots instead of taking one")
 	f.BoolVar(&o.Prune, "prune", false, "remove old snapshots of the target (with --keep)")
 	f.IntVar(&o.Keep, "keep", 0, "with --prune: complete snapshots to keep")

@@ -364,12 +364,14 @@ type jsonSnapshot struct {
 	Marker     any       `json:"marker"`
 	Errors     []string  `json:"errors"`
 	Skipped    []string  `json:"skipped_symlinks"`
+	// Release is the live release of a release target at snapshot time.
+	Release string `json:"release,omitempty"`
 }
 
 func snapshotJSON(s snapshot.Store, m *snapshot.Manifest) jsonSnapshot {
 	j := jsonSnapshot{ID: m.ID, Target: m.Target, RemoteRoot: m.RemoteRoot, CreatedAt: m.CreatedAt, Complete: m.Complete, Archive: m.Archive,
 		Path: s.Path(m.ID), Files: len(m.Files), Bytes: m.Bytes(), Paths: orEmpty(m.Paths), Excludes: orEmpty(m.Excludes), Base: m.Base,
-		Errors: orEmpty(m.Errors), Skipped: orEmpty(m.Skipped)}
+		Errors: orEmpty(m.Errors), Skipped: orEmpty(m.Skipped), Release: m.Release}
 	if m.Archive {
 		j.Path = s.ArchivePath(m.ID)
 	}

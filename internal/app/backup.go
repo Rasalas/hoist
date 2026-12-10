@@ -29,6 +29,8 @@ type BackupOptions struct {
 	Prune     bool
 	Keep      int
 	TrustHost bool
+	// WithRelease adds the live release's folder on a release target.
+	WithRelease bool
 }
 
 // snapshotStore is --to/--from, or .hoist/snapshots.
@@ -74,9 +76,6 @@ func excluder(patterns []string) func(rel string, isDir bool) bool {
 
 // Backup copies the server into a local snapshot (hoist backup).
 func (a *App) Backup(ctx context.Context, o BackupOptions) error {
-	if err := a.notOnReleases("backup"); err != nil {
-		return err
-	}
 	p, err := a.LoadProject()
 	if err != nil {
 		return err
@@ -101,6 +100,9 @@ func (a *App) Backup(ctx context.Context, o BackupOptions) error {
 	paths, err := remoteRels(t.RemoteRoot, o.Paths)
 	if err != nil {
 		return Usage(err)
+	}
+	if o.WithRelease && !t.IsReleases() {
+		return Usagef("--with-release only applies to release targets; target %s deploys in place", t.Name)
 	}
 	b := &backupRun{a: a, sess: s, o: o, store: store, paths: paths}
 	return b.start(ctx)
@@ -135,9 +137,15 @@ func (b *backupRun) run(ctx context.Context, c remote.Client) error {
 	now := b.a.RT.now
 	start := now()
 	t := b.sess.Target
-	_, marker, err := meta.Store{C: c, Root: t.RemoteRoot}.ReadMarker(ctx)
+	_, marker, err := meta.Store{C: c, Root: t.MetaRoot()}.ReadMarker(ctx)
 	if err != nil && marker == nil {
 		return err
+	}
+	release := ""
+	if t.IsReleases() {
+		if b.paths, release, err = b.releasePaths(ctx, c); err != nil {
+			return err
+		}
 	}
 	var base *snapshot.Manifest
 	if !b.o.Full {
@@ -162,7 +170,7 @@ func (b *backupRun) run(ctx context.Context, c remote.Client) error {
 	}
 	b.where = dir
 	b.m = &snapshot.Manifest{ID: id, Target: t.Name, RemoteRoot: t.RemoteRoot, CreatedAt: now().UTC().Truncate(time.Second), HoistVersion: b.a.RT.Version,
-		Paths: b.paths, Excludes: b.o.Excludes, Marker: marker, Skipped: links}
+		Paths: b.paths, Excludes: b.o.Excludes, Marker: marker, Skipped: links, Release: release}
 	for _, e := range errs {
 		b.m.Errors = append(b.m.Errors, e.Error())
 	}
@@ -184,6 +192,32 @@ func (b *backupRun) run(ctx context.Context, c remote.Client) error {
 	}
 	b.took = now().Sub(start)
 	return nil
+}
+
+// releasePaths are what a snapshot of a release target copies: the given
+// paths, else shared/, plus the live release with --with-release.
+func (b *backupRun) releasePaths(ctx context.Context, c remote.Client) ([]string, string, error) {
+	t := b.sess.Target
+	rs, err := liveRelease(ctx, c, t)
+	if err != nil {
+		return nil, "", releaseErr(t, err)
+	}
+	paths := b.paths
+	if len(paths) == 0 {
+		if len(t.Shared) > 0 {
+			paths = append(paths, meta.SharedDir)
+		}
+		if b.o.WithRelease {
+			if rs.Current == "" {
+				return nil, "", Usagef("no release is live on %s; there is no release to copy", t.Name)
+			}
+			paths = append(paths, meta.ReleasesDir+"/"+rs.Current)
+		}
+	}
+	if len(paths) == 0 {
+		return nil, "", Usagef("target %s has no shared paths, so there is nothing outside the releases to copy; --with-release copies the live release", t.Name)
+	}
+	return paths, rs.Current, nil
 }
 
 func (b *backupRun) linked() int {
@@ -247,8 +281,13 @@ func (b *backupRun) finish(ctx context.Context, err error) error {
 		}
 		notes = append(notes, badNote(e))
 	}
-	if n := len(b.m.Skipped); n > 0 {
+	if n := len(b.m.Skipped); n > 0 && b.sess.Target.IsReleases() {
+		notes = append(notes, muted(fmt.Sprintf("%d %s not copied (a release links its shared paths)", n, plural(n, "symlink was", "symlinks were"))))
+	} else if n > 0 {
 		notes = append(notes, warnNote(fmt.Sprintf("%d %s not copied: %s", n, plural(n, "symlink was", "symlinks were"), strings.Join(b.m.Skipped, ", "))))
+	}
+	if r := b.m.Release; r != "" {
+		notes = append(notes, muted("live release "+r))
 	}
 	notes = append(notes, muted("stored in "+a.RelPath(b.where)))
 	if b.m.Complete {
@@ -312,7 +351,8 @@ func (a *App) pruneSnapshots(p *config.Project, s snapshot.Store, keep int) erro
 	}
 	kept, cut := 0, ""
 	for i := len(all) - 1; i >= 0; i-- {
-		if m := all[i]; m.Complete && m.Full() {
+		// Release targets never snapshot the whole remote root; any complete one counts.
+		if m := all[i]; m.Complete && (m.Full() || t.IsReleases()) {
 			if kept++; kept == keep {
 				cut = m.ID
 				break

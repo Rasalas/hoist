@@ -57,6 +57,8 @@ type Manifest struct {
 	Files        []File          `json:"files"`
 	Errors       []string        `json:"errors,omitempty"`
 	Skipped      []string        `json:"skipped,omitempty"` // symlinks, not followed
+	// Release is the live release of a release target at snapshot time.
+	Release string `json:"release,omitempty"`
 
 	// Archive is set for snapshots stored as <id>.tar.gz (not saved).
 	Archive bool `json:"-"`

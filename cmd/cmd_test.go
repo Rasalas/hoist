@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,11 +63,7 @@ func run(t *testing.T, dir string, args ...string) (stdout, stderr string, code 
 	err := rootCmd.Execute()
 	code = 0
 	if err != nil {
-		code = exitFailure
-		var ee *exitError
-		if errors.As(err, &ee) {
-			code = ee.code
-		}
+		code = exitCodeOf(err)
 		errb.WriteString(err.Error())
 	}
 	return out.String(), errb.String(), code

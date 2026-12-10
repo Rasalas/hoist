@@ -120,7 +120,10 @@ func initFromVSCode(cwd, dest string) error {
 		ref := f.Targets[t.Name].Password
 		store := false
 		if runtime.GOOS == "darwin" && ui.stdinTTY {
-			store, _ = prompt.YesNo(fmt.Sprintf("Move the password for %s (%s@%s) from sftp.json into the macOS Keychain?", t.Name, t.User, t.Host), true)
+			var err error
+			if store, err = prompt.YesNo(fmt.Sprintf("Move the password for %s (%s@%s) from sftp.json into the macOS Keychain?", t.Name, t.User, t.Host), true); err != nil {
+				return err
+			}
 		}
 		if !store {
 			term.Warn(fmt.Sprintf("%s: password not stored; hoist will ask for it and offer to save it on first connect", t.Name))

@@ -1,20 +1,28 @@
 // Package prompt asks questions on the controlling terminal without a TUI.
+//
+// Input is read in raw mode so ctrl+c aborts every question at once, even
+// while a caller has turned SIGINT into a context cancellation.
 package prompt
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/secret"
 	"golang.org/x/term"
 )
 
-// ErrNoTTY means there is no terminal to ask on.
-var ErrNoTTY = errors.New("no terminal available for prompting")
+var (
+	// ErrNoTTY means there is no terminal to ask on.
+	ErrNoTTY = errors.New("no terminal available for prompting")
+	// ErrInterrupted means the user pressed ctrl+c (or ctrl+d on an empty line).
+	ErrInterrupted = errors.New("interrupted")
+)
 
 func tty() (*os.File, error) {
 	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
@@ -24,19 +32,98 @@ func tty() (*os.File, error) {
 	return f, nil
 }
 
-// Line asks a question and returns the trimmed answer.
-func Line(question string) (string, error) {
+// ask prints question and reads one line from the terminal in raw mode.
+func ask(question string, echo bool) (string, error) {
 	f, err := tty()
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 	fmt.Fprint(f, question)
-	s, err := bufio.NewReader(f).ReadString('\n')
-	if err != nil {
-		return "", err
+	fd := int(f.Fd())
+	if st, err := term.MakeRaw(fd); err == nil {
+		defer term.Restore(fd, st) //nolint:errcheck // best effort on the way out
 	}
-	return strings.TrimSpace(s), nil
+	return ReadLine(f, f, echo)
+}
+
+// ReadLine reads one line from a terminal in raw mode: enter ends it,
+// backspace and ctrl+u edit it, ctrl+c and ctrl+d (on an empty line) return
+// ErrInterrupted. Without echo nothing is written back (passwords).
+func ReadLine(in io.Reader, out io.Writer, echo bool) (string, error) {
+	var line []byte
+	buf := make([]byte, 1)
+	esc := 0 // 1: after ESC, 2: inside a CSI/SS3 sequence (arrow keys are ignored)
+	for {
+		n, err := in.Read(buf)
+		if n == 0 {
+			if err == nil {
+				continue
+			}
+			if errors.Is(err, io.EOF) && len(line) > 0 {
+				return string(line), nil
+			}
+			fmt.Fprint(out, "\r\n")
+			if errors.Is(err, io.EOF) {
+				return "", ErrInterrupted
+			}
+			return "", err
+		}
+		b := buf[0]
+		switch esc {
+		case 1:
+			esc = 0
+			if b == '[' || b == 'O' {
+				esc = 2
+			}
+			continue
+		case 2:
+			if b >= '@' && b <= '~' {
+				esc = 0
+			}
+			continue
+		}
+		switch {
+		case b == '\r' || b == '\n':
+			fmt.Fprint(out, "\r\n")
+			return string(line), nil
+		case b == 3: // ctrl+c
+			fmt.Fprint(out, "^C\r\n")
+			return "", ErrInterrupted
+		case b == 4: // ctrl+d
+			if len(line) == 0 {
+				fmt.Fprint(out, "\r\n")
+				return "", ErrInterrupted
+			}
+		case b == 127 || b == 8:
+			if len(line) > 0 {
+				_, size := utf8.DecodeLastRune(line)
+				line = line[:len(line)-size]
+				if echo {
+					fmt.Fprint(out, "\b \b")
+				}
+			}
+		case b == 21: // ctrl+u
+			if echo {
+				fmt.Fprint(out, strings.Repeat("\b \b", utf8.RuneCount(line)))
+			}
+			line = line[:0]
+		case b == 27:
+			esc = 1
+		case b < 32:
+		default:
+			line = append(line, b)
+			if echo {
+				_, _ = out.Write(buf)
+			}
+		}
+	}
+}
+
+// Line asks a question and returns the trimmed answer.
+func Line(question string) (string, error) {
+	s, err := ask(question, true)
+	return strings.TrimSpace(s), err
 }
 
 // YesNo asks a y/n question.
@@ -68,21 +155,21 @@ func (Terminal) PromptSecret(req secret.Request, checked []secret.Check, canStor
 	if err != nil {
 		return "", false, err
 	}
-	defer f.Close()
 	for _, c := range checked {
 		fmt.Fprintf(f, "  %s: %s\n", c.Source, c.Status)
 	}
-	fmt.Fprintf(f, "%s: ", req.Label)
-	b, err := term.ReadPassword(int(f.Fd()))
-	fmt.Fprintln(f)
+	f.Close()
+	pw, err := ask(req.Label+": ", false)
 	if err != nil {
 		return "", false, err
 	}
 	store := false
-	if canStore && len(b) > 0 {
-		store, _ = YesNo("Save to macOS Keychain after a successful login?", false)
+	if canStore && pw != "" {
+		if store, err = YesNo("Save to macOS Keychain after a successful login?", false); err != nil {
+			return "", false, err
+		}
 	}
-	return string(b), store, nil
+	return pw, store, nil
 }
 
 // ConfirmHostKey asks whether to trust an unknown SFTP host key.

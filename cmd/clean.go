@@ -101,7 +101,11 @@ func runClean(cmd *cobra.Command, args []string) error {
 		if !ui.stdinTTY {
 			return usagef("refusing to remove files without confirmation; re-run with --yes")
 		}
-		if ok, _ := prompt.YesNo("Remove them?", false); !ok {
+		ok, err := prompt.YesNo("Remove them?", false)
+		if err != nil {
+			return err
+		}
+		if !ok {
 			return silentExit(exitAbort)
 		}
 	}

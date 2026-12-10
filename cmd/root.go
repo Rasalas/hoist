@@ -7,6 +7,8 @@ import (
 
 	"github.com/mattn/go-isatty"
 	"github.com/rasalas/hoist/internal/term"
+	"github.com/rasalas/hoist/internal/ui/prompt"
+	"github.com/rasalas/hoist/internal/ui/tui"
 	"github.com/spf13/cobra"
 )
 
@@ -85,20 +87,39 @@ func failure(err error) error         { return &exitError{code: exitFailure, err
 func silentExit(code int) error       { return &exitError{code: code} }
 func usagef(f string, a ...any) error { return usageErr(fmt.Errorf(f, a...)) }
 
+// aborted reports whether err comes from ctrl+c or esc at a prompt.
+func aborted(err error) bool {
+	return errors.Is(err, prompt.ErrInterrupted) || errors.Is(err, tui.ErrCancelled)
+}
+
+// exitCodeOf maps an error returned by a command to its exit code.
+func exitCodeOf(err error) int {
+	var ee *exitError
+	switch {
+	case err == nil:
+		return exitOK
+	case aborted(err):
+		return exitAbort
+	case errors.As(err, &ee):
+		return ee.code
+	}
+	return exitFailure
+}
+
 // Execute runs the root command.
 func Execute() {
 	err := rootCmd.Execute()
 	if err == nil {
 		return
 	}
-	code := exitFailure
+	code := exitCodeOf(err)
 	var ee *exitError
-	if errors.As(err, &ee) {
-		code = ee.code
-		if ee.err == nil {
-			os.Exit(code)
-		}
+	switch {
+	case aborted(err):
+		fmt.Fprintln(term.E, "Aborted; nothing changed.")
+	case errors.As(err, &ee) && ee.err == nil:
+	default:
+		term.Fail(err.Error())
 	}
-	term.Fail(err.Error())
 	os.Exit(code)
 }

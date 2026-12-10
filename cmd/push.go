@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -331,8 +330,8 @@ func offerCleanup(leftovers []string) bool {
 		return true
 	}
 	if ui.stdinTTY {
-		ok, _ := prompt.YesNo("Remove them before uploading?", false)
-		return ok
+		ok, err := prompt.YesNo("Remove them before uploading?", false)
+		return ok && err == nil
 	}
 	fmt.Fprintln(term.E, "Left in place; pass --clean or run hoist clean to remove them.")
 	return false
@@ -514,13 +513,7 @@ func (r *runReport) done(err error) error {
 	if jsonW == nil {
 		return err
 	}
-	r.ExitCode = exitOK
-	var ee *exitError
-	if errors.As(err, &ee) {
-		r.ExitCode = ee.code
-	} else if err != nil {
-		r.ExitCode = exitFailure
-	}
+	r.ExitCode = exitCodeOf(err)
 	if r.Result == "" && err != nil {
 		r.Result = "error"
 		if r.Error == "" {

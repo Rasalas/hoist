@@ -55,6 +55,8 @@ type planned struct {
 	markerRead bool // the server was asked for its marker
 	// state is the server's .hoist/ folder as read with the marker.
 	state meta.State
+	// live is the release current points at (release targets, once read).
+	live *deploy.ReleaseState
 
 	dirty        []string // uncommitted paths that are not part of the plan
 	dirtyPlanned int      // planned uploads whose working-tree copy differs from HEAD

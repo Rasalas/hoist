@@ -26,9 +26,6 @@ type VerifyOptions struct {
 
 // Verify compares the server with a commit (hoist verify).
 func (a *App) Verify(ctx context.Context, o VerifyOptions) error {
-	if err := a.notOnReleases("verify"); err != nil {
-		return err
-	}
 	ranged := o.Range.Since != "" || o.Range.SinceDate != ""
 	if ranged && o.Ref != "" {
 		return Usagef("--since and --since-date always end at HEAD; --ref does not combine with them")
@@ -100,14 +97,28 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 		blobs = b
 		defer blobs.Close()
 	}
+	t := pl.sess.Target
+	if t.IsReleases() && pl.live == nil {
+		a.emit(Busy{Text: "Reading the live release"})
+		live, err := needLive(ctx, c, t, "verify")
+		a.emit(Idle{})
+		if err != nil {
+			return err
+		}
+		pl.live = live
+	}
 	wants, err := verifyWants(pl, o.Paths, rep.Commit, blobs, rep)
 	if err != nil {
 		return err
 	}
-	checks, err := deploy.Verify(ctx, c, wants, o.Fast, func(done, total int) {
-		a.held.touch() // hoist mark compares under the deploy lock
-		a.emit(Busy{Text: fmt.Sprintf("Comparing with the server  %d of %d", done, total)})
-	})
+	checks, summed, err := a.releaseSums(ctx, c, pl, wants)
+	if !summed && err == nil {
+		checks, err = deploy.Verify(ctx, c, wants, o.Fast, func(done, total int) {
+			a.held.touch() // hoist mark compares under the deploy lock
+			a.emit(Busy{Text: fmt.Sprintf("Comparing with the server  %d of %d", done, total)})
+		})
+	}
+	rep.Fast = rep.Fast && !summed
 	a.emit(Idle{})
 	if err != nil {
 		return Failure(err)
@@ -133,6 +144,9 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 		}
 		m := pl.mapper
 		skip := func(rel string, isDir bool) bool {
+			if t.IsReleases() && inShared(t.Shared, rel) {
+				return true
+			}
 			abs := filepath.Join(m.LocalDir, filepath.FromSlash(rel))
 			if isDir {
 				return m.SkipsDir(abs)
@@ -162,6 +176,18 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 		rep.Result, rep.ExitCode = "mismatch", ExitDrift
 	}
 	return nil
+}
+
+// releaseSums compares a release target's live files with the server's
+// sha256 tool in one command; summed is false elsewhere, or without the tool.
+func (a *App) releaseSums(ctx context.Context, c remote.Client, pl *planned, wants []deploy.Want) (checks []deploy.Check, summed bool, err error) {
+	t := pl.sess.Target
+	if !t.IsReleases() || pl.live == nil || pl.live.Current == "" {
+		return nil, false, nil
+	}
+	a.emit(Busy{Text: fmt.Sprintf("Comparing %d %s by checksum on the server", len(wants), plural(len(wants), "file"))})
+	a.held.touch()
+	return deploy.VerifySums(ctx, c, t.LiveRoot(), meta.ReleasePath(t.MetaRoot(), pl.live.Current), wants)
 }
 
 // recordedOverlay reports whether a file that differs from the commit holds
@@ -225,6 +251,7 @@ func verifyWants(pl *planned, args []string, commit string, blobs *gitdiff.Blobs
 		}
 	}
 
+	items, deletes = withoutShared(m.Target, items), withoutShared(m.Target, deletes)
 	var wants []deploy.Want
 	for _, it := range items {
 		w, err := wantFor(pl, it, commit, blobs)
@@ -300,6 +327,9 @@ func verifyCompare(pl *planned, rep *VerifyReport) []string {
 	}
 	if rep.Scope == "range" {
 		what = append(what, rangeLabel(pl))
+	}
+	if pl.live != nil && pl.live.Current != "" {
+		what = append(what, "release "+pl.live.Current)
 	}
 	if rep.Fast {
 		what = append(what, "sizes only")

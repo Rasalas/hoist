@@ -23,9 +23,6 @@ type MarkOptions struct {
 
 // Mark records a commit as deployed once the server matches it (hoist mark).
 func (a *App) Mark(ctx context.Context, o MarkOptions) error {
-	if err := a.notOnReleases("mark"); err != nil {
-		return err
-	}
 	pl, err := a.newPlanned(Range{}, nil)
 	if err != nil {
 		return err
@@ -96,6 +93,16 @@ func (a *App) Mark(ctx context.Context, o MarkOptions) error {
 		return a.fail(rep, Failure(err))
 	}
 
+	if t.IsReleases() {
+		// The marker of a release target names the live release.
+		a.emit(Busy{Text: "Reading the live release"})
+		live, err := needLive(ctx, c, t, "mark")
+		a.emit(Idle{})
+		if err != nil {
+			return a.fail(rep, err)
+		}
+		pl.live = live
+	}
 	vr := &VerifyReport{Target: t, Ref: ref, Commit: commit, Scope: "all"}
 	if err := a.compare(ctx, c, pl, VerifyOptions{}, vr); err != nil {
 		return a.fail(rep, err)
@@ -113,13 +120,17 @@ func (a *App) Mark(ctx context.Context, o MarkOptions) error {
 		a.emit(Message{Kind: MessageWarn, Title: []string{fmt.Sprintf("--force: %d of %d files do not match %s", len(vr.Problems), vr.Checked, gitdiff.Short(commit))},
 			Notes: []Note{muted("the marker will say \"mark\": \"forced\"; hoist verify lists the differences")}})
 	}
-	if current != nil && current.Commit == commit && matched && saved == nil {
+	release := ""
+	if pl.live != nil {
+		release = pl.live.Current
+	}
+	if current != nil && current.Commit == commit && current.Release == release && matched && saved == nil {
 		a.emit(Message{Kind: MessageOK, Title: []string{"Nothing to do: the deploy marker already names " + gitdiff.Short(commit)}})
 		rep.Result = "nothing"
 		return a.done(rep, nil)
 	}
 
-	run := a.newOp(s, c, deploy.KindMark)
+	run := a.newOp(fileSession(s), c, deploy.KindMark)
 	run.spec.Commit, run.spec.PrevMarker = commit, raw
 	mark := "verified"
 	if !matched {
@@ -131,7 +142,7 @@ func (a *App) Mark(ctx context.Context, o MarkOptions) error {
 	}
 	newMarker := func(backupID string) []byte {
 		m := &meta.Marker{Schema: meta.MarkerSchema, Commit: commit, Branch: branch, DeployedAt: a.RT.now().UTC().Truncate(time.Second),
-			User: a.localUser(), HoistVersion: a.RT.Version, Target: t.Name, Backup: backupID, Mark: mark}
+			User: a.localUser(), HoistVersion: a.RT.Version, Target: t.Name, Backup: backupID, Mark: mark, Release: release}
 		return m.Encode()
 	}
 	run.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) { return newMarker(in.BackupID), false }
@@ -147,6 +158,9 @@ func (a *App) Mark(ctx context.Context, o MarkOptions) error {
 		ask: func(int, int, int64) string {
 			return "Record " + gitdiff.Short(commit) + " as deployed on " + t.Name + "?"
 		}}
+	if release != "" {
+		f.plan.Meta = append(f.plan.Meta, "release "+release)
+	}
 	switch {
 	case saved != nil:
 		return saved.apply(ctx, f)

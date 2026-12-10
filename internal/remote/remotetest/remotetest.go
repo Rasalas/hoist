@@ -84,6 +84,13 @@ func (m *Mem) put(p string, data []byte) {
 	}
 }
 
+// Put writes a file as another program on the server would, creating its folders.
+func (m *Mem) Put(p, content string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.put(m.real(p, true), []byte(content))
+}
+
 // Get returns a file's content and whether it exists.
 func (m *Mem) Get(p string) (string, bool) {
 	m.mu.Lock()

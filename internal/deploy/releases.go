@@ -266,21 +266,35 @@ func checkHot(ctx context.Context, sc remote.ShellClient, root string, rs *Relea
 	if err != nil {
 		return fmt.Errorf("check release %s: %w", rs.Current, err)
 	}
-	sc2 := bufio.NewScanner(&out)
-	for sc2.Scan() {
-		l := sc2.Text()
-		for _, suf := range []string{": FAILED open or read", ": FAILED"} {
-			if p, ok := strings.CutSuffix(l, suf); ok {
-				p = strings.TrimPrefix(p, "./")
-				if _, known := rs.Sums[p]; known {
-					rs.Hot = append(rs.Hot, p)
-				}
-				break
-			}
+	for p := range failedSums(&out) {
+		if _, known := rs.Sums[p]; known {
+			rs.Hot = append(rs.Hot, p)
 		}
 	}
 	sort.Strings(rs.Hot)
 	return nil
+}
+
+// failedSums parses `sha256sum -c --quiet`: each failed path, and whether it
+// could not be read (missing) rather than differing.
+func failedSums(out io.Reader) map[string]bool {
+	failed := map[string]bool{}
+	sc := bufio.NewScanner(out)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		l := sc.Text()
+		escaped := strings.HasPrefix(l, `\`)
+		for _, suf := range []string{": FAILED open or read", ": FAILED"} {
+			if p, ok := strings.CutSuffix(l, suf); ok {
+				if escaped {
+					p = strings.NewReplacer(`\\`, `\`, `\n`, "\n").Replace(p[1:])
+				}
+				failed[strings.TrimPrefix(p, "./")] = suf != ": FAILED"
+				break
+			}
+		}
+	}
+	return failed
 }
 
 // sharedRel reports whether rel lies at or below one of the shared paths,

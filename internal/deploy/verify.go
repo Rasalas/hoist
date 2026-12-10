@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path"
 	"sort"
@@ -163,4 +164,68 @@ func MatchesRecorded(ctx context.Context, c remote.Client, remotePath string, e 
 		return false, err
 	}
 	return n.n == e.Size && hexSum([32]byte(h.Sum(nil))) == e.SHA256, nil
+}
+
+// VerifySums compares wants below base with the server's sha256 tool in one
+// command run in dir (the real folder behind base). ok is false when the
+// server has no such tool; the caller compares the usual way then.
+func VerifySums(ctx context.Context, c remote.Client, base, dir string, wants []Want) (out []Check, ok bool, err error) {
+	sc, isShell := remote.AsShell(c)
+	if !isShell {
+		return nil, false, nil
+	}
+	tools, err := probe(ctx, sc)
+	if err != nil || tools.Sum == "" {
+		return nil, false, err
+	}
+	sums := map[string]string{}
+	var absent []Want
+	for _, w := range wants {
+		if w.Absent {
+			absent = append(absent, w)
+			continue
+		}
+		rel, inBase := remote.Rel(base, w.Remote)
+		if !inBase {
+			return nil, false, nil
+		}
+		data, err := w.Content()
+		if err != nil {
+			return nil, true, err
+		}
+		sums[rel] = SumBytes(data)
+	}
+	var res bytes.Buffer
+	if len(sums) > 0 {
+		if _, err := sc.Exec(ctx, tools.Sum+" -c --quiet", remote.ExecOptions{Dir: dir, Stdin: bytes.NewReader(meta.FormatSums(sums)), Stdout: &res}); err != nil {
+			return nil, true, fmt.Errorf("compare checksums in %s: %w", dir, err)
+		}
+	}
+	failed := failedSums(&res)
+	gone, err := Verify(ctx, c, absent, true, nil)
+	if err != nil {
+		return nil, true, err
+	}
+	byRemote := map[string]Check{}
+	for _, ch := range gone {
+		byRemote[ch.Remote] = ch
+	}
+	for _, w := range wants {
+		if w.Absent {
+			out = append(out, byRemote[w.Remote])
+			continue
+		}
+		rel, _ := remote.Rel(base, w.Remote)
+		ch := Check{Rel: w.Rel, Remote: w.Remote, LocalSize: w.Size, RemoteSize: w.Size, Status: VerifyOK}
+		if missing, bad := failed[rel]; bad {
+			ch.Status, ch.RemoteSize = VerifyDiffers, 0
+			if e, err := c.Stat(ctx, w.Remote); err == nil && !e.IsDir && !missing {
+				ch.RemoteSize = e.Size
+			} else {
+				ch.Status = VerifyMissing
+			}
+		}
+		out = append(out, ch)
+	}
+	return out, true, nil
 }

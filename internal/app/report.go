@@ -47,7 +47,14 @@ type PlanReport struct {
 }
 
 // StatusReport is the result of hoist status.
-type StatusReport struct{ PlanReport }
+type StatusReport struct {
+	PlanReport
+	// Release is the live release of a release target and ReleaseRecord its record.
+	Release       string
+	ReleaseRecord *meta.ReleaseRecord
+	// Tasks are the configured tasks per hook.
+	Tasks map[string][]string
+}
 
 // Drift is a file that changed on the server.
 type Drift struct{ Path, Reason string }

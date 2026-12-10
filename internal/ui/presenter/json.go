@@ -39,7 +39,7 @@ func (j *jsonOut) Emit(e app.Event) {
 func jsonDoc(doc any) any {
 	switch d := doc.(type) {
 	case *app.StatusReport:
-		return planJSON(d.PlanReport)
+		return jsonStatus{jsonPlan: planJSON(d.PlanReport), Release: d.Release, ReleaseRecord: d.ReleaseRecord, Tasks: d.Tasks}
 	case *app.RunReport:
 		return runJSON(d)
 	case *app.VerifyReport:
@@ -162,6 +162,15 @@ type jsonPlan struct {
 	// Overlay are uploads (from git) and deletes (not in git) of paths the
 	// marker records as uploaded uncommitted (ADR 036).
 	Overlay []jsonFile `json:"overlay"`
+}
+
+// jsonStatus is hoist status: the plan, and on release targets the live release.
+type jsonStatus struct {
+	jsonPlan
+	Release       string              `json:"release,omitempty"`
+	ReleaseRecord *meta.ReleaseRecord `json:"release_record,omitempty"`
+	// Tasks are the configured tasks per hook.
+	Tasks map[string][]string `json:"tasks,omitempty"`
 }
 
 // jsonLock is a deploy lock without its token.

@@ -14,9 +14,6 @@ type StatusOptions struct {
 
 // Status lists what changed since the base (hoist status).
 func (a *App) Status(ctx context.Context, o StatusOptions) error {
-	if err := a.notOnReleases("status"); err != nil {
-		return err
-	}
 	pl, err := a.newPlanned(o.Range, o.Paths)
 	if err != nil {
 		return err
@@ -36,20 +33,37 @@ func (a *App) Status(ctx context.Context, o StatusOptions) error {
 	if err := pl.build(); err != nil {
 		return err
 	}
-	if err := pl.addOverlay(); err != nil {
-		return Failure(err)
+	t := pl.sess.Target
+	// A release is rebuilt whole; its uncommitted files are not re-uploaded one by one.
+	if !t.IsReleases() {
+		if err := pl.addOverlay(); err != nil {
+			return Failure(err)
+		}
 	}
 	status := offlineStatus(pl)
 	if connected != nil {
-		status = append(append(connected, markerNotes(pl.marker, pl.markerRead)...), a.foreignLock(pl.state.Lock)...)
+		marker := markerNotes(pl.marker, pl.markerRead)
+		if t.IsReleases() {
+			marker = liveNotes(pl.marker, pl.live)
+		}
+		status = append(append(connected, marker...), a.foreignLock(pl.state.Lock)...)
 	}
 	a.targetCard(pl.sess, status)
-	a.emit(PlanCard{Plan: offlinePlan(pl, false, false, append(planNotes(pl, nil), pl.overlayNotes(false, true)...))})
+	notes := append(planNotes(pl, nil), pl.overlayNotes(false, true)...)
+	if t.IsReleases() && connected != nil {
+		notes = append(notes, muted("a push builds a whole new release from HEAD; these are the changes since the deployed commit"))
+	}
+	notes = append(notes, taskSummary(t)...)
+	a.emit(PlanCard{Plan: offlinePlan(pl, false, false, notes)})
 	rep := pl.report("status")
 	if l := pl.state.Lock; l != nil && !l.Expired(a.RT.now()) {
 		rep.Lock = l
 	}
-	a.emit(Report{Doc: &StatusReport{PlanReport: rep}})
+	sr := &StatusReport{PlanReport: rep, Tasks: hookTasks(t)}
+	if rs := pl.live; rs != nil {
+		sr.Release, sr.ReleaseRecord = rs.Current, rs.Record
+	}
+	a.emit(Report{Doc: sr})
 	return nil
 }
 
@@ -63,5 +77,15 @@ func (a *App) readMarker(ctx context.Context, pl *planned, trust bool) ([]Note, 
 	}
 	defer c.Close()
 	a.emit(Busy{Text: "Reading the deploy marker"})
-	return c.status(), pl.readMarker(ctx, c)
+	if err := pl.readMarker(ctx, c); err != nil {
+		return nil, err
+	}
+	if t := pl.sess.Target; t.IsReleases() {
+		rs, err := liveRelease(ctx, c, t)
+		if err != nil {
+			return nil, releaseErr(t, err)
+		}
+		pl.live = rs
+	}
+	return c.status(), nil
 }

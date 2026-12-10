@@ -1013,7 +1013,8 @@ func (f *flow) releaseResult(ctx context.Context, out deploy.Outcome) {
 // (ADR 040); nil when the target has none for these hooks.
 func (a *App) fileHooks(s *Session, c remote.Client, o *op, before, after, commit, branch string) (*deploy.Hooks, error) {
 	t := s.Target
-	if t.Tasks == nil || deploy.IsWholeRelease(s.Strategy) {
+	// Release targets run their hooks around a switch, never around single files.
+	if t.Tasks == nil || t.IsReleases() || deploy.IsWholeRelease(s.Strategy) {
 		return nil, nil
 	}
 	hooks, err := resolveHooks(t, s.Project.Tasks)

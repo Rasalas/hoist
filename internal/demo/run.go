@@ -110,11 +110,12 @@ func (s *Session) shell(rt *app.Runtime, norc bool) (*exec.Cmd, error) {
 	if err := installSelf(bin); err != nil {
 		return nil, err
 	}
+	// SSH_AUTH_SOCK stays for git in the shell; the demo's dialer never uses an agent.
 	env := []string{}
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(k) {
-		case "SSH_AUTH_SOCK", "PATH", EnvVar, "HOIST_KNOWN_HOSTS", "HOIST_SSH_CONFIG", "HOIST_CACHE_DIR", "PS1", "PROMPT", "ZDOTDIR":
+		case "PATH", EnvVar, "HOIST_KNOWN_HOSTS", "HOIST_SSH_CONFIG", "HOIST_CACHE_DIR", "PS1", "PROMPT", "ZDOTDIR":
 			continue
 		}
 		env = append(env, kv)

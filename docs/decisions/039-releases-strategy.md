@@ -16,7 +16,7 @@ ADR 035 fixed the layout and metadata of release targets. This records how a pus
 - A rollback is server-first: it reads `current`, the records and checksums, so it needs no local backup. It switches to a given release id, else to the release the newest backup replaced, else to the live record's `previous`, else the newest older folder. The marker comes from the backup when it matches, else from the target's record. It runs `after_rollback`.
 - Saved plans record the strategy, the release `current` pointed at, and a digest of `shared`, `keep_releases`, build settings (env names only) and the resolved tasks; `--apply` refuses a plan when any of them changed.
 - While a shell connection builds and runs tasks, the deploy lock renews in the background (ADR 030); SFTP sessions are safe for concurrent requests.
-- `status`, `verify`, `edit`, `browse`, `ls`, `backup`, `restore`, `clean`, `mark` and `doctor` refuse release targets (exit 2) until they understand the layout.
+- `status`, `verify`, `edit`, `browse`, `ls`, `backup`, `restore`, `clean`, `mark` and `doctor` refused release targets (exit 2) until ADR 044 taught them the layout.
 
 ## Consequences
 

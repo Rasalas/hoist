@@ -145,6 +145,14 @@ _Avoid_: document root, public folder
 A file or folder kept in `shared/` on a release target and linked into every release, such as `.env` or `storage/`.
 _Avoid_: persistent file, linked file
 
+**Docroot**:
+A fixed web folder outside the remote root (`~/public_html`) that `hoist docroot` replaces once with a link to the web root of the live release; the old folder is kept next to it as `<docroot>.hoist-old-<id>` (ADR 041).
+_Avoid_: web root (that is inside the release)
+
+**Task run**:
+One task run on its own with `hoist task run`, outside a deploy, through the gate (ADR 043).
+_Avoid_: one-off command, exec
+
 **Task**:
 A command a hook runs: a built-in such as `composer:install`, or one defined under `[tasks.<name>]`, locally or on the server.
 _Avoid_: job, script, step
@@ -178,7 +186,7 @@ Renaming the staged files over their targets, followed by the deletes and the de
 _Avoid_: commit, activate
 
 **Leftover**:
-A temporary or `.bak` file an interrupted run left on the server.
+A temporary or `.bak` file an interrupted run left on the server, or an OPcache reset script (`hoist-opcache-<id>.php`, ADR 042).
 _Avoid_: junk, orphan
 
 **Mark**:

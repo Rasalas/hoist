@@ -297,7 +297,8 @@ Used by `hoist init` (choose `remote_root`), `hoist edit` without a path
 | esc q | cancel (browse: quit) |
 
 Folders first, then files, each sorted by name; sizes right-aligned, dates in
-local time. Results of `n`, `g` and `e` stay above the final line
+local time. Symlinks (release targets: `current`, shared links) end in a muted
+`→ target`. Results of `n`, `g` and `e` stay above the final line
 (`✓ Created /var/www/shop · hoist rollback … removes it while empty`, then
 `Selected /var/www/shop`).
 
@@ -318,6 +319,8 @@ local time. Results of `n`, `g` and `e` stay above the final line
 | status | target, plan (or offline plan) | spinner |
 | backup | target, snapshot card | copying progress |
 | clean | target, leftovers card | confirmation |
+| task run | target, task card (command, destructive warning, timeout), task output, result | confirmation, task spinner |
+| docroot | target, docroot card (link target, kept folder, entries no longer served), result | confirmation |
 | init | questions, target, picker, "Wrote .hoist/config.toml" | picker |
 | browse | target, picker | picker |
 

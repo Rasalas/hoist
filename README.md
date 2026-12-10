@@ -48,14 +48,16 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | `hoist verify [--since REF \| --since-date DATE] [--ref REF] [--extra] [--fast] [--json] [paths...]` | Compare the server with the files of HEAD. |
 | `hoist rollback [backup-id] [--list] [-n] [--yes] [--plan \| --apply ID] [--force] [--json]` | Restore the server from a backup. |
 | `hoist mark [commit] [--yes] [--plan \| --apply ID] [--force] [--json]` | Write the deploy marker for a commit once every file of it matches the server. |
-| `hoist backup [paths...] [--exclude PATTERN]... [--full] [--jobs N] [--archive] [--to DIR] [--list] [--prune --keep N] [--json]` | Copy the server into a local snapshot. |
+| `hoist backup [paths...] [--exclude PATTERN]... [--full] [--jobs N] [--archive] [--to DIR] [--with-release] [--list] [--prune --keep N] [--json]` | Copy the server into a local snapshot. |
 | `hoist restore [snapshot-id] [paths...] [--delete] [--exclude PATTERN]... [--fast] [-n] [--yes] [--plan \| --apply ID] [--from DIR] [--json]` | Put the server back to a snapshot. |
-| `hoist clean [remote-dir] [-n] [--yes] [--plan \| --apply ID]` | Remove temp files that interrupted runs left on the server. |
+| `hoist clean [remote-dir] [-n] [--yes] [--prune] [--plan \| --apply ID]` | Remove temp files that interrupted runs left on the server; `--prune` old releases. |
 | `hoist unlock [--yes]` | Show who holds the deploy lock and remove it. |
 | `hoist doctor [--json]` | Check over HTTP(S) that the site does not serve `.hoist/` or risky files on the server. Needs `url`. |
 | `hoist ls [remote-path]` | List a remote directory (paths are relative to the remote root unless they start with `/`). |
-| `hoist edit [remote-path] [--max-size SIZE] [--yes]` | Edit one server file in your editor; uploads it with a backup after a diff and confirmation. Without a path, pick the file on the server. |
+| `hoist edit [remote-path] [--from FILE] [--max-size SIZE] [--yes]` | Edit one server file in your editor; uploads it with a backup after a diff and confirmation. Without a path, pick the file on the server. |
 | `hoist browse [remote-path]` | Navigate the server: `g` downloads, `e` edits, `n` creates a folder. |
+| `hoist task run <task> [--yes] [--plan \| --apply ID] [--json]` | Run one task on an `ssh` target outside a deploy. |
+| `hoist docroot [--yes] [--plan \| --apply ID]` | Replace a fixed web folder (`docroot`) by a link to the live release, once. |
 | `hoist init [--from-vscode]` | Create `.hoist/config.toml` (asking for the server and letting you pick the remote folder) and add the private files to `.gitignore`. |
 
 Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that connect over SFTP also take `--trust-host-key`.
@@ -142,7 +144,9 @@ Backups are local. A rollback works on the machine that pushed, or in CI only if
 - Right before uploading, hoist downloads the file again. If someone changed it since you opened it, nothing is uploaded (exit 3): hoist shows their change and keeps your edited copy in the temp folder so you can merge it.
 - The upload is backed up like a push (kind `edit` in `hoist rollback --list`), so `hoist rollback` undoes it. The deploy marker does not move.
 - If git tracks the file, a later push of it would report drift. hoist says so and offers to write the new content into your working tree too.
-- Refused: directories, files that do not exist yet, binary files, files below `.hoist/`, and files above `--max-size` (default 5 MiB). hoist edit needs a terminal; there is no `--json` mode.
+- `--from FILE` starts the editor from a local file instead of the server copy, also when the server file does not exist yet: `hoist edit .env --from .env.example` creates a missing shared `.env` on a release target.
+- On a release target, paths of shared files edit `shared/<path>`; files inside a release are refused (push a new release instead).
+- Refused: directories, files that do not exist yet (without `--from`), binary files, files below `.hoist/`, and files above `--max-size` (default 5 MiB). hoist edit needs a terminal; there is no `--json` mode.
 
 VS Code keeps a local history of every file it saves, including the temp copy. To keep server files (passwords in `wp-config.php`, for example) out of it, add this to your user settings:
 
@@ -185,11 +189,11 @@ Killed runs can leave `.hoist-*.tmp` or `.tmp.bak` files behind. `push` notices 
 
 ### PHP OPcache
 
-PHP keeps compiled scripts in OPcache and checks the files for changes only every `opcache.revalidate_freq` seconds (on some hosts never, with `opcache.validate_timestamps=0`). Right after a deploy the site can therefore run old code, or a mix of old and new files. hoist says so in a muted line after any run that uploaded `.php` files. If the host does not revalidate, reset OPcache from the host's panel or with a small script; on `ssh` targets the `opcache:reset` task runs the command in `opcache_reset` after the switch.
+PHP keeps compiled scripts in OPcache and checks the files for changes only every `opcache.revalidate_freq` seconds (on some hosts never, with `opcache.validate_timestamps=0`). Right after a deploy the site can therefore run old code, or a mix of old and new files. hoist says so in a muted line after any run that uploaded `.php` files. If the host does not revalidate, reset OPcache from the host's panel or with a small script; on `ssh` targets the `opcache:reset` task runs the command in `opcache_reset` after the switch. Without that command but with `url`, hoist uploads a single-use script with a random name and token to the web root, requests it once through `url` and removes it right after, also when the request fails.
 
 ### The deploy lock
 
-Runs that change the server hold a lock in `.hoist/lock.json` with your user name, your machine's name, the process id, the command and when it expires. `push` (also `--apply`), `rollback`, `restore`, `mark`, `clean` and new folders take it right after connecting and keep it until they finish; `hoist edit` takes it once the editor has closed. A second run on the same server stops with exit 1 and says who holds the lock, since when and for what (`--json`: `"result": "locked"`); the server is unchanged.
+Runs that change the server hold a lock in `.hoist/lock.json` with your user name, your machine's name, the process id, the command and when it expires. `push` (also `--apply`), `rollback`, `restore`, `mark`, `clean`, `task run`, `docroot` and new folders take it right after connecting and keep it until they finish; `hoist edit` takes it once the editor has closed. A second run on the same server stops with exit 1 and says who holds the lock, since when and for what (`--json`: `"result": "locked"`); the server is unchanged.
 
 - The lock expires 5 minutes after it was last renewed. Runs renew it as they go, including while you look at the review. A lock left by a killed run is taken over by the next run once it has expired, with a warning.
 - `hoist status` and `--plan` show a lock someone else holds; read-only commands (`status`, `verify`, `backup`, `ls`, `browse`) never lock.
@@ -342,7 +346,7 @@ where = "local"
 | `docroot` | — | A fixed web folder (`~/public_html`) that hoist replaces once with a link to `current/<public_dir>`. Must lie outside `remote_root`. |
 | `transfer` | `auto` | `auto`, `tar` (stream a tar.gz) or `rsync` (needs key or agent logins, not `password`). |
 | `php`, `composer` | `php`, `composer` | How tasks call PHP and Composer on the server. |
-| `opcache_reset` | — | A command that resets PHP-FPM's OPcache (`php -r` does not). `opcache:reset` needs it; a reset through `url` is planned. |
+| `opcache_reset` | — | A command that resets PHP-FPM's OPcache (`php -r` does not). Without it `opcache:reset` resets OPcache through `url` with a single-use script; one of the two is required. |
 | `[targets.<name>.build]` | — | `tasks` run locally in a clean checkout of HEAD; `cache` folders survive between builds; `include` patterns add gitignored build output; `env` holds literals or secret references. |
 | `[targets.<name>.tasks]` | — | Task names for `before_switch`, `after_switch` and `after_rollback`. |
 | `[tasks.<name>]` (top level) | — | `run` (shell command), `where` (`remote` or `local`; build tasks must be `local`), `timeout` (`10m`), `on_failure` (`fail`, or `warn` in after hooks only), `destructive` (changes data, e.g. a migration). |
@@ -355,19 +359,31 @@ Built-in tasks: `composer:install` (also in `build`), `laravel:migrate` (destruc
 
 1. `build` tasks run locally in a clean checkout of HEAD (`git archive`) in the user cache folder; `cache` folders and Composer/npm caches survive between builds (`--no-cache` starts without them). `env` secret references are resolved only now and masked in all output.
 2. The live release is copied on the server (`cp -a --reflink=auto`) and only changed files are sent as a tar.gz; the first release, or a failed copy, gets everything.
-3. `shared` paths are linked in; a missing shared folder is created from the release's copy, a missing shared file stops the push before anything is uploaded (create it with `hoist edit .env --from .env.example`, planned).
+3. `shared` paths are linked in; a missing shared folder is created from the release's copy, a missing shared file stops the push before anything is uploaded (create it with `hoist edit .env --from .env.example`).
 4. `before_switch` tasks run in the new release folder. A failure removes the release: the server is unchanged (exit 1).
 5. `current` is switched atomically, the release recorded as active and the deploy marker written.
 6. `after_switch` tasks run. A failed task stops the remaining ones, the release stays live and nothing rolls back (exit 4); `hoist rollback` switches back.
 7. Releases beyond `keep_releases` are removed.
 
-`-u` adds the working tree on top of HEAD; such a release gets a `-wip` id and the marker lists the uncommitted files. The next push over it asks first (exit 3 without a terminal unless `--force`). Explicit paths make a partial release: the live release plus those files from the working tree, without a build. Files edited on the server since their release block the push like drift; `--force` replaces them. A folder at `current` (a site deployed in place) stops with exit 2: point the web server at a new folder, or keep `strategy = "filephase"`. `--dry-run` and `--since` do not apply; `--plan`/`--apply` work and refuse a plan when the live release or the release settings changed.
+`-u` adds the working tree on top of HEAD; such a release gets a `-wip` id and the marker lists the uncommitted files. The next push over it asks first (exit 3 without a terminal unless `--force`). Explicit paths make a partial release: the live release plus those files from the working tree, without a build. Files edited on the server since their release block the push like drift; `--force` replaces them. A folder at `current` (a site deployed in place) stops with exit 2: deploy releases to a new `remote_root` and set `docroot` to the old folder (see below), or keep `strategy = "filephase"`. `--dry-run` and `--since` do not apply; `--plan`/`--apply` work and refuse a plan when the live release or the release settings changed.
 
 `hoist rollback` reads the server, so it works without a local backup: without an argument it switches back to the release before the live one, with a release id to that release. It restores the marker and runs `after_rollback`.
 
 Task output shows as a spinner with the last lines; plain output prints `==> [1/3] name` and the lines indented. Full logs (mode 0600) go to `tasks/<hook>.log` in the run's backup folder. `--json` gains `release`, `previous_release`, `tasks` and `pruned`.
 
-`status`, `verify`, `edit`, `browse`, `ls`, `backup`, `restore`, `clean`, `mark` and `doctor` do not handle release targets yet and stop with exit 2.
+#### Other commands on release targets
+
+- `status` shows the live release, its tasks and the docroot; `verify` checks the live release against the checksums recorded at push time (`sha256sum -c` on the server, no downloads) and skips shared paths; `mark` records the live release in the marker.
+- `edit`, `browse` and `ls` start at the remote root and show where links point; only shared files can be edited. `backup` copies `shared/` and the marker (`--with-release` adds the live release); `restore` writes only below `shared/`.
+- `clean` removes staging folders, temp links, leftovers and kept docroot folders; `--prune` also removes releases beyond `keep_releases`. `doctor` checks the live web root.
+
+#### Docroot
+
+Where the hosting panel serves a fixed folder such as `~/public_html`, set `docroot` and run `hoist docroot` once after the first release is live. The plan shows what the folder holds that the release does not (uploads belong in `shared`). hoist creates a link to `current/<public_dir>` under a temp name, renames the folder to `public_html.hoist-old-<id>` and renames the link into place; for an instant between the two renames the folder is missing. The old folder stays on the server: `hoist rollback <backup id>` puts it back, `hoist clean` removes it when you no longer need it.
+
+#### Running a task
+
+`hoist task run laravel:migrate` runs one task on the server outside a deploy: in the live release on release targets, in the remote root on filephase targets over `ssh`. It takes the deploy lock, shows a plan card (destructive tasks say so), is confirmed like a push (`--yes` on staging and dev, `--plan`/`--apply` on LIVE without a terminal), streams the output and logs it, secrets masked, to `.hoist/logs/`. A failed task exits with 4; what it changed stays.
 
 ### Passwords
 

@@ -13,7 +13,7 @@ Release targets (ADR 035) need commands around the upload: Composer and npm befo
 - `SSHExecutor` sends one command line, `sh -s`, and the script on stdin: exports, `cd`, then `exec sh -c '<command>' </dev/null 2>&1`. Variables and secrets never appear in `ps`. `LocalExecutor` runs `sh -c` in its own process group, killed (TERM, then KILL after 5s) when the context ends.
 - A `Redactor` masks every secret value hoist resolved (longest first, `********`) in live output, result tails, JSON and logs.
 - Use cases emit `TaskStart`, `TaskOutput` and `TaskEnd`; the presenter shows a spinner with the last five lines inline, one line per finished task (a failure keeps its last 30 lines in scrollback), and `==> [i/n] name` with indented lines in plain output. Full logs go to `tasks/<hook>.log` (0600) in the run's backup folder.
-- `doctor` runs inside hoist (ADR 033's checks against `url`). `opcache:reset` runs `opcache_reset` on the server; the HTTP fallback through `url` is left for later, so config validation requires `opcache_reset` for it.
+- `doctor` runs inside hoist (ADR 033's checks against `url`). `opcache:reset` runs `opcache_reset` on the server, or without it a single-use script through `url` (ADR 042); config validation requires one of them.
 - Without `after_rollback`, a rollback runs the non-destructive cache tasks of `after_switch`.
 
 ## Consequences

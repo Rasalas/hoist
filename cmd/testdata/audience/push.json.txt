@@ -1,0 +1,83 @@
+$ hoist push --yes --delete --json
+{
+  "schema": 1,
+  "command": "push",
+  "target": {
+    "name": "web",
+    "env": "staging",
+    "protocol": "sftp",
+    "host": "deploy.example.invalid",
+    "port": 22,
+    "user": "u",
+    "remote_root": "/www"
+  },
+  "base": {
+    "mode": "merge-base",
+    "ref": "origin/main",
+    "commit": "<sha>",
+    "head": "<sha>",
+    "commits": 2,
+    "exact": false
+  },
+  "marker_checked": true,
+  "marker": null,
+  "uploads": [
+    {
+      "path": "css/site.css",
+      "kind": "A",
+      "size": 6
+    },
+    {
+      "path": "index.php",
+      "kind": "M",
+      "size": 2
+    }
+  ],
+  "deletes": [
+    {
+      "path": "old.php",
+      "kind": "D",
+      "size": 0
+    }
+  ],
+  "skipped": [],
+  "includes": [],
+  "result": "complete",
+  "exit_code": 0,
+  "backup": "<id>-web",
+  "marker_written": true,
+  "drift": [],
+  "identical": [],
+  "files": [
+    {
+      "path": "css/site.css",
+      "op": "upload",
+      "status": "done"
+    },
+    {
+      "path": "index.php",
+      "op": "upload",
+      "status": "done"
+    },
+    {
+      "path": "old.php",
+      "op": "delete",
+      "status": "done"
+    }
+  ],
+  "leftovers": [],
+  "cleaned": [],
+  "warnings": [],
+  "written_marker": {
+    "schema": 1,
+    "commit": "<sha>",
+    "branch": "main",
+    "deployed_at": "<time>",
+    "user": "alex",
+    "hoist_version": "<version>",
+    "target": "web",
+    "backup": "<id>-web"
+  }
+}
+--- stderr
+--- exit 0

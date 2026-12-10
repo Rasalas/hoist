@@ -1,0 +1,47 @@
+$ hoist status --json
+{
+  "schema": 1,
+  "command": "status",
+  "target": {
+    "name": "web",
+    "env": "staging",
+    "protocol": "sftp",
+    "host": "deploy.example.invalid",
+    "port": 22,
+    "user": "u",
+    "remote_root": "/www"
+  },
+  "base": {
+    "mode": "merge-base",
+    "ref": "origin/main",
+    "commit": "<sha>",
+    "head": "<sha>",
+    "commits": 2,
+    "exact": false
+  },
+  "marker_checked": true,
+  "marker": null,
+  "uploads": [
+    {
+      "path": "css/site.css",
+      "kind": "A",
+      "size": 6
+    },
+    {
+      "path": "index.php",
+      "kind": "M",
+      "size": 2
+    }
+  ],
+  "deletes": [
+    {
+      "path": "old.php",
+      "kind": "D",
+      "size": 0
+    }
+  ],
+  "skipped": [],
+  "includes": []
+}
+--- stderr
+--- exit 0

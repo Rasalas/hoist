@@ -1,0 +1,50 @@
+$ hoist verify --extra --json
+{
+  "schema": 1,
+  "command": "verify",
+  "target": {
+    "name": "web",
+    "env": "staging",
+    "protocol": "sftp",
+    "host": "deploy.example.invalid",
+    "port": 22,
+    "user": "u",
+    "remote_root": "/www"
+  },
+  "ref": "HEAD",
+  "commit": "<sha>",
+  "scope": "all",
+  "fast": false,
+  "checked": 2,
+  "result": "mismatch",
+  "exit_code": 3,
+  "problems": [
+    {
+      "path": "css/site.css",
+      "remote": "/www/css/site.css",
+      "status": "missing",
+      "local_size": 6,
+      "remote_size": 0
+    }
+  ],
+  "extra": [
+    {
+      "path": "extra.txt",
+      "remote": "/www/extra.txt",
+      "status": "extra",
+      "local_size": 0,
+      "remote_size": 1
+    },
+    {
+      "path": "old.php",
+      "remote": "/www/old.php",
+      "status": "extra",
+      "local_size": 0,
+      "remote_size": 1
+    }
+  ],
+  "extra_checked": true
+}
+--- stderr
+exit 3
+--- exit 3

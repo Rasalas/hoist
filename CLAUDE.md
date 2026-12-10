@@ -25,6 +25,7 @@ Go CLI that deploys git-changed files to web servers reachable only over FTP, FT
 ## Conventions
 
 - Styling comes only from `internal/ui/theme`; DESIGN.md is the visual spec. A screen change updates the goldens (`go test ./internal/ui/tui -run Golden -update`); render them with `scripts/gallery.sh` and look at the PNGs of the changed screens before committing.
+- Text and JSON output of push, status and verify have golden files per audience in `cmd/testdata/audience` (`go test ./cmd -run Audience -update`); review the diff before committing.
 - Use cases never print: they emit `app` events and ask the `Interactor`; the presenter decides glyphs, colors and streams (warnings and failures on stderr). Output goes to `Runtime.Stdout`/`Stderr` so tests capture it.
 - Exit codes: 0 ok, 1 failure (server unchanged or restored), 2 config/range/missing confirmation, 3 drift or verify mismatch, 4 server inconsistent, 130 user abort. Return `app.Usage`, `app.Failure` or `app.Silent` from use cases (`usageErr`/`usagef` for flag checks in cmd).
 - `--json` output (`presenter.Schema = 1`): only add fields, never rename or remove them.

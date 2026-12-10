@@ -1,0 +1,16 @@
+$ hoist status
+hoist status   <project> | web
+
+| [STAGING]  web  sftp://u@deploy.example.invalid:22/www  |  .hoist/config.toml
+| ok signed in | memory | no deploy marker yet
+
+| Plan  <sha>..<sha> | 2 commits | 2 files | 8 B
+|
+| + css/site.css  +1   0
+| ~ index.php     +1  -1
+|
+| - old.php        0  -1
+|   stays on the server unless deletes are armed (--delete)
+
+--- stderr
+--- exit 0

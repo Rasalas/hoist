@@ -1,0 +1,6 @@
+$ hoist status --porcelain
+A	css/site.css
+M	index.php
+D	old.php
+--- stderr
+--- exit 0

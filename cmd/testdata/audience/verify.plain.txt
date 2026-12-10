@@ -1,0 +1,15 @@
+$ hoist verify --extra
+hoist verify   <project> | web
+
+| [STAGING]  web  sftp://u@deploy.example.invalid:22/www  |  .hoist/config.toml
+| ok signed in | memory
+
+| 1 of 2 files do not match | 2 extra on the server
+| compared with HEAD | <sha> <date> css
+| x missing on the server  css/site.css
+| ! only on the server  extra.txt  (1 B)
+| ! only on the server  old.php  (1 B)
+
+--- stderr
+exit 3
+--- exit 3

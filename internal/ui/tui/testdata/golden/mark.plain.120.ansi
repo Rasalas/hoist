@@ -4,9 +4,9 @@ hoist mark   acme-shop | production
 | ok signed in with Keychain | FTPS | deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
 
 | All 412 files match
-| compared with HEAD | 8e41b07 2026-12-10 Validate the IBAN at checkout
+| compared with HEAD | 8e41b07 2026-12-10 Validate coupon codes at checkout
 
-| Mark  8e41b07 2026-12-10 Validate the IBAN at checkout
+| Mark  8e41b07 2026-12-10 Validate coupon codes at checkout
 |
 | the deploy marker goes from commit 3f9c2a1 to commit 8e41b07
 

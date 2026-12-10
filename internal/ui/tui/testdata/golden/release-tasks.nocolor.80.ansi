@@ -27,5 +27,5 @@
 ✓ assets  [2m11s[0m
 ⠹ [2m[1/1][0m laravel:migrate  [2m3.0s[0m
     [2mINFO  Running migrations.[0m
-    [2m2026_12_01_000000_add_iban_to_customers ........ 31ms DONE[0m
+    [2m2026_12_01_000000_add_coupon_code_to_orders .... 31ms DONE[0m
   [1;2mctrl+c[0m[3;2m stop the task[0m

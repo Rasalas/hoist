@@ -69,7 +69,7 @@ func taskOutput(cmd string) ([]taskLine, int) {
 	case strings.Contains(cmd, "artisan migrate"):
 		return []taskLine{
 			{"   INFO  Running migrations.", ms(400)},
-			{"  2026_12_09_101500_add_gift_voucher_to_orders ......... 38.21ms DONE", ms(600)},
+			{"  2026_12_09_101500_add_coupon_code_to_orders .......... 38.21ms DONE", ms(600)},
 			{"  2026_12_09_141200_create_invoice_exports_table ....... 21.67ms DONE", ms(400)},
 		}, 0
 	case strings.Contains(cmd, "artisan optimize:clear"):
@@ -113,12 +113,12 @@ func failOutput(cmd string) ([]taskLine, int) {
 	case strings.Contains(cmd, "artisan migrate"):
 		return []taskLine{
 			{"   INFO  Running migrations.", ms(400)},
-			{"  2026_12_09_101500_add_gift_voucher_to_orders ......... 12.04ms FAIL", ms(600)},
+			{"  2026_12_09_101500_add_coupon_code_to_orders .......... 12.04ms FAIL", ms(600)},
 			{"", 0},
 			{"   Illuminate\\Database\\QueryException", ms(100)},
 			{"", 0},
-			{"  SQLSTATE[42S21]: Column already exists: 1060 Duplicate column name 'gift_voucher_id'", 0},
-			{"  (Connection: mysql, SQL: alter table `orders` add `gift_voucher_id` varchar(255) null)", 0},
+			{"  SQLSTATE[42S21]: Column already exists: 1060 Duplicate column name 'coupon_code'", 0},
+			{"  (Connection: mysql, SQL: alter table `orders` add `coupon_code` varchar(32) null)", 0},
 		}, 1
 	case strings.Contains(cmd, "artisan queue:restart"):
 		return []taskLine{

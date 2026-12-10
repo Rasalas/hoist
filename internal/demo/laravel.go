@@ -64,7 +64,7 @@ const checkoutControllerV2 = `<?php
 namespace App\Http\Controllers;
 
 use App\Models\Order;
-use App\Services\Payment\GiftVoucher;
+use App\Services\Coupons\CouponCode;
 use Illuminate\Http\Request;
 
 class CheckoutController extends Controller
@@ -73,15 +73,15 @@ class CheckoutController extends Controller
     {
         $order = Order::current($request->user());
 
-        return view('checkout.summary', ['order' => $order, 'gift' => GiftVoucher::availableFor($order)]);
+        return view('checkout.summary', ['order' => $order, 'coupons' => CouponCode::availableFor($order)]);
     }
 
     public function place(Request $request)
     {
         $order = Order::current($request->user());
         $data = $request->validate([
-            'payment' => 'required|in:card,invoice,gift',
-            'iban' => 'required_if:payment,gift|nullable|iban',
+            'payment' => 'required|in:card,invoice',
+            'coupon' => 'nullable|string|max:32',
         ]);
         $order->place($data);
 
@@ -90,23 +90,23 @@ class CheckoutController extends Controller
 }
 `
 
-const giftVoucher = `<?php
+const couponCode = `<?php
 
-namespace App\Services\Payment;
+namespace App\Services\Coupons;
 
 use App\Models\Order;
 use Illuminate\Support\Str;
 
-final class GiftVoucher
+final class CouponCode
 {
     public static function availableFor(Order $order): bool
     {
-        return $order->country === 'DE' && $order->total < 100_000;
+        return $order->total >= 2_000;
     }
 
-    public static function reference(Order $order): string
+    public static function normalize(string $code): string
     {
-        return 'ACME-' . $order->id . '-' . Str::upper(Str::random(6));
+        return Str::upper(trim($code));
     }
 }
 `
@@ -132,7 +132,7 @@ return new class extends Migration
 };
 `
 
-const migrationGift = `<?php
+const migrationCoupon = `<?php
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -143,13 +143,13 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('orders', function (Blueprint $table) {
-            $table->string('gift_voucher_id')->nullable();
+            $table->string('coupon_code', 32)->nullable();
         });
     }
 };
 `
 
-func summaryView(gift bool) string {
+func summaryView(coupons bool) string {
 	s := `@extends('layouts.app')
 
 @section('content')
@@ -160,10 +160,9 @@ func summaryView(gift bool) string {
     <label><input type="radio" name="payment" value="card" checked> Card</label>
     <label><input type="radio" name="payment" value="invoice"> Invoice</label>
 `
-	if gift {
-		s += `    @if ($gift)
-      <label><input type="radio" name="payment" value="gift"> Gift voucher (code)</label>
-      <input name="iban" placeholder="IBAN" autocomplete="off">
+	if coupons {
+		s += `    @if ($coupons)
+      <input name="coupon" placeholder="Coupon code" autocomplete="off">
     @endif
 `
 	}
@@ -200,12 +199,12 @@ func laravelV1(b *builder) {
 	b.server("/home/demo/acme-shop/shared/.env", "APP_NAME=\"Acme Shop\"\nAPP_ENV=production\nAPP_KEY=base64:c2VjcmV0LWRlbW8ta2V5LW5vdC1yZWFs\nDB_CONNECTION=mysql\nQUEUE_CONNECTION=redis\n")
 }
 
-// laravelV2 adds gift vouchers with a migration.
+// laravelV2 adds coupon codes with a migration.
 func laravelV2(b *builder) {
 	b.write("app/Http/Controllers/CheckoutController.php", checkoutControllerV2)
-	b.write("app/Services/Payment/GiftVoucher.php", giftVoucher)
-	b.write("database/migrations/2026_12_09_101500_add_gift_voucher_to_orders.php", migrationGift)
+	b.write("app/Services/Coupons/CouponCode.php", couponCode)
+	b.write("database/migrations/2026_12_09_101500_add_coupon_code_to_orders.php", migrationCoupon)
 	b.write("resources/views/checkout/summary.blade.php", summaryView(true))
 	b.write("public/css/app.css", css("#0369a1", ""))
-	b.commit("Checkout: pay with a gift voucher")
+	b.commit("Checkout: redeem coupon codes")
 }

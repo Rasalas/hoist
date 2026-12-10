@@ -89,7 +89,7 @@ func TestDemoScenariosReachTheirFirstScreen(t *testing.T) {
 	}
 	cases := map[string]func(t *testing.T, dir string){
 		"push": plan("[LIVE]  demo  sftp://demo@demo.invalid:22/var/www/acme-shop", "demo server, simulated on this machine",
-			"+ src/Payment/InvoiceCsv.php", "~ vendor/acme/pay/src/Client.php", "- assets/js/legacy-checkout.js"),
+			"+ src/Billing/InvoiceExport.php", "~ vendor/acme/pay/src/Client.php", "- assets/js/legacy-checkout.js"),
 		"long": plan("271 files", "assets/icons/duotone/  80 files"),
 		"drift": func(t *testing.T, dir string) {
 			out, errOut, code := run(t, dir, "push", "--plan")

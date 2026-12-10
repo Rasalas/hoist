@@ -201,37 +201,36 @@ final class Cart
 }
 `
 
-const invoiceCsv = `<?php
+const invoiceExport = `<?php
 
-namespace Acme\Payment;
+namespace Acme\Billing;
 
 use Acme\Cart;
 
 /** Writes the day's invoices as a CSV file for the accounting software. */
-final class InvoiceCsv
+final class InvoiceExport
 {
-    public function __construct(private string $creditorId, private string $iban)
+    public function __construct(private string $currency = 'EUR')
     {
     }
 
-    /** @param list<array{name: string, iban: string, amount: int, mandate: string}> $debits */
-    public function render(array $debits, \DateTimeImmutable $due): string
+    /** @param list<array{number: string, customer: string, net: int, tax: int}> $invoices */
+    public function render(array $invoices, \DateTimeImmutable $day): string
     {
-        $xml = new \XMLWriter();
-        $xml->openMemory();
-        $xml->startDocument('1.0', 'UTF-8');
-        $xml->startElement('Document');
-        $xml->writeAttribute('xmlns', 'urn:iso:std:iso:20022:tech:xsd:pain.008.001.02');
-        foreach ($debits as $debit) {
-            $xml->startElement('DrctDbtTxInf');
-            $xml->writeElement('InstdAmt', number_format($debit['amount'] / 100, 2, '.', ''));
-            $xml->writeElement('MndtId', $debit['mandate']);
-            $xml->writeElement('Nm', $debit['name']);
-            $xml->writeElement('IBAN', $debit['iban']);
-            $xml->endElement();
+        $out = fopen('php://temp', 'w+');
+        fputcsv($out, ['date', 'number', 'customer', 'net', 'tax', 'currency']);
+        foreach ($invoices as $invoice) {
+            fputcsv($out, [
+                $day->format('Y-m-d'),
+                $invoice['number'],
+                $invoice['customer'],
+                number_format($invoice['net'] / 100, 2, '.', ''),
+                number_format($invoice['tax'] / 100, 2, '.', ''),
+                $this->currency,
+            ]);
         }
-        $xml->endElement();
-        return $xml->outputMemory();
+        rewind($out);
+        return stream_get_contents($out);
     }
 }
 `
@@ -385,15 +384,15 @@ func shopFiles(b *builder, configured bool) {
 	b.commit("Acme Shop: first version")
 }
 
-// shopV2 is the next feature: CSV invoice, a cart badge, an update of acme/pay.
+// shopV2 is the next feature: an invoice export, a cart badge, an update of acme/pay.
 func shopV2(b *builder) {
 	b.write("src/Cart.php", cartV2)
-	b.write("src/Payment/InvoiceCsv.php", invoiceCsv)
+	b.write("src/Billing/InvoiceExport.php", invoiceExport)
 	b.write("templates/partials/cart-badge.php", cartBadge)
 	b.write("templates/header.php", header("Shop", "Coffee", "About", "Contact"))
 	b.write("assets/css/site.css", css("#0369a1", "\n.cart-badge .count {\n  background: var(--accent);\n  color: #fff;\n  border-radius: 999px;\n  padding: 0 .4rem;\n}\n"))
 	b.remove("assets/js/legacy-checkout.js")
 	b.write("vendor/acme/pay/src/Client.php", vendorClient("20.0"))
 	b.write("vendor/autoload.php", vendorAutoload("2.2.0"))
-	b.commit("Checkout: CSV invoice and a cart badge")
+	b.commit("Checkout: invoice export and a cart badge")
 }

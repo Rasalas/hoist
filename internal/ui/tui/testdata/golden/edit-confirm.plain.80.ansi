@@ -11,7 +11,7 @@ hoist edit   acme-shop | production
 |      {
 | -        $order = Order::create($request->all());                           
 | +        $data = $request->validate([                                       
-| +            'iban' => ['required', new Iban],                              
+| +            'coupon' => ['nullable', new CouponCode],                      
 | +            'email' => ['required', 'email'],                              
 | +        ]);                                                                
 | +        $order = Order::create($data);                                     

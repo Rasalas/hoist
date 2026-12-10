@@ -27,5 +27,5 @@
 [38;2;4;120;87m✓[0m assets  [38;2;81;81;91m11s[0m
 [38;2;3;105;161m⠹[0m [38;2;81;81;91m[1/1][0m laravel:migrate  [38;2;81;81;91m3.0s[0m
     [38;2;81;81;91mINFO  Running migrations.[0m
-    [38;2;81;81;91m2026_12_01_000000_add_iban_to_customers ........ 31ms DONE[0m
+    [38;2;81;81;91m2026_12_01_000000_add_coupon_code_to_orders .... 31ms DONE[0m
   [1;38;2;81;81;91mctrl+c[0m[3;38;2;81;81;91m stop the task[0m

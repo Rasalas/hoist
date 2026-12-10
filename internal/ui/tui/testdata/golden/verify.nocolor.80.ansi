@@ -5,12 +5,12 @@
 ┃ [2mdeployed 3f9c2a1 · 2026-12-08 09:14 UTC by alex from main[0m
 
 ┃ [1m3 of 412 files do not match · 1 extra on the server[0m
-┃ [2mcompared with HEAD · 8e41b07 2026-12-10 Validate the IBAN at checkout[0m
+┃ [2mcompared with HEAD · 8e41b07 2026-12-10 Validate coupon codes at checkout[0m
 ┃ ✗ missing on the server  app/Services/Payment/InvoiceExport.php
 ┃ ✗ different  public/css/app.css  (local 18.0 KB, server 17.6 KB)
 ┃ ! deleted locally, still on the server  public/js/legacy-checkout.js
 ┃ ! only on the server  public/phpinfo.php  (20 B)
 
 ┃ [1mAll 412 files match[0m
-┃ [2mcompared with HEAD · 8e41b07 2026-12-10 Validate the IBAN at checkout[0m
+┃ [2mcompared with HEAD · 8e41b07 2026-12-10 Validate coupon codes at checkout[0m
 

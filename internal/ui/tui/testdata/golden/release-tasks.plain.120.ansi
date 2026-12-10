@@ -27,5 +27,5 @@ ok composer:install  4.6s
 ok assets  11s
 ⠹ [1/1] laravel:migrate  3.0s
     INFO  Running migrations.
-    2026_12_01_000000_add_iban_to_customers ........ 31ms DONE
+    2026_12_01_000000_add_coupon_code_to_orders .... 31ms DONE
   ctrl+c stop the task

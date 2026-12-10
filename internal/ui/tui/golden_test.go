@@ -118,7 +118,7 @@ const checkoutDiff = `--- app/Http/Controllers/CheckoutController.php (server)
      {
 -        $order = Order::create($request->all());
 +        $data = $request->validate([
-+            'iban' => ['required', new Iban],
++            'coupon' => ['nullable', new CouponCode],
 +            'email' => ['required', 'email'],
 +        ]);
 +        $order = Order::create($data);
@@ -399,7 +399,7 @@ var screens = []struct {
 		p.add(view.TaskLine(p.th, view.TaskDone, "composer:install", "", 4600*time.Millisecond))
 		p.add(view.TaskLine(p.th, view.TaskDone, "assets", "", 11200*time.Millisecond))
 		p.add(strings.Join(view.TaskRunning(p.th, p.th.Styles.Spinner.Render("⠹"), view.TaskHead(p.th, 0, 1, "laravel:migrate"), 3*time.Second,
-			[]string{"INFO  Running migrations.", "2026_12_01_000000_add_iban_to_customers ........ 31ms DONE"}, p.w), "\n"))
+			[]string{"INFO  Running migrations.", "2026_12_01_000000_add_coupon_code_to_orders .... 31ms DONE"}, p.w), "\n"))
 	}},
 	{"release-done", func(p *page) {
 		p.add(view.TaskLine(p.th, view.TaskDone, "laravel:migrate", "", 1300*time.Millisecond))
@@ -461,12 +461,12 @@ var screens = []struct {
 		p.header("verify", "acme-shop"+p.sep()+"production")
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
 		p.message(false, "3 of 412 files do not match"+p.sep()+"1 extra on the server",
-			view.Muted("compared with HEAD"+p.sep()+"8e41b07 2026-12-10 Validate the IBAN at checkout"),
+			view.Muted("compared with HEAD"+p.sep()+"8e41b07 2026-12-10 Validate coupon codes at checkout"),
 			view.Bad(p.th, "missing on the server  app/Services/Payment/InvoiceExport.php"),
 			view.Bad(p.th, "different  public/css/app.css  (local 18.0 KB, server 17.6 KB)"),
 			view.Warn(p.th, "deleted locally, still on the server  public/js/legacy-checkout.js"),
 			view.Warn(p.th, "only on the server  public/phpinfo.php  (20 B)"))
-		p.message(true, "All 412 files match", view.Muted("compared with HEAD"+p.sep()+"8e41b07 2026-12-10 Validate the IBAN at checkout"))
+		p.message(true, "All 412 files match", view.Muted("compared with HEAD"+p.sep()+"8e41b07 2026-12-10 Validate coupon codes at checkout"))
 	}},
 	{"status", func(p *page) {
 		p.header("status", "acme-shop"+p.sep()+"staging")
@@ -497,8 +497,8 @@ var screens = []struct {
 	{"mark", func(p *page) {
 		p.header("mark", "acme-shop"+p.sep()+"production")
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
-		p.message(true, "All 412 files match", view.Muted("compared with HEAD"+p.sep()+"8e41b07 2026-12-10 Validate the IBAN at checkout"))
-		pl := view.Plan{Title: "Mark", Meta: []string{"8e41b07 2026-12-10 Validate the IBAN at checkout"},
+		p.message(true, "All 412 files match", view.Muted("compared with HEAD"+p.sep()+"8e41b07 2026-12-10 Validate coupon codes at checkout"))
+		pl := view.Plan{Title: "Mark", Meta: []string{"8e41b07 2026-12-10 Validate coupon codes at checkout"},
 			Notes: []view.Part{view.Muted("the deploy marker goes from commit 3f9c2a1 to commit 8e41b07")}}
 		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl, Verb: "Mark", Target: "production", Env: "LIVE", Extra: 1,

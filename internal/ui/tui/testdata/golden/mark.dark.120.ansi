@@ -4,9 +4,9 @@
 [38;2;248;113;113m┃[0m [38;2;52;211;153m✓[0m [38;2;139;147;167msigned in with Keychain[0m[38;2;91;97;115m · [0m[38;2;139;147;167mFTPS[0m[38;2;91;97;115m · [0m[38;2;139;147;167mdeployed 3f9c2a1 · 2026-12-08 09:14 UTC by alex from main[0m
 
 [38;2;52;211;153m┃[0m [1;38;2;230;233;239mAll 412 files match[0m
-[38;2;52;211;153m┃[0m [38;2;139;147;167mcompared with HEAD · 8e41b07 2026-12-10 Validate the IBAN at checkout[0m
+[38;2;52;211;153m┃[0m [38;2;139;147;167mcompared with HEAD · 8e41b07 2026-12-10 Validate coupon codes at checkout[0m
 
-[38;2;56;189;248m┃[0m [1;38;2;230;233;239mMark[0m  [38;2;139;147;167m8e41b07 2026-12-10 Validate the IBAN at checkout[0m
+[38;2;56;189;248m┃[0m [1;38;2;230;233;239mMark[0m  [38;2;139;147;167m8e41b07 2026-12-10 Validate coupon codes at checkout[0m
 [38;2;56;189;248m┃[0m
 [38;2;56;189;248m┃[0m [38;2;139;147;167mthe deploy marker goes from commit 3f9c2a1 to commit 8e41b07[0m
 

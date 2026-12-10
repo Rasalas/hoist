@@ -142,6 +142,10 @@ func TestParseVSCodeArrayWithContextAndSecure(t *testing.T) {
 	if got := ts[2].URL(); got != "sftp://u@c.test:22/~/www" {
 		t.Errorf("relative URL = %q", got)
 	}
+	at := &Target{Protocol: FTP, User: "web@acme-shop.invalid", Host: "192.0.2.10", RemoteRoot: "/"}
+	if got := at.URL(); got != "ftp://web%40acme-shop.invalid@192.0.2.10:21/" {
+		t.Errorf("user with @: URL() = %q", got)
+	}
 }
 
 func TestParseVSCodeProfiles(t *testing.T) {

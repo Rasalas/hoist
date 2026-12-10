@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -125,7 +126,13 @@ func (t *Target) URL() string {
 	if root != "" && !strings.HasPrefix(root, "/") {
 		root = "/~/" + root
 	}
-	return fmt.Sprintf("%s://%s@%s:%d%s", scheme, t.User, t.Host, t.EffectivePort(), root)
+	return fmt.Sprintf("%s://%s:%d%s", scheme, t.Login(), t.EffectivePort(), root)
+}
+
+// Login renders user@host for display. An @ inside the user name (common on
+// shared hosting) is percent-encoded so the host stays unambiguous.
+func (t *Target) Login() string {
+	return url.User(t.User).String() + "@" + t.Host
 }
 
 // LocalDir returns the absolute local directory that maps to RemoteRoot.

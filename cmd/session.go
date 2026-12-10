@@ -72,6 +72,7 @@ type connector struct {
 	prompter  secret.Prompter
 	confirmHK func(remote.HostKeyQuestion) (bool, error)
 	warn      func(string)
+	info      func(string)
 	trustNew  bool
 
 	resolver *secret.Resolver
@@ -84,7 +85,7 @@ type connector struct {
 var dialRemote = remote.Dial
 
 func newConnector(t *config.Target, trustNew bool) *connector {
-	c := &connector{target: t, warn: term.Warn, trustNew: trustNew}
+	c := &connector{target: t, warn: term.Warn, info: term.Info, trustNew: trustNew}
 	if ui.stdinTTY {
 		c.prompter = prompt.Terminal{}
 		c.confirmHK = prompt.Terminal{}.ConfirmHostKey
@@ -121,7 +122,7 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 	if c.resolver == nil {
 		c.resolver = secret.NewResolver(c.prompter, c.warn)
 	}
-	id := t.User + "@" + t.Host + ":" + strconv.Itoa(t.EffectivePort())
+	id := t.Login() + ":" + strconv.Itoa(t.EffectivePort())
 	pwKey := "password:" + id
 	hk := remote.DefaultHostKeys()
 	hk.TrustNew = c.trustNew
@@ -158,7 +159,7 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 		if err := save(ctx); err != nil {
 			c.warn("could not save to the Keychain: " + err.Error())
 		} else {
-			c.warn("saved to the macOS Keychain; hoist finds it there next time")
+			c.info("Saved the password to the macOS Keychain; hoist finds it there next time.")
 		}
 	}
 	c.saves = nil

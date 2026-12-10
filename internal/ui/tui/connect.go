@@ -46,7 +46,10 @@ type hostKeyAskMsg struct {
 	reply chan bool
 }
 
-type warnMsg string
+type (
+	warnMsg string
+	infoMsg string
+)
 
 // PromptSecret implements secret.Prompter.
 func (b *Bridge) PromptSecret(req secret.Request, checked []secret.Check, canStore bool) (string, bool, error) {
@@ -66,6 +69,9 @@ func (b *Bridge) ConfirmHostKey(q remote.HostKeyQuestion) (bool, error) {
 // Warn shows a warning strip instead of writing to the terminal.
 func (b *Bridge) Warn(s string) { b.p.Send(warnMsg(s)) }
 
+// Info shows an informational line, such as a password saved to the Keychain.
+func (b *Bridge) Info(s string) { b.p.Send(infoMsg(s)) }
+
 // ConnectFunc dials the target. It may call back into the Bridge.
 type ConnectFunc func(ctx context.Context, b *Bridge) (client remote.Client, authSource string, err error)
 
@@ -83,6 +89,7 @@ type connector struct {
 	connect ConnectFunc
 	busy    bool
 	notices []string
+	infos   []string
 
 	secretAsk *secretAskMsg
 	pw        textinput.Model
@@ -122,6 +129,9 @@ func (c *connector) update(msg tea.Msg) (tea.Cmd, bool) {
 		return cmd, true
 	case warnMsg:
 		c.notices = append(c.notices, string(msg))
+		return nil, true
+	case infoMsg:
+		c.infos = append(c.infos, string(msg))
 		return nil, true
 	case secretAskMsg:
 		c.secretAsk = &msg

@@ -29,7 +29,7 @@ func targetInfo(s *session) tui.TargetInfo {
 func tuiConnect(t *config.Target, trustNew, reconnect bool) tui.ConnectFunc {
 	return func(ctx context.Context, b *tui.Bridge) (remote.Client, string, error) {
 		c := newConnector(t, trustNew)
-		c.prompter, c.confirmHK, c.warn = b, b.ConfirmHostKey, b.Warn
+		c.prompter, c.confirmHK, c.warn, c.info = b, b.ConfirmHostKey, b.Warn, b.Info
 		client, err := c.dial(ctx)
 		if err != nil {
 			return nil, "", err

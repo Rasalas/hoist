@@ -13,7 +13,6 @@ import (
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/secret"
 	"github.com/rasalas/hoist/internal/term"
-	"github.com/rasalas/hoist/internal/ui/prompt"
 	"github.com/rasalas/hoist/internal/ui/tui"
 	"github.com/spf13/cobra"
 )
@@ -219,7 +218,7 @@ func (c *cli) initFromVSCode(cwd, dest string) error {
 		store := false
 		if runtime.GOOS == "darwin" && c.ui.stdinTTY {
 			var err error
-			if store, err = prompt.YesNo(fmt.Sprintf("Move the password for %s (%s@%s) from sftp.json into the macOS Keychain?", t.Name, t.User, t.Host), true); err != nil {
+			if store, err = c.rt.YesNo(fmt.Sprintf("Move the password for %s (%s@%s) from sftp.json into the macOS Keychain?", t.Name, t.User, t.Host), true); err != nil {
 				return err
 			}
 		}

@@ -8,10 +8,12 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
@@ -279,6 +281,71 @@ func TestLiveDriftAndVerifyMismatch(t *testing.T) {
 		}
 		if ch, _ := Verify(ctx, l.c, want, true, nil); ch[0].Status != VerifyOK || !ch[0].SizeOnly {
 			t.Errorf("--fast = %+v", ch)
+		}
+	})
+}
+
+// dropSessions kills every session of s server-side, as an idle timeout or
+// a network hiccup would.
+func dropSessions(t *testing.T, s testservers.Server) {
+	t.Helper()
+	if out, err := exec.Command("docker", "compose", "-f", testservers.ComposeFile(), "exec", "-T", s.Name, "pkill", "-P", "1").CombinedOutput(); err != nil {
+		t.Fatalf("drop sessions: %v\n%s", err, out)
+	}
+	time.Sleep(200 * time.Millisecond)
+}
+
+// TestLiveRunSurvivesADroppedSession drops the session once mid-upload and
+// once just before a rename; the run reconnects and completes.
+func TestLiveRunSurvivesADroppedSession(t *testing.T) {
+	testservers.Each(t, func(t *testing.T, s testservers.Server) {
+		for _, at := range []string{"upload", "rename"} {
+			t.Run(at, func(t *testing.T) {
+				l := newLive(t, s, itLocal, itServer)
+				opts := s.Options(t, l.root)
+				first, err := remote.Dial(context.Background(), opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dropped := false
+				drop := func(hit bool) error {
+					if hit && !dropped {
+						dropped = true
+						dropSessions(t, s)
+					}
+					return nil
+				}
+				fc := &remotetest.Faults{Client: first}
+				if at == "upload" {
+					fc.OnUpload = func(p string) error { return drop(strings.Contains(p, ".new.css.hoist-")) }
+				} else {
+					fc.OnRename = func(from, to string) error { return drop(strings.HasSuffix(to, "/index.php")) }
+				}
+				rc := remote.Reconnecting(fc, remote.DialFunc(func(ctx context.Context) (remote.Client, error) { return remote.Dial(ctx, opts) }))
+				defer rc.Close()
+				l.c = rc // the drop ends every session, the fixture's too
+				ups, dels := l.items()
+				job := l.job(rc, ups, dels, nil)
+				job.RetryDelays = []time.Duration{100 * time.Millisecond, 500 * time.Millisecond}
+				out := execute(context.Background(), rc, job, nil)
+				if !dropped {
+					t.Fatal("the session was never dropped")
+				}
+				if out.State != Complete || len(out.Warnings) == 0 {
+					t.Fatalf("outcome = %+v", out)
+				}
+				got := l.files()
+				for k, v := range map[string]string{"index.php": "v2", ".htaccess": "H2", "sub dir/new.css": "N", "keep.txt": "K"} {
+					if got[k] != v {
+						t.Errorf("%s = %q, want %q", k, got[k], v)
+					}
+				}
+				for p := range got {
+					if meta.IsLeftover(filepath.Base(p)) {
+						t.Errorf("temp file left: %s", p)
+					}
+				}
+			})
 		}
 	})
 }

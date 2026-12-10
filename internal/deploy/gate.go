@@ -57,6 +57,8 @@ type Spec struct {
 	// Between runs between two remote steps of Execute, when the client is
 	// idle (the deploy lock renews itself there).
 	Between func(ctx context.Context)
+	// RetryDelays are the waits between attempts after a lost connection; nil means DefaultRetryDelays.
+	RetryDelays []time.Duration
 }
 
 // MarkerInput is what a Spec.Marker decision can depend on.
@@ -496,7 +498,7 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 	s, ch := p.spec, a.s.ch
 	j := &Job{RemoteRoot: s.RemoteRoot, Uploads: ch.Uploads, Deletes: ch.Deletes, Temp: s.Temp, Inspection: p.insp,
 		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs, approved: true,
-		Includes: s.Includes, IncludesRaw: s.IncludesRaw, Identical: p.identical, Between: s.Between}
+		Includes: s.Includes, IncludesRaw: s.IncludesRaw, Identical: p.identical, Between: s.Between, RetryDelays: s.RetryDelays}
 	if a.s.metaOnly {
 		j.RemoveDirs, j.Mkdirs, j.Leftovers = nil, nil, nil
 		out := p.strategy.Execute(ctx, p.c, j, on)

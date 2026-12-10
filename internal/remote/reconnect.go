@@ -24,8 +24,15 @@ type DialFunc func(ctx context.Context) (Client, error)
 // Dial calls f.
 func (f DialFunc) Dial(ctx context.Context) (Client, error) { return f(ctx) }
 
+// Redialer is a client that can replace its session after a lost connection.
+type Redialer interface {
+	// Reconnect closes the current session and dials a fresh one.
+	Reconnect(ctx context.Context) error
+}
+
 // Reconnecting wraps c so that read-only calls (List, Stat, Download) redial once
-// when the server dropped an idle session. Writes are never retried.
+// when the server dropped an idle session. Writes are never retried; callers
+// that know a write is safe to repeat reconnect through Redialer.
 func Reconnecting(c Client, d Dialer) Client {
 	return &reconnecting{c: c, d: d}
 }
@@ -56,6 +63,12 @@ func (r *reconnecting) reconnect(ctx context.Context, stale Client) (Client, err
 	}
 	r.c = nc
 	return nc, nil
+}
+
+// Reconnect replaces the current session with a fresh one.
+func (r *reconnecting) Reconnect(ctx context.Context) error {
+	_, err := r.reconnect(ctx, r.current())
+	return err
 }
 
 func (r *reconnecting) List(ctx context.Context, dir string) ([]Entry, error) {

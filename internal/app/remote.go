@@ -58,7 +58,7 @@ func (a *App) BrowseRemote(ctx context.Context, dir string, trust bool) error {
 	if err != nil {
 		return Failure(err)
 	}
-	c := remote.Reconnecting(cn.Client, remote.DialFunc(cn.dialer.dial))
+	c := cn.Client // redials after the server drops an idle session
 	defer c.Close()
 	a.emit(Idle{})
 	a.targetCard(s, cn.status())

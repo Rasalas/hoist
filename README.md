@@ -162,6 +162,8 @@ hoist restore 20261210T093000Z-production wp-content/themes
 1. Every file is uploaded to `.<name>.hoist-<run id>.tmp` next to its target. If any upload fails or you press ctrl+c, hoist deletes all temp files and the folders it created for them. The site never changed.
 2. Only when all uploads succeeded, hoist renames the temp files over their targets one after another, then runs the deletes, then writes the deploy marker. ctrl+c does not interrupt this phase. If a rename or delete fails, hoist puts back every file it already replaced or deleted from the backup and removes the files it created.
 
+If the connection drops, hoist reconnects with the same credentials. In phase 1 it uploads the file again (up to three times, after 2, 5 and 10 seconds). In phase 2 it never repeats a step blindly: it checks whether the rename or delete happened, runs it once more only if it did not, and otherwise puts files back as above. The result lists every reconnect as a warning.
+
 If putting files back fails as well, hoist lists those files and exits with 4; the backup still has every original. If only the marker cannot be written, the new files stay live and hoist says the marker is stale.
 
 Killed runs can leave `.hoist-*.tmp` or `.tmp.bak` files behind. `push` notices them next to the files it plans to upload and offers to remove them (`--clean` does it without asking); `hoist clean` searches the whole remote root and is confirmed like a push (`--yes` on staging and dev, `--plan` and `--apply` on LIVE without a terminal). With `use_temp_file = false` hoist uploads directly in phase 2 and still restores on failure.

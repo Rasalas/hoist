@@ -1,6 +1,6 @@
 # 011. Two-phase upload: stage everything, then swap
 
-**Status:** Accepted
+**Status:** Accepted. Extended by [031](031-reconnect-and-retry.md): lost connections are redialled, phase 1 uploads are repeated and phase 2 steps are checked before restoring.
 
 ## Context
 

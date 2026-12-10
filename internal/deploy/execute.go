@@ -60,6 +60,9 @@ type Job struct {
 	Identical   []Item
 	// Between runs between two remote steps, when the client is idle.
 	Between func(ctx context.Context)
+	// RetryDelays are the waits between attempts after a lost connection;
+	// nil means DefaultRetryDelays.
+	RetryDelays []time.Duration
 
 	approved bool // set only by Execute
 }
@@ -119,6 +122,7 @@ type runner struct {
 	sizes   map[string]int64
 
 	includesRemoved bool // the old include manifest was removed in phase 2
+	warnings        []string
 }
 
 func (r *runner) emit(stage Stage, i int, status Status, bytes int64, err error, took time.Duration) {
@@ -150,6 +154,7 @@ func execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Out
 	}
 	out := r.run()
 	out.Results, out.Took = r.results, time.Since(start)
+	out.Warnings = append(out.Warnings, r.warnings...)
 	if job.Manifest != nil {
 		job.Manifest.State = map[OutcomeState]string{Complete: StateDeployed, MarkerFailed: StateDeployed, Unchanged: StateUnchanged,
 			Restored: StateRestored, Inconsistent: StateInconsistent}[out.State]
@@ -197,7 +202,7 @@ func (r *runner) run() Outcome {
 			tmp := meta.TempName(it.Remote, r.runID)
 			t0 := time.Now()
 			r.emit(StageUpload, i, Running, 0, nil, 0)
-			err := r.put(i, it, tmp)
+			err := r.putRetry(i, it, tmp)
 			if err != nil {
 				r.temps[i] = tmp // may exist partially
 				r.emit(StageUpload, i, Failed, 0, err, time.Since(t0))
@@ -231,8 +236,14 @@ func (r *runner) run() Outcome {
 		var err error
 		if job.Temp {
 			err = meta.Replace(r.live, r.c, r.temps[i], it.Remote, r.runID)
+			if err != nil && remote.IsConnLost(err) {
+				err = r.recoverSwap(it, r.temps[i], err)
+			}
 		} else {
 			err = r.put(i, it, it.Remote)
+			if err != nil && remote.IsConnLost(err) {
+				r.reconnect() // a partial file is put back by the restore below
+			}
 		}
 		if err != nil {
 			r.emit(StageSwap, i, Failed, 0, err, time.Since(t0))
@@ -266,7 +277,11 @@ func (r *runner) run() Outcome {
 		r.between()
 		t0 := time.Now()
 		r.emit(StageDelete, i, Running, 0, nil, 0)
-		if err := r.c.Remove(r.live, it.Remote); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		err := r.c.Remove(r.live, it.Remote)
+		if err != nil && remote.IsConnLost(err) {
+			err = r.recoverDelete(it, err)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			r.emit(StageDelete, i, Failed, 0, err, time.Since(t0))
 			return r.restore(applied, i, fmt.Errorf("%s: %w", it.Rel, err), StageDelete, out)
 		}
@@ -283,7 +298,11 @@ func (r *runner) run() Outcome {
 			}
 		}
 	}
-	if err := r.writeMarker(); err != nil {
+	err := r.writeMarker()
+	if err != nil && remote.IsConnLost(err) && r.reconnect() == nil {
+		err = r.writeMarker() // written through a temp name, so repeating it is safe
+	}
+	if err != nil {
 		r.emit(StageMarker, -1, Failed, 0, err, 0)
 		out.State, out.Err, out.Stage = MarkerFailed, err, StageMarker
 		return out
@@ -330,10 +349,24 @@ func (r *runner) put(i int, it Item, dest string) error {
 
 // abortPhase1 removes temp files and folders created for them; nothing is live yet.
 func (r *runner) abortPhase1(from int) {
+	left, redialled := 0, false
 	for k := 0; k < from && k < len(r.temps); k++ {
-		if r.temps[k] != "" {
-			_ = r.c.Remove(r.live, r.temps[k])
+		if r.temps[k] == "" {
+			continue
 		}
+		err := r.c.Remove(r.live, r.temps[k])
+		if err != nil && remote.IsConnLost(err) && !redialled {
+			redialled = true
+			if r.reconnect() == nil {
+				err = r.c.Remove(r.live, r.temps[k])
+			}
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			left++
+		}
+	}
+	if left > 0 {
+		r.warn("%d temp %s could not be removed; hoist clean removes them", left, map[bool]string{true: "file", false: "files"}[left == 1])
 	}
 	r.removeNewDirs()
 	r.skipFrom(0) // staged files were never live

@@ -174,7 +174,8 @@ func (a *App) connect(ctx context.Context, t *config.Target, trust bool) (*conn,
 		a.emit(Idle{})
 		return nil, err
 	}
-	return &conn{Client: client, dialer: d}, nil
+	// Reads redial after a lost session; the engine reconnects for writes it can repeat.
+	return &conn{Client: remote.Reconnecting(client, remote.DialFunc(d.dial)), dialer: d}, nil
 }
 
 // markerNotes describe the deploy marker for the target card.

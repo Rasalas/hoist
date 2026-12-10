@@ -38,6 +38,8 @@ type PlanReport struct {
 	IncludeCheck *IncludeCheck
 	// Lock is the deploy lock another run holds, nil when there is none.
 	Lock *meta.Lock
+	// CaseClashes name paths the server would end up with that differ only in case.
+	CaseClashes []string
 }
 
 // StatusReport is the result of hoist status.

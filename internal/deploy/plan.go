@@ -42,6 +42,9 @@ type Item struct {
 	// Include marks a file deployed through an include pattern: git has no
 	// history for it, so it is never drift-checked.
 	Include bool
+	// CaseOf marks a delete that belongs to a case-only rename: the Rel of the
+	// upload that replaces it. It runs with that upload, armed or not (ADR 032).
+	CaseOf string
 }
 
 // Skip is a change that will not be deployed.
@@ -236,8 +239,37 @@ func (m *Mapper) FromChanges(repoRoot string, changes []gitdiff.Change) Plan {
 		}
 		p.Uploads = append(p.Uploads, it)
 	}
+	pairCaseRenames(&p)
 	sortPlan(&p)
 	return p
+}
+
+// CaseTwin reports whether rel, a server path that differs from a planned
+// upload only in case, is gone from the local tree under its exact name and
+// not excluded: a stale name a case-only rename left behind (Spec.CaseTwin).
+func (m *Mapper) CaseTwin(rel string) bool {
+	if m.Excluded(filepath.Join(m.LocalDir, filepath.FromSlash(rel)), false) {
+		return false
+	}
+	dir := m.LocalDir
+	for _, part := range strings.Split(rel, "/") {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return false
+		}
+		found := false
+		for _, e := range entries {
+			if e.Name() == part {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return true
+		}
+		dir = filepath.Join(dir, part)
+	}
+	return false
 }
 
 // All plans an upload of every deployable file below the local root.

@@ -34,6 +34,7 @@ type File struct {
 	Include bool   // deployed through an include pattern: size, muted
 	Drift   string // why the server copy blocks this file
 	Off     bool   // not part of the run (deselected, or a delete that is not armed)
+	CaseOf  string // a delete that goes with the case-only rename to this path
 }
 
 // DefaultBudget is how many rows a plan shows before it groups by folder.
@@ -112,6 +113,7 @@ type Row struct {
 	Off   bool
 	Drift string
 	Dir   bool
+	Note  string // plain text, muted after the name; NameW includes it
 }
 
 // MakeRow computes the cells of a file or folder row.
@@ -172,6 +174,10 @@ func MakeRow(th theme.Theme, files []File, n *Node) Row {
 		r.Name = f.OldPath + " " + g.Renamed + " " + f.Path
 		r.NameW = lipgloss.Width(r.Name)
 	}
+	if f.CaseOf != "" {
+		r.Note = "(old case of " + f.CaseOf + ")"
+		r.NameW += 1 + lipgloss.Width(r.Note)
+	}
 	switch {
 	case f.Sym == NewFolder:
 		r.A = st.Muted.Render("new folder")
@@ -230,6 +236,13 @@ func (l Layout) numW() int {
 
 // Render lays out one row: symbol, name, then the number columns.
 func (l Layout) Render(th theme.Theme, r Row, focus bool) string {
+	note := ""
+	if r.Note != "" {
+		r.NameW -= 1 + lipgloss.Width(r.Note)
+		if r.NameW+1+lipgloss.Width(r.Note) <= l.NameW {
+			note = " " + th.Styles.Muted.Render(r.Note)
+		}
+	}
 	name := r.Name
 	if r.NameW > l.NameW {
 		name = shorten(th, r, l.NameW)
@@ -238,7 +251,7 @@ func (l Layout) Render(th theme.Theme, r Row, focus bool) string {
 	} else if !r.Dir {
 		name = th.Styles.RowOff.Render(r.Name)
 	}
-	line := r.Sym + " " + Pad(name, l.NameW)
+	line := r.Sym + " " + Pad(name+note, l.NameW)
 	if l.AW > 0 {
 		line += "  " + LPad(r.A, l.AW)
 	}

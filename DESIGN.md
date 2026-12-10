@@ -187,6 +187,8 @@ Cancelling leaves `Aborted; nothing changed.` (stderr) and exit 130.
 - **Renames**: `→ old/path → new/name`.
 - **Deletes** follow the uploads after a blank line. Until deletes are armed
   (`d`, or `--delete`) they are muted and a note says they stay on the server.
+  The delete of a case-only rename is on from the start and says so in muted
+  text: `− Foo.php (old case of foo.php)`.
 - **Drift**: a file that changed on the server since the base gets a warning
   line below it (`! changed on the server since 3f9c2a1`).
 - **Grouping**: more than 20 rows (the budget) collapse by folder. hoist picks

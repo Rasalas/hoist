@@ -132,6 +132,7 @@ type File struct {
 	Include bool
 	Drift   string
 	Off     bool
+	CaseOf  string // a delete that goes with the case-only rename to this path
 }
 
 // Plan is a plan card.

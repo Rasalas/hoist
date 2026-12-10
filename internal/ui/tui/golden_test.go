@@ -223,6 +223,22 @@ var screens = []struct {
 		pushTop(p)
 		p.model(review(p, ReviewInput{Plan: smallPlan(p)}, "d"))
 	}},
+	{"push-case-rename", func(p *page) {
+		p.header("push", "acme-shop"+p.sep()+"production")
+		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
+		files := []view.File{
+			{Path: "app/Models/invoiceLine.php", OldPath: "app/Models/InvoiceLine.php", Sym: view.Renamed, Add: 2, Del: 1, Lines: true, Size: 1880},
+			{Path: "routes/web.php", Sym: view.Modified, Add: 1, Lines: true, Size: 1904},
+		}
+		pl := view.Plan{Title: "Plan", Meta: []string{"3f9c2a1..8e41b07", "2 commits", view.Summary(p.th, files)}, Files: files,
+			Deletes: []view.File{
+				{Path: "app/Models/InvoiceLine.php", Sym: view.Removed, Del: 61, Lines: true, CaseOf: "app/Models/invoiceLine.php"},
+				{Path: "public/js/legacy-checkout.js", Sym: view.Removed, Del: 40, Lines: true, Off: true},
+			},
+			DeleteNote: "stays on the server unless deletes are armed (d, or --delete)"}
+		p.block(view.PlanCard(p.th, pl, p.w))
+		p.model(review(p, ReviewInput{Plan: pl}))
+	}},
 	{"push-drift-blocked", func(p *page) {
 		p.header("push", "acme-shop"+p.sep()+"production")
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))

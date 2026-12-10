@@ -128,7 +128,7 @@ func (o *op) planFile(it deploy.Item) File {
 	st := o.state(it)
 	f.Drift = st.Drift
 	if it.Op == deploy.Delete {
-		f.Change = Removed
+		f.Change, f.CaseOf = Removed, it.CaseOf
 		f.Size = st.Size
 		if st.Size <= maxCountSize {
 			if server, ok := o.serverCopy(it); ok {

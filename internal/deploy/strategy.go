@@ -34,7 +34,11 @@ func (FilePhase) Name() string { return FilePhaseName }
 
 func (FilePhase) Prepare(ctx context.Context, c remote.Client, spec Spec, backupDir string, progress func(done, total int)) (*Inspection, error) {
 	items := append(append([]Item{}, spec.Uploads...), spec.Deletes...)
-	return Inspect(ctx, c, spec.RemoteRoot, items, spec.Base, backupDir, progress)
+	in, err := Inspect(ctx, c, spec.RemoteRoot, items, spec.Base, backupDir, progress)
+	if err != nil {
+		return nil, err
+	}
+	return in, in.pairCaseTwins(ctx, c, spec, backupDir)
 }
 
 func (FilePhase) Execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Outcome {

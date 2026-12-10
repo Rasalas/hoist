@@ -154,7 +154,7 @@ func parts(th theme.Theme, ns []app.Note) []view.Part {
 
 func viewFile(f app.File) view.File {
 	return view.File{Path: f.Path, OldPath: f.OldPath, Sym: view.Sym(f.Change), Add: f.Add, Del: f.Del, Lines: f.Lines,
-		Size: f.Size, Include: f.Include, Drift: f.Drift, Off: f.Off}
+		Size: f.Size, Include: f.Include, Drift: f.Drift, Off: f.Off, CaseOf: f.CaseOf}
 }
 
 func viewFiles(fs []app.File) []view.File {

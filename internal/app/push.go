@@ -100,6 +100,7 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 	o.spec.Uploads = append(append([]deploy.Item{}, pl.plan.Uploads...), pl.includes...)
 	o.spec.Deletes = append(append([]deploy.Item{}, pl.plan.Deletes...), pl.includeDeletes...)
 	o.spec.PrevMarker = pl.markerRaw
+	o.spec.CaseTwin = pl.mapper.CaseTwin
 	o.spec.Includes, o.spec.IncludesRaw, o.spec.IncludesKnown = pl.state.Includes, pl.state.IncludesRaw, pl.markerRead
 	if pl.rng != nil || pl.mode == modeAll {
 		o.spec.Commit = pl.head()
@@ -200,6 +201,13 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 		return a.fail(rep, err)
 	}
 	rep.PlanReport = pl.report("push")
+	if o.prep != nil {
+		rep.Deletes = append(rep.Deletes, o.prep.Paired()...)
+		rep.CaseClashes = o.prep.CaseClashes()
+		for _, c := range rep.CaseClashes {
+			rep.Warnings = append(rep.Warnings, caseClash(c))
+		}
+	}
 	f := &flow{a: a, command: "push", o: o, rep: rep, verb: "Upload", prep: "to", armed: po.Delete, force: po.Force,
 		yes: po.Yes && !t.IsLive(), clean: po.Clean, showDiff: po.ShowDiff,
 		plan: Plan{Title: "Plan", Meta: rangeMeta(pl), Notes: planNotes(pl, o)}}
@@ -339,6 +347,11 @@ func planNotes(pl *planned, o *op) []Note {
 		notes = append(notes, muted(fmt.Sprintf("%d planned %s uncommitted edits; the working-tree version is uploaded", pl.dirtyPlanned, plural(pl.dirtyPlanned, "file has", "files have"))))
 	}
 	notes = append(notes, includeNotes(pl)...)
+	if o != nil && o.prep != nil {
+		for _, c := range o.prep.CaseClashes() {
+			notes = append(notes, warnNote(caseClash(c)))
+		}
+	}
 	sk := pl.plan.Skipped
 	for i, s := range sk {
 		if i == 5 {
@@ -348,6 +361,10 @@ func planNotes(pl *planned, o *op) []Note {
 		notes = append(notes, muted("skipped "+s.Path+" ("+s.Reason+")"))
 	}
 	return notes
+}
+
+func caseClash(pair string) string {
+	return "the server would have " + pair + ", which differ only in case"
 }
 
 // includeNotes say how include files were compared.
@@ -414,14 +431,14 @@ func offlinePlan(pl *planned, armed bool, notes []Note) Plan {
 		p.Files = append(p.Files, f)
 	}
 	for _, it := range pl.plan.Deletes {
-		f := File{Path: it.Rel, Change: Removed, Off: !armed}
+		f := File{Path: it.Rel, Change: Removed, Off: !armed && it.CaseOf == "", CaseOf: it.CaseOf}
 		if e, err := base(it); err == nil && e.Content != nil {
 			_, f.Del, f.Lines = gitdiff.Count(e.Content, nil)
 			f.Size = e.Size
 		}
 		p.Deletes = append(p.Deletes, f)
 	}
-	if len(p.Deletes) > 0 && !armed {
+	if offCount(p.Deletes) > 0 {
 		p.DeleteNote = "stays on the server unless deletes are armed (--delete)"
 	}
 	if pl.plan.Empty() {

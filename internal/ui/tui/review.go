@@ -114,7 +114,7 @@ func newReview(in ReviewInput, width, height int) *reviewModel {
 	}
 	m.delOn = make([]bool, len(in.Plan.Deletes))
 	for i := range m.delOn {
-		m.delOn[i] = in.Armed
+		m.delOn[i] = in.Armed || in.Plan.Deletes[i].CaseOf != ""
 	}
 	// The list starts grouped like the printed plan.
 	budget := in.Plan.Budget

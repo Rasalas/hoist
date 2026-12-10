@@ -41,7 +41,7 @@ func (f *flow) prepare() {
 	}
 	for _, it := range f.o.deletes() {
 		v := f.o.planFile(it)
-		v.Off = !f.armed
+		v.Off = !f.armed && it.CaseOf == ""
 		f.deletes = append(f.deletes, v)
 	}
 }
@@ -55,10 +55,20 @@ func (f *flow) card() Plan {
 	p.Files, p.Deletes = f.files, f.deletes
 	p.Meta = append([]string(nil), p.Meta...)
 	p.Summary = len(f.files)+len(f.deletes) > 0
-	if len(f.deletes) > 0 && !f.armed && p.DeleteNote == "" {
+	if offCount(f.deletes) > 0 && p.DeleteNote == "" {
 		p.DeleteNote = "stays on the server unless deletes are armed (d, or --delete)"
 	}
 	return p
+}
+
+func offCount(files []File) int {
+	n := 0
+	for _, f := range files {
+		if f.Off {
+			n++
+		}
+	}
+	return n
 }
 
 func (f *flow) printPlan() { f.a.emit(PlanCard{Plan: f.card()}) }
@@ -82,7 +92,7 @@ func (f *flow) selection(files, deletes []bool) (ups, dels []deploy.Item) {
 		}
 	}
 	for i, it := range f.o.deletes() {
-		if (deletes == nil && f.armed) || (deletes != nil && deletes[i]) {
+		if (deletes == nil && (f.armed || it.CaseOf != "")) || (deletes != nil && deletes[i]) {
 			dels = append(dels, it)
 		}
 	}

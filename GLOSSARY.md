@@ -70,6 +70,9 @@ The hash of a folder in the include manifest, over its children's names and hash
 A remote file whose local counterpart was deleted or renamed away; removed only when deletes are armed.
 _Avoid_: orphan
 
+**Case pair**:
+The delete of a path that a case-only rename replaced (`Foo.php` → `foo.php`); it runs with its upload whether deletes are armed or not.
+
 **Armed**:
 The state in which delete candidates will actually be removed from the server.
 

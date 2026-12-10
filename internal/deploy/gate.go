@@ -59,6 +59,10 @@ type Spec struct {
 	Between func(ctx context.Context)
 	// RetryDelays are the waits between attempts after a lost connection; nil means DefaultRetryDelays.
 	RetryDelays []time.Duration
+	// CaseTwin, when set, reports whether a server file that differs from an
+	// upload only in case is gone from the local tree; Prepare then pairs a
+	// delete with the upload (ADR 032).
+	CaseTwin func(rel string) bool
 }
 
 // MarkerInput is what a Spec.Marker decision can depend on.
@@ -122,7 +126,7 @@ func Prepare(ctx context.Context, c remote.Client, spec Spec, progress func(done
 		}
 		p.uploads = append(p.uploads, it)
 	}
-	p.deletes = append([]Item(nil), spec.Deletes...)
+	p.deletes = append(append([]Item(nil), spec.Deletes...), in.Paired...)
 	return p, nil
 }
 
@@ -179,6 +183,12 @@ func (p *Prepared) createBackup() error {
 
 // Uploads are the candidate uploads the server does not have yet.
 func (p *Prepared) Uploads() []Item { return p.uploads }
+
+// Paired are the deletes Prepare added for stale case twins on the server.
+func (p *Prepared) Paired() []Item { return p.insp.Paired }
+
+// CaseClashes name paths the server would end up with that differ only in case.
+func (p *Prepared) CaseClashes() []string { return p.insp.CaseClashes }
 
 // Deletes are the delete candidates.
 func (p *Prepared) Deletes() []Item { return p.deletes }
@@ -342,11 +352,14 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 	if ch.Uploads, err = p.subset("upload", req.Uploads, p.uploads); err != nil {
 		return Checked{}, err
 	}
-	if req.Armed {
-		if ch.Deletes, err = p.subset("delete", req.Deletes, p.deletes); err != nil {
-			return Checked{}, err
-		}
+	dels := req.Deletes
+	if !req.Armed {
+		dels = casePairs(dels) // deletes of case-only renames need no arming
 	}
+	if ch.Deletes, err = p.subset("delete", dels, p.deletes); err != nil {
+		return Checked{}, err
+	}
+	ch.Deletes = withPartners(ch.Deletes, ch.Uploads)
 	if req.Clean {
 		ch.Leftovers = p.insp.Leftovers
 		if req.Leftovers != nil {
@@ -652,8 +665,9 @@ func (p *Prepared) matchPlan(sp *SavedPlan, armed bool) (ups, dels []Item, lefto
 		return out
 	}
 	ups = pick(p.uploads, sp.Uploads)
-	if sp.Armed {
-		dels = pick(p.deletes, sp.Deletes)
+	dels = pick(p.deletes, sp.Deletes)
+	if !sp.Armed {
+		dels = casePairs(dels)
 	}
 	for _, i := range sp.Deletes {
 		if p.leftovers != nil {

@@ -113,6 +113,8 @@ type jsonFile struct {
 	OldPath string `json:"old_path,omitempty"`
 	Size    int64  `json:"size"`
 	Include bool   `json:"include,omitempty"` // deployed through an include pattern
+	// CaseOf marks a delete that goes with a case-only rename: the new path.
+	CaseOf string `json:"case_of,omitempty"`
 }
 
 // jsonIncludeCheck says how a range push compared include files (ADR 029).
@@ -148,6 +150,8 @@ type jsonPlan struct {
 	IncludeCheck *jsonIncludeCheck `json:"include_check,omitempty"`
 	// Lock is the deploy lock another run holds (status, and runs that were locked out).
 	Lock *jsonLock `json:"lock,omitempty"`
+	// CaseClashes name paths the server would end up with that differ only in case.
+	CaseClashes []string `json:"case_clashes,omitempty"`
 }
 
 // jsonLock is a deploy lock without its token.
@@ -161,7 +165,8 @@ type jsonLock struct {
 
 func planJSON(p app.PlanReport) jsonPlan {
 	out := jsonPlan{Schema: Schema, Command: p.Command, Target: targetJSON(p.Target), Base: baseJSON(p.Base), MarkerChecked: p.MarkerChecked, Marker: p.Marker,
-		Uploads: filesJSON(p.Uploads), Deletes: filesJSON(p.Deletes), Skipped: []jsonSkip{}, Includes: filesJSON(p.Includes), IncludeChanges: p.IncludeChanges}
+		Uploads: filesJSON(p.Uploads), Deletes: filesJSON(p.Deletes), Skipped: []jsonSkip{}, Includes: filesJSON(p.Includes), IncludeChanges: p.IncludeChanges,
+		CaseClashes: p.CaseClashes}
 	for _, s := range p.Skipped {
 		out.Skipped = append(out.Skipped, jsonSkip{s.Path, s.Reason})
 	}
@@ -177,7 +182,7 @@ func planJSON(p app.PlanReport) jsonPlan {
 func filesJSON(items []deploy.Item) []jsonFile {
 	out := []jsonFile{}
 	for _, it := range items {
-		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size, Include: it.Include}
+		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size, Include: it.Include, CaseOf: it.CaseOf}
 		if it.Kind == gitdiff.Renamed {
 			f.OldPath = it.OldRel
 		}

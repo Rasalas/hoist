@@ -277,6 +277,18 @@ func (r *runner) run() Outcome {
 		r.between()
 		t0 := time.Now()
 		r.emit(StageDelete, i, Running, 0, nil, 0)
+		if it.CaseOf != "" {
+			apart, err := r.caseApart(it, job.Uploads)
+			if err != nil {
+				r.emit(StageDelete, i, Failed, 0, err, time.Since(t0))
+				return r.restore(applied, i, fmt.Errorf("%s: %w", it.Rel, err), StageDelete, out)
+			}
+			if !apart {
+				r.warn("%s was not deleted: the server treats it and %s as the same file", it.Rel, it.CaseOf)
+				r.emit(StageDelete, i, Skipped, 0, nil, 0)
+				continue
+			}
+		}
 		err := r.c.Remove(r.live, it.Remote)
 		if err != nil && remote.IsConnLost(err) {
 			err = r.recoverDelete(it, err)

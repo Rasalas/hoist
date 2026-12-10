@@ -65,7 +65,13 @@ type Inspection struct {
 	States    []State
 	Leftovers []string // temp files of interrupted runs in the folders the plan touches
 	NewDirs   []string // folders the plan creates, parents first
-	byRemote  map[string]int
+	// Paired are deletes of server files that differ from an upload only in
+	// case and are not in the local tree (Spec.CaseTwin).
+	Paired []Item
+	// CaseClashes name paths the server would end up with that differ only in case.
+	CaseClashes []string
+	byRemote    map[string]int
+	listed      map[string][]remote.Entry // folder listings, by folder
 }
 
 // State returns the state for a remote path.
@@ -95,7 +101,7 @@ func Inspect(ctx context.Context, c remote.Client, root string, items []Item, ba
 	if progress == nil {
 		progress = func(int, int) {}
 	}
-	in := &Inspection{byRemote: map[string]int{}}
+	in := &Inspection{byRemote: map[string]int{}, listed: map[string][]remote.Entry{}}
 	dirs := map[string]bool{}
 	saved := savedNames(items)
 	for i, it := range items {
@@ -132,6 +138,7 @@ func Inspect(ctx context.Context, c remote.Client, root string, items []Item, ba
 		if err != nil {
 			return nil, fmt.Errorf("list %s: %w", d, err)
 		}
+		in.listed[d] = entries
 		for _, e := range entries {
 			if !e.IsDir && meta.IsLeftover(e.Name) {
 				in.Leftovers = append(in.Leftovers, e.Path)

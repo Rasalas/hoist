@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"io"
+	"net/http"
 	"os"
 	"time"
 
@@ -36,6 +37,8 @@ type Runtime struct {
 	// Host and PID name this run in the deploy lock; "" and 0 mean the process's own.
 	Host string
 	PID  int
+	// HTTP fetches the target's url for hoist doctor; nil means a default client.
+	HTTP *http.Client
 }
 
 // Getenv reads one variable of the runtime's environment.

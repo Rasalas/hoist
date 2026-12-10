@@ -133,6 +133,7 @@ type File struct {
 	Drift   string
 	Off     bool
 	CaseOf  string // a delete that goes with the case-only rename to this path
+	Risky   string // the pattern that makes an upload risky
 }
 
 // Plan is a plan card.

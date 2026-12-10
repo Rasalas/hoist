@@ -286,6 +286,9 @@ func (m *reviewModel) rebuild() {
 			if f.Drift != "" {
 				m.lines = append(m.lines, line{text: m.th.Styles.Fail.Render(m.th.Glyphs.Warn + " " + f.Drift)})
 			}
+			if f.Risky != "" {
+				m.lines = append(m.lines, line{text: m.th.Styles.Warn.Render(m.th.Glyphs.Warn + " " + view.RiskyLine(f.Risky))})
+			}
 			k := rowKey{del, n.Index}
 			if m.open[k] {
 				d, ok := m.diffs[k]
@@ -411,6 +414,31 @@ func (m *reviewModel) toggle() {
 	}
 }
 
+func (m *reviewModel) risky() int {
+	n := 0
+	for _, f := range m.in.Plan.Files {
+		if f.Risky != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// toggleRisky selects every risky upload, or deselects them when all are on.
+func (m *reviewModel) toggleRisky() {
+	all := true
+	for i, f := range m.in.Plan.Files {
+		if f.Risky != "" {
+			all = all && m.on[i]
+		}
+	}
+	for i, f := range m.in.Plan.Files {
+		if f.Risky != "" {
+			m.on[i] = !all
+		}
+	}
+}
+
 func (m *reviewModel) armDeletes() {
 	any := false
 	for _, on := range m.delOn {
@@ -470,6 +498,12 @@ func (m *reviewModel) common(s string) (tea.Cmd, bool) {
 	case "d":
 		if len(m.delOn) > 0 {
 			m.armDeletes()
+			m.rebuild()
+		}
+		return nil, true
+	case "r":
+		if m.risky() > 0 {
+			m.toggleRisky()
 			m.rebuild()
 		}
 		return nil, true
@@ -731,6 +765,9 @@ func (m *reviewModel) hint(w int) string {
 		if len(m.delOn) > 0 {
 			pairs = append(pairs, "d", "deletes")
 		}
+		if m.risky() > 0 {
+			pairs = append(pairs, "r", "risky")
+		}
 		pairs = append(pairs, "esc", "back")
 	default:
 		pairs = []string{"enter", strings.ToLower(m.buttons()[m.button].Label), "esc", "cancel"}
@@ -742,6 +779,9 @@ func (m *reviewModel) hint(w int) string {
 		}
 		if len(m.delOn) > 0 {
 			pairs = append(pairs, "d", "deletes")
+		}
+		if m.risky() > 0 {
+			pairs = append(pairs, "r", "risky")
 		}
 		if m.in.Leftovers > 0 {
 			pairs = append(pairs, "x", "leftovers")

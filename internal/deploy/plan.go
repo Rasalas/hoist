@@ -45,6 +45,8 @@ type Item struct {
 	// CaseOf marks a delete that belongs to a case-only rename: the Rel of the
 	// upload that replaces it. It runs with that upload, armed or not (ADR 032).
 	CaseOf string
+	// Risky is the pattern that makes an upload risky (ADR 033), or "".
+	Risky string
 }
 
 // Skip is a change that will not be deployed.
@@ -85,6 +87,7 @@ type Mapper struct {
 	// patterns; includeAnywhere is set by unanchored ones.
 	includeDirs     []string
 	includeAnywhere bool
+	risky           riskRules
 }
 
 // NewMapper builds the mapper and ignore rules for t: hoist's built-ins,
@@ -106,6 +109,7 @@ func NewMapper(projectRoot string, t *config.Target) (*Mapper, error) {
 	all.Add(local, t.Ignore...)
 	m := &Mapper{LocalDir: local, Target: t, all: all, builtin: ignore.New(projectRoot), targetIg: &ignore.Matcher{}}
 	m.targetIg.Add(local, t.Ignore...)
+	m.risky = newRiskRules(local, t.Risky, t.AllowRisky)
 	if len(t.Include) > 0 {
 		m.include = &ignore.Matcher{}
 		m.include.Add(local, t.Include...)
@@ -231,7 +235,7 @@ func (m *Mapper) FromChanges(repoRoot string, changes []gitdiff.Change) Plan {
 			p.Skipped = append(p.Skipped, Skip{c.Path, "not a regular file"})
 			continue
 		}
-		it := Item{Op: Upload, Kind: c.Kind, Rel: rel, Local: abs, Remote: m.remotePath(rel), Size: fi.Size()}
+		it := Item{Op: Upload, Kind: c.Kind, Rel: rel, Local: abs, Remote: m.remotePath(rel), Size: fi.Size(), Risky: m.Risk(abs)}
 		if c.Kind == gitdiff.Renamed {
 			if oldRel, ok := m.rel(filepath.Join(repoRoot, filepath.FromSlash(c.OldPath))); ok {
 				it.OldRel = oldRel
@@ -289,7 +293,7 @@ func (m *Mapper) FromPaths(paths []string) (Plan, error) {
 			return
 		}
 		seen[rel] = true
-		p.Uploads = append(p.Uploads, Item{Op: Upload, Kind: gitdiff.Modified, Rel: rel, Local: abs, Remote: m.remotePath(rel), Size: fi.Size()})
+		p.Uploads = append(p.Uploads, Item{Op: Upload, Kind: gitdiff.Modified, Rel: rel, Local: abs, Remote: m.remotePath(rel), Size: fi.Size(), Risky: m.Risk(abs)})
 	}
 	for _, arg := range paths {
 		abs, err := filepath.Abs(arg)

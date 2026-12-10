@@ -13,37 +13,46 @@ import (
 // flow is the review, confirmation and run shared by push, rollback,
 // restore, mark and edit once an op has been inspected.
 type flow struct {
-	a        *App
-	command  string
-	o        *op
-	rep      *RunReport
-	verb     string // primary button: "Upload", "Roll back", "Restore"
-	prep     string // "to" or "on" in the question
-	armed    bool   // deletes take part
-	force    bool   // drift does not block
-	yes      bool   // confirmed by flag
-	clean    bool   // --clean
-	showDiff bool
-	plan     Plan // title, meta and notes; files are filled in
-	files    []File
-	deletes  []File
-	extra    int                               // changes that are not files (folders, the marker)
-	done     string                            // what a run of only such changes did, for the result card
-	ask      func(n, d int, size int64) string // overrides the question
-	planOpts *PlanOptions                      // what --plan records besides the files (restore)
+	a       *App
+	command string
+	o       *op
+	rep     *RunReport
+	verb    string // primary button: "Upload", "Roll back", "Restore"
+	prep    string // "to" or "on" in the question
+	armed   bool   // deletes take part
+	force   bool   // drift does not block
+	// allowRisky keeps risky uploads selected on LIVE (--allow-risky).
+	allowRisky bool
+	yes        bool // confirmed by flag
+	clean      bool // --clean
+	showDiff   bool
+	plan       Plan // title, meta and notes; files are filled in
+	files      []File
+	deletes    []File
+	extra      int                               // changes that are not files (folders, the marker)
+	done       string                            // what a run of only such changes did, for the result card
+	ask        func(n, d int, size int64) string // overrides the question
+	planOpts   *PlanOptions                      // what --plan records besides the files (restore)
 }
 
 // prepare computes the rows of the plan.
 func (f *flow) prepare() {
 	f.files, f.deletes = nil, nil
 	for _, it := range f.o.uploads() {
-		f.files = append(f.files, f.o.planFile(it))
+		v := f.o.planFile(it)
+		v.Off = f.riskyOff(it)
+		f.files = append(f.files, v)
 	}
 	for _, it := range f.o.deletes() {
 		v := f.o.planFile(it)
 		v.Off = !f.armed && it.CaseOf == ""
 		f.deletes = append(f.deletes, v)
 	}
+}
+
+// riskyOff reports whether a risky upload starts deselected: on LIVE, without --allow-risky.
+func (f *flow) riskyOff(it deploy.Item) bool {
+	return it.Risky != "" && f.o.sess.Target.IsLive() && !f.allowRisky
 }
 
 // card is the plan with the current rows.
@@ -54,6 +63,11 @@ func (f *flow) card() Plan {
 	}
 	p.Files, p.Deletes = f.files, f.deletes
 	p.Meta = append([]string(nil), p.Meta...)
+	how := "--allow-risky"
+	if !f.yes {
+		how = "r in the review or " + how
+	}
+	p.Notes = append(riskyNotes(f.files, f.o.sess.Target.IsLive() && !f.allowRisky, how), p.Notes...)
 	p.Summary = len(f.files)+len(f.deletes) > 0
 	if offCount(f.deletes) > 0 && p.DeleteNote == "" {
 		p.DeleteNote = "stays on the server unless deletes are armed (d, or --delete)"
@@ -87,7 +101,7 @@ func (f *flow) question(n, d int, size int64) string {
 // selection applies a confirmed choice to the op's items.
 func (f *flow) selection(files, deletes []bool) (ups, dels []deploy.Item) {
 	for i, it := range f.o.uploads() {
-		if files == nil || files[i] {
+		if (files == nil && !f.riskyOff(it)) || (files != nil && files[i]) {
 			ups = append(ups, it)
 		}
 	}
@@ -101,7 +115,7 @@ func (f *flow) selection(files, deletes []bool) (ups, dels []deploy.Item) {
 
 // request is what the flow asks the gate for, before anyone confirmed it.
 func (f *flow) request(ups, dels []deploy.Item, clean bool) deploy.Request {
-	return deploy.Request{Uploads: ups, Deletes: dels, Armed: f.armed, Force: f.force, Clean: clean}
+	return deploy.Request{Uploads: ups, Deletes: dels, Armed: f.armed, Force: f.force, Clean: clean, AllowRisky: f.allowRisky}
 }
 
 // review is what the Interactor shows to confirm the plan.
@@ -127,7 +141,8 @@ func (f *flow) confirm(ctx context.Context) (deploy.Approval, error) {
 	pick := func(sel Selection) deploy.Request {
 		ups, dels := f.selection(sel.Files, sel.Deletes)
 		req := f.request(ups, dels, sel.Clean)
-		req.Armed = true // the list shows deletes selected only once armed
+		req.Armed = true      // the list shows deletes selected only once armed
+		req.AllowRisky = true // risky rows start off; one a person selects is chosen
 		return req
 	}
 	stop := f.a.held.keepAlive()
@@ -236,11 +251,17 @@ func (a *App) refuseUnconfirmed(command string, live, yes bool) error {
 func (f *flow) execute(ctx context.Context, appr deploy.Approval) error {
 	o := f.o
 	ups, dels := appr.Selection()
+	for _, it := range appr.RiskyLeftOut() {
+		f.rep.RiskyLeftOut = append(f.rep.RiskyLeftOut, it.Rel)
+	}
 	f.a.emit(RunStart{Items: append(append([]deploy.Item{}, ups...), dels...), Temp: o.sess.Target.TempFile()})
 	out := o.execute(ctx, appr, func(e deploy.Event) { f.a.emit(RunStep{Event: e}) })
 	f.a.emit(RunEnd{})
 	f.outcome(out)
 	f.result(ctx, out)
+	if f.command == "push" && out.State == deploy.Complete {
+		f.a.probeMeta(ctx, o.sess.Target, out.Marker, f.rep)
+	}
 	code := exitCode(out, ctx.Err() != nil)
 	if code == ExitOK {
 		return f.finish(nil)

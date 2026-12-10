@@ -198,3 +198,20 @@ func TestReviewLinesFitTheWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewRTogglesRiskyFiles(t *testing.T) {
+	p := sample(0)
+	p.Files = append(p.Files, view.File{Path: "dump.sql", Sym: view.Added, Size: 9, Risky: "*.sql", Off: true})
+	m := ready(ReviewInput{Target: "prod", Plan: p})
+	if m.result().Files[1] || !strings.Contains(m.View(), "r risky") {
+		t.Fatalf("risky file should start off with an r hint:\n%s", m.View())
+	}
+	send(m, "r")
+	if !m.result().Files[1] {
+		t.Fatal("r selects the risky file")
+	}
+	send(m, "r")
+	if m.result().Files[1] || !m.result().Files[0] {
+		t.Errorf("r again deselects only risky files: %+v", m.result().Files)
+	}
+}

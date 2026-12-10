@@ -70,6 +70,7 @@ type MarkerInput struct {
 	Uploads   []Item // selected
 	Planned   []Item // every upload of the prepared run
 	Identical []Item // uploads the server already had
+	LeftOut   []Item // risky uploads the gate left out on LIVE
 	BackupID  string
 }
 
@@ -271,7 +272,9 @@ type Request struct {
 	Deletes []Item // selected deletes; dropped unless Armed
 	Armed   bool   // deletes take part: --delete, d, or a command whose deletes are its purpose
 	Force   bool   // drift does not block
-	Clean   bool   // remove the leftovers found next to the items first
+	// AllowRisky lets risky uploads run on LIVE; without it they are left out.
+	AllowRisky bool
+	Clean      bool // remove the leftovers found next to the items first
 	// Leftovers selects which leftovers to remove with Clean; nil means all.
 	Leftovers []string
 	Confirm   ConfirmKind
@@ -328,6 +331,7 @@ type Checked struct {
 	Uploads, Deletes []Item
 	Leftovers        []string // removed first; empty unless Clean
 	Forced           []State  // drift that --force overrides
+	RiskyLeftOut     []Item   // risky uploads dropped on LIVE without AllowRisky
 }
 
 // Check applies the rules that do not depend on confirmation: every item
@@ -351,6 +355,9 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 	var err error
 	if ch.Uploads, err = p.subset("upload", req.Uploads, p.uploads); err != nil {
 		return Checked{}, err
+	}
+	if p.spec.Live && !req.AllowRisky {
+		ch.Uploads, ch.RiskyLeftOut = splitRisky(ch.Uploads)
 	}
 	dels := req.Deletes
 	if !req.Armed {
@@ -383,6 +390,18 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 		ch.Forced = drift
 	}
 	return ch, nil
+}
+
+// splitRisky separates risky uploads from the rest.
+func splitRisky(ups []Item) (keep, risky []Item) {
+	for _, it := range ups {
+		if it.Risky != "" {
+			risky = append(risky, it)
+		} else {
+			keep = append(keep, it)
+		}
+	}
+	return keep, risky
 }
 
 // subset keeps the prepared items named in sel, in prepared order.
@@ -431,6 +450,14 @@ func (a Approval) Forced() []State {
 		return nil
 	}
 	return a.s.ch.Forced
+}
+
+// RiskyLeftOut are the risky uploads the approval leaves out.
+func (a Approval) RiskyLeftOut() []Item {
+	if a.s == nil {
+		return nil
+	}
+	return a.s.ch.RiskyLeftOut
 }
 
 // Selection is what the approval runs.
@@ -526,7 +553,7 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 		}
 	}
 	if s.Marker != nil {
-		j.Marker, j.RemoveMarker = s.Marker(MarkerInput{Uploads: ch.Uploads, Planned: p.uploads, Identical: p.identical, BackupID: p.backupID})
+		j.Marker, j.RemoveMarker = s.Marker(MarkerInput{Uploads: ch.Uploads, Planned: p.uploads, Identical: p.identical, LeftOut: ch.RiskyLeftOut, BackupID: p.backupID})
 	}
 	out := p.strategy.Execute(ctx, p.c, j, on)
 	out.Marker = j.Marker

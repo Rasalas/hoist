@@ -35,6 +35,7 @@ type File struct {
 	Drift   string // why the server copy blocks this file
 	Off     bool   // not part of the run (deselected, or a delete that is not armed)
 	CaseOf  string // a delete that goes with the case-only rename to this path
+	Risky   string // the pattern that makes an upload risky
 }
 
 // DefaultBudget is how many rows a plan shows before it groups by folder.
@@ -114,6 +115,7 @@ type Row struct {
 	Drift string
 	Dir   bool
 	Note  string // plain text, muted after the name; NameW includes it
+	Risky string // why the file is risky, shown below the row
 }
 
 // MakeRow computes the cells of a file or folder row.
@@ -149,11 +151,20 @@ func MakeRow(th theme.Theme, files []File, n *Node) Row {
 		if drift != "" {
 			r.Drift = "files below changed on the server"
 		}
+		for _, i := range n.Files {
+			if files[i].Risky != "" {
+				r.Risky = "risky files below"
+				break
+			}
+		}
 		r.AW, r.DW = lipgloss.Width(r.A), lipgloss.Width(r.D)
 		return r
 	}
 	f := files[n.Index]
 	r := Row{Off: f.Off, Drift: f.Drift}
+	if f.Risky != "" {
+		r.Risky = RiskyLine(f.Risky)
+	}
 	sym, style := g.Modified, st.SymMod
 	switch f.Sym {
 	case Added:
@@ -204,6 +215,9 @@ func num(th theme.Theme, n int, sign string, off bool) string {
 	}
 	return style.Render(sign + strconv.Itoa(n))
 }
+
+// RiskyLine explains a risky row.
+func RiskyLine(pattern string) string { return "risky: matches " + pattern }
 
 // Layout fixes the column widths of a set of rows.
 type Layout struct {
@@ -322,6 +336,9 @@ func PlanCard(th theme.Theme, p Plan, width int) string {
 			lines = append(lines, lay.Render(th, r, false))
 			if r.Drift != "" {
 				lines = append(lines, Fit(th, "  "+st.Fail.Render(th.Glyphs.Warn+" "+r.Drift), w))
+			}
+			if r.Risky != "" {
+				lines = append(lines, Fit(th, "  "+st.Warn.Render(th.Glyphs.Warn+" "+r.Risky), w))
 			}
 		}
 	}

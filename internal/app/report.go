@@ -79,6 +79,8 @@ type RunReport struct {
 	PlanID          string    // --apply
 	Commit          string    // hoist mark
 	Verify          *VerifyReport
+	// RiskyLeftOut are risky uploads left out on LIVE (ADR 033).
+	RiskyLeftOut []string
 }
 
 // VerifyReport is the result of hoist verify (and the check of hoist mark).

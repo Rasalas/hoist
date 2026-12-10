@@ -43,6 +43,8 @@ func jsonDoc(doc any) any {
 		return runJSON(d)
 	case *app.VerifyReport:
 		return verifyJSON(d)
+	case *app.DoctorReport:
+		return doctorJSON(d)
 	case *app.BackupList:
 		all := d.Backups
 		if all == nil {
@@ -115,6 +117,8 @@ type jsonFile struct {
 	Include bool   `json:"include,omitempty"` // deployed through an include pattern
 	// CaseOf marks a delete that goes with a case-only rename: the new path.
 	CaseOf string `json:"case_of,omitempty"`
+	// Risky is the pattern that makes an upload risky (ADR 033).
+	Risky string `json:"risky,omitempty"`
 }
 
 // jsonIncludeCheck says how a range push compared include files (ADR 029).
@@ -182,7 +186,7 @@ func planJSON(p app.PlanReport) jsonPlan {
 func filesJSON(items []deploy.Item) []jsonFile {
 	out := []jsonFile{}
 	for _, it := range items {
-		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size, Include: it.Include, CaseOf: it.CaseOf}
+		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size, Include: it.Include, CaseOf: it.CaseOf, Risky: it.Risky}
 		if it.Kind == gitdiff.Renamed {
 			f.OldPath = it.OldRel
 		}
@@ -214,6 +218,8 @@ type jsonRun struct {
 	PlanID     string        `json:"plan_id,omitempty"`          // --apply: the plan that ran
 	Commit     string        `json:"commit,omitempty"`           // hoist mark: the commit recorded
 	Verify     *jsonVerify   `json:"verify,omitempty"`           // hoist mark: the comparison before writing
+	// RiskyLeftOut are risky uploads left out on LIVE (ADR 033).
+	RiskyLeftOut []string `json:"risky_left_out,omitempty"`
 }
 
 // jsonPlanRef is the plan block of --plan and --apply output.
@@ -240,7 +246,7 @@ func runJSON(r *app.RunReport) jsonRun {
 	out := jsonRun{jsonPlan: planJSON(r.PlanReport), Result: r.Result, ExitCode: r.ExitCode, Backup: r.Backup, RollsBack: r.RollsBack,
 		Snapshot: r.Snapshot, MarkerSet: r.MarkerWritten, Drift: []jsonDrift{}, Identical: orEmpty(r.Identical), Files: outcomeJSON(r.Files),
 		Leftovers: orEmpty(r.Leftovers), Cleaned: orEmpty(r.Cleaned), Error: r.Error, RestoreErr: r.RestoreErrors, Warnings: orEmpty(r.Warnings),
-		Written: r.Written, PlanID: r.PlanID, Commit: r.Commit, IncludesW: r.IncludesWritten}
+		Written: r.Written, PlanID: r.PlanID, Commit: r.Commit, IncludesW: r.IncludesWritten, RiskyLeftOut: r.RiskyLeftOut}
 	for _, d := range r.Drift {
 		out.Drift = append(out.Drift, jsonDrift{d.Path, d.Reason})
 	}
@@ -379,4 +385,25 @@ func (p *porcelain) Emit(e app.Event) {
 	for _, it := range s.Deletes {
 		io.WriteString(p.out, "D\t"+it.Rel+"\n")
 	}
+}
+
+type jsonDoctorCheck struct {
+	Path   string `json:"path"`
+	URL    string `json:"url"`
+	Status int    `json:"status"`
+	Result string `json:"result"` // protected, exposed, unclear
+	Note   string `json:"note,omitempty"`
+}
+
+func doctorJSON(d *app.DoctorReport) map[string]any {
+	checks := []jsonDoctorCheck{}
+	for _, c := range d.Checks {
+		checks = append(checks, jsonDoctorCheck{c.Path, c.URL, c.Status, c.Result, c.Note})
+	}
+	v := map[string]any{"schema": Schema, "command": "doctor", "target": targetJSON(d.Target), "url": d.URL,
+		"result": d.Result, "exit_code": d.ExitCode, "checks": checks, "unchecked": d.Unchecked}
+	if d.Error != "" {
+		v["error"] = d.Error
+	}
+	return v
 }

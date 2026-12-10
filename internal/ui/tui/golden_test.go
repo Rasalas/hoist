@@ -239,6 +239,19 @@ var screens = []struct {
 		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl}))
 	}},
+	{"push-risky", func(p *page) {
+		p.header("push", "acme-shop"+p.sep()+"production")
+		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
+		files := []view.File{
+			{Path: "app/Http/Controllers/CheckoutController.php", Sym: view.Modified, Add: 12, Del: 3, Lines: true, Size: 6120},
+			{Path: "database/dumps/shop-2026-12-09.sql", Sym: view.Added, Size: 2480000, Risky: "*.sql", Off: true},
+			{Path: "public/phpinfo.php", Sym: view.Added, Add: 1, Lines: true, Size: 18, Risky: "phpinfo.php", Off: true},
+		}
+		pl := view.Plan{Title: "Plan", Meta: []string{"3f9c2a1..8e41b07", "3 commits", view.Summary(p.th, files)}, Files: files,
+			Notes: []view.Part{view.Warn(p.th, "2 risky files left out on LIVE: they rarely belong on a web server; r in the review or --allow-risky selects them")}}
+		p.block(view.PlanCard(p.th, pl, p.w))
+		p.model(review(p, ReviewInput{Plan: pl}))
+	}},
 	{"push-drift-blocked", func(p *page) {
 		p.header("push", "acme-shop"+p.sep()+"production")
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))

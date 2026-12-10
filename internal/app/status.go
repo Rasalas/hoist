@@ -37,7 +37,7 @@ func (a *App) Status(ctx context.Context, o StatusOptions) error {
 		status = append(append(connected, markerNotes(pl.marker, pl.markerRead)...), a.foreignLock(pl.state.Lock)...)
 	}
 	a.targetCard(pl.sess, status)
-	a.emit(PlanCard{Plan: offlinePlan(pl, false, planNotes(pl, nil))})
+	a.emit(PlanCard{Plan: offlinePlan(pl, false, false, planNotes(pl, nil))})
 	rep := pl.report("status")
 	if l := pl.state.Lock; l != nil && !l.Expired(a.RT.now()) {
 		rep.Lock = l

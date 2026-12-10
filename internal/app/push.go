@@ -26,8 +26,10 @@ type PushOptions struct {
 	WithIncludes bool
 	NoIncludes   bool
 	Fast         bool
-	Plan         bool
-	Apply        string
+	// AllowRisky keeps risky files selected on LIVE (ADR 033).
+	AllowRisky bool
+	Plan       bool
+	Apply      string
 	// Changed lists flags given besides --apply; --apply refuses them.
 	Changed []string
 }
@@ -79,7 +81,7 @@ func (a *App) dryRun(pl *planned, o PushOptions) error {
 	if !pl.noIncludes && pl.rng != nil && len(pl.sess.Target.Include) > 0 {
 		notes = append(notes, muted("include files are compared with the server only when hoist connects; the dry run leaves them out"))
 	}
-	a.emit(PlanCard{Plan: offlinePlan(pl, o.Delete, notes)})
+	a.emit(PlanCard{Plan: offlinePlan(pl, o.Delete, o.AllowRisky, notes)})
 	a.emit(Remark{Text: "Dry run: nothing was uploaded or deleted."})
 	a.emit(Report{Doc: rep})
 	return nil
@@ -118,7 +120,8 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 	}
 	o.spec.Base, o.baseNote = pl.baseFunc(blobs)
 	o.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) {
-		if !pl.complete(fromGit(in.Uploads) + fromGit(in.Identical)) {
+		// Risky files left out do not make the deploy partial (ADR 033).
+		if !pl.complete(fromGit(in.Uploads) + fromGit(in.Identical) + fromGit(in.LeftOut)) {
 			return nil, false
 		}
 		m, _ := pl.newMarker(in.BackupID)
@@ -208,7 +211,7 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 			rep.Warnings = append(rep.Warnings, caseClash(c))
 		}
 	}
-	f := &flow{a: a, command: "push", o: o, rep: rep, verb: "Upload", prep: "to", armed: po.Delete, force: po.Force,
+	f := &flow{a: a, command: "push", o: o, rep: rep, verb: "Upload", prep: "to", armed: po.Delete, force: po.Force, allowRisky: po.AllowRisky,
 		yes: po.Yes && !t.IsLive(), clean: po.Clean, showDiff: po.ShowDiff,
 		plan: Plan{Title: "Plan", Meta: rangeMeta(pl), Notes: planNotes(pl, o)}}
 	if saved != nil && pl.empty() {
@@ -287,7 +290,7 @@ func (a *App) applyPush(ctx context.Context, po PushOptions) error {
 		return err
 	}
 	o := sp.Options
-	po.Force, po.Clean, po.Delete = o.Force, o.Clean, sp.Armed
+	po.Force, po.Clean, po.Delete, po.AllowRisky = o.Force, o.Clean, sp.Armed, o.AllowRisky
 	name := a.TargetName
 	if name == "" {
 		name = sp.Target.Name
@@ -363,6 +366,24 @@ func planNotes(pl *planned, o *op) []Note {
 	return notes
 }
 
+// riskyNotes count the risky uploads; off says they are left out (LIVE).
+func riskyNotes(files []File, off bool, how string) []Note {
+	n := 0
+	for _, f := range files {
+		if f.Risky != "" {
+			n++
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+	what := fmt.Sprintf("%d risky %s", n, plural(n, "file"))
+	if off {
+		return []Note{warnNote(what + " left out on LIVE: they rarely belong on a web server; " + how + " selects them")}
+	}
+	return []Note{warnNote(what + ": they rarely belong on a web server; check before uploading")}
+}
+
 func caseClash(pair string) string {
 	return "the server would have " + pair + ", which differ only in case"
 }
@@ -404,7 +425,7 @@ func offlineStatus(pl *planned) []Note {
 }
 
 // offlinePlan is the plan as git sees it: line counts against the base commit.
-func offlinePlan(pl *planned, armed bool, notes []Note) Plan {
+func offlinePlan(pl *planned, armed, allowRisky bool, notes []Note) Plan {
 	p := Plan{Title: "Plan", Meta: rangeMeta(pl), Notes: notes, Summary: true}
 	var blobs *gitdiff.Blobs
 	if pl.repo != nil && pl.baseCommit() != "" {
@@ -415,7 +436,8 @@ func offlinePlan(pl *planned, armed bool, notes []Note) Plan {
 	}
 	base, _ := pl.baseFunc(blobs)
 	for _, it := range pl.plan.Uploads {
-		f := File{Path: it.Rel, Size: it.Size, Include: it.Include, Change: Modified}
+		f := File{Path: it.Rel, Size: it.Size, Include: it.Include, Change: Modified, Risky: it.Risky,
+			Off: it.Risky != "" && pl.sess.Target.IsLive() && !allowRisky}
 		switch it.Kind {
 		case gitdiff.Added:
 			f.Change = Added
@@ -444,6 +466,7 @@ func offlinePlan(pl *planned, armed bool, notes []Note) Plan {
 	if pl.plan.Empty() {
 		p.Empty = "Nothing to hoist: no changes in " + rangeLabel(pl) + "."
 	}
+	p.Notes = append(riskyNotes(p.Files, pl.sess.Target.IsLive() && !allowRisky, "--allow-risky"), p.Notes...)
 	return p
 }
 

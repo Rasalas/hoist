@@ -73,6 +73,9 @@ _Avoid_: orphan
 **Case pair**:
 The delete of a path that a case-only rename replaced (`Foo.php` → `foo.php`); it runs with its upload whether deletes are armed or not.
 
+**Risky file**:
+A file that rarely belongs on a web server (dumps, `.env`, archives, keys, `tests/`); marked in every plan and left out on LIVE unless chosen.
+
 **Armed**:
 The state in which delete candidates will actually be removed from the server.
 

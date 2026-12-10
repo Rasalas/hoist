@@ -1,0 +1,18 @@
+hoist push   acme-shop | production
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs  |  .hoist/config.toml
+| ok signed in with Keychain | FTPS | deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+| Plan  3f9c2a1..8e41b07 | 3 commits | 1 file | 6.0 KB
+|
+| ~ app/Http/Controllers/CheckoutController.php     +12  -3
+| + database/dumps/shop-2026-12-09.sql           2.4 MB
+|   ! risky: matches *.sql
+| + public/phpinfo.php                               +1   0
+|   ! risky: matches phpinfo.php
+|
+| ! 2 risky files left out on LIVE: they rarely belong on a web server; r in the review or --allow-risky selects them
+
+  Upload 1 file to production?  LIVE | 6.0 KB
+   > Upload      Cancel 
+  enter upload | esc cancel | ^ files | v list all | r risky

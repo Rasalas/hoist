@@ -45,7 +45,11 @@ server (.hoist/includes.json): unchanged folders are skipped without listing
 them, changed files join the run, and files hoist uploaded that are gone
 locally become delete candidates. Without a manifest yet, push compares them
 with the server's files once (sizes, then content unless --fast) and records
-the manifest. --no-includes leaves include files out.`,
+the manifest. --no-includes leaves include files out.
+
+Risky files (database dumps, .env files, archives, logs, keys, tests/; see
+README) are marked in the plan. On LIVE targets they start deselected: r in
+the review selects them, --allow-risky keeps them selected (also in --plan).`,
 		Example: `  hoist push
   hoist push --dry-run
   hoist push wp-content/themes/acme/style.css
@@ -70,6 +74,7 @@ the manifest. --no-includes leaves include files out.`,
 	f.BoolVar(&o.WithIncludes, "with-includes", false, "accepted for old scripts; include files are checked by default")
 	_ = f.MarkHidden("with-includes")
 	f.BoolVar(&o.Fast, "fast", false, "without an include manifest: compare include files by size only")
+	f.BoolVar(&o.AllowRisky, "allow-risky", false, "keep risky files (dumps, .env, archives, keys) selected on LIVE targets")
 	addPlanApplyFlags(cmd, &o.Plan, &o.Apply)
 	return cmd
 }

@@ -73,6 +73,7 @@ type PlanOptions struct {
 	Fast         bool     `json:"fast,omitempty"`
 	Force        bool     `json:"force,omitempty"`
 	Clean        bool     `json:"clean,omitempty"`
+	AllowRisky   bool     `json:"allow_risky,omitempty"`
 	Excludes     []string `json:"excludes,omitempty"` // hoist restore
 }
 

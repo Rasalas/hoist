@@ -75,6 +75,12 @@ type Target struct {
 	TLSServerName string `toml:"tls_server_name,omitempty"`
 	// Strategy overrides the deploy strategy inferred from the protocol (ADR 027).
 	Strategy string `toml:"strategy,omitempty"`
+	// Risky adds gitignore-style patterns to hoist's list of risky files;
+	// AllowRisky takes files off it (ADR 033).
+	Risky      []string `toml:"risky,omitempty"`
+	AllowRisky []string `toml:"allow_risky,omitempty"`
+	// SiteURL is the public address of the remote root, for hoist doctor.
+	SiteURL string `toml:"url,omitempty"`
 
 	// Only set when read from sftp.json; never written back.
 	PlainPassword   string `toml:"-"`
@@ -208,6 +214,12 @@ func (t *Target) Validate() error {
 	case "", StrategyAuto, StrategyFilePhase:
 	default:
 		return fmt.Errorf("target %q: unknown strategy %q (want auto or filephase)", t.Name, t.Strategy)
+	}
+	if t.SiteURL != "" {
+		u, err := url.Parse(t.SiteURL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("target %q: url must be the site's address, like https://example.com/shop", t.Name)
+		}
 	}
 	return nil
 }

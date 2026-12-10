@@ -189,6 +189,9 @@ Cancelling leaves `Aborted; nothing changed.` (stderr) and exit 130.
   (`d`, or `--delete`) they are muted and a note says they stay on the server.
   The delete of a case-only rename is on from the start and says so in muted
   text: `− Foo.php (old case of foo.php)`.
+- **Risky files** get a warning-colored line below the row
+  (`! risky: matches *.sql`, `! risky files below` on a folder) and a note
+  under the plan. On LIVE they start deselected; `r` toggles them.
 - **Drift**: a file that changed on the server since the base gets a warning
   line below it (`! changed on the server since 3f9c2a1`).
 - **Grouping**: more than 20 rows (the budget) collapse by folder. hoist picks

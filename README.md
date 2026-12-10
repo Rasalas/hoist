@@ -44,7 +44,7 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | Command | What it does |
 | --- | --- |
 | `hoist status [--since REF \| --since-date DATE] [-u] [--offline] [--porcelain] [--json] [paths...]` | List added (A), modified (M), deleted (D) and renamed (R) files after ignore rules. |
-| `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [--no-includes] [--fast] [-n] [--yes] [--plan \| --apply ID] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
+| `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [--no-includes] [--fast] [--allow-risky] [-n] [--yes] [--plan \| --apply ID] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
 | `hoist verify [--since REF \| --since-date DATE] [--ref REF] [--extra] [--fast] [--json] [paths...]` | Compare the server with the files of HEAD. |
 | `hoist rollback [backup-id] [--list] [-n] [--yes] [--plan \| --apply ID] [--force] [--json]` | Restore the server from a backup. |
 | `hoist mark [commit] [--yes] [--plan \| --apply ID] [--force] [--json]` | Write the deploy marker for a commit once every file of it matches the server. |
@@ -52,6 +52,7 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | `hoist restore [snapshot-id] [paths...] [--delete] [--exclude PATTERN]... [--fast] [-n] [--yes] [--plan \| --apply ID] [--from DIR] [--json]` | Put the server back to a snapshot. |
 | `hoist clean [remote-dir] [-n] [--yes] [--plan \| --apply ID]` | Remove temp files that interrupted runs left on the server. |
 | `hoist unlock [--yes]` | Show who holds the deploy lock and remove it. |
+| `hoist doctor [--json]` | Check over HTTP(S) that the site does not serve `.hoist/` or risky files on the server. Needs `url`. |
 | `hoist ls [remote-path]` | List a remote directory (paths are relative to the remote root unless they start with `/`). |
 | `hoist edit [remote-path] [--max-size SIZE] [--yes]` | Edit one server file in your editor; uploads it with a backup after a diff and confirmation. Without a path, pick the file on the server. |
 | `hoist browse [remote-path]` | Navigate the server: `g` downloads, `e` edits, `n` creates a folder. |
@@ -178,6 +179,19 @@ Runs that change the server hold a lock in `.hoist/lock.json` with your user nam
 - `hoist unlock` shows the holder and removes the lock after you confirm (`--yes` on staging and dev). On a LIVE target without a terminal it refuses; wait for the lock to expire.
 - The lock is best effort: FTP cannot create a file only if it does not exist, so hoist writes the lock, then reads it back to check it won.
 
+### Risky files
+
+Some files rarely belong on a web server and leak data when it serves them. hoist marks these in every plan (`! risky: matches *.sql`):
+
+`*.sql`, `*.sqlite`, `*.sqlite3`, `.env*`, `*.log`, `*.bak`, `*~`, `*.zip`, `*.tar`, `*.tar.*`, `*.tgz`, `*.gz`, `phpinfo.php`, `tests/`, `docker-compose*.yml`, `docker-compose*.yaml`, `Dockerfile`, `.DS_Store`, `*.pem`, `id_*`
+
+- On LIVE targets risky files start deselected. `r` in the review selects them; `--allow-risky` keeps them selected (with `--plan` it is saved in the plan). Leaving them out does not make a push partial: the deploy marker still moves on.
+- On staging and dev they are only marked.
+- A target's `risky` patterns add to the list, `allow_risky` patterns take files off it (`allow_risky = [".env.example"]`).
+- Files deployed through `include` patterns (vendor/, dist/) are checked only against the target's own `risky` patterns: dependency trees are full of `tests/` folders and archives, and leaving parts of them out would break them.
+
+With `url` set on the target, `hoist doctor` checks what the site serves: it reads the server, then fetches `<url>/.hoist/deployed.json`, `<url>/.hoist/includes.json` and every risky file it found there (up to 50). A file the site returns with its content is exposed (exit 3); 401, 403, 404, 410 and redirects count as protected; anything else, such as a front controller answering 200 with a page, is reported as unclear. hoist fetches only URLs below `url` and never follows redirects. After a push, hoist also checks `<url>/.hoist/deployed.json` once and warns if the site serves it.
+
 ### Verify
 
 `hoist verify` compares the server with the committed files at HEAD (`--ref` picks another commit) and lists files that are missing or differ. Sizes come from one directory listing per folder. Files of equal size are downloaded and compared by content unless `--fast`. Files deployed through `include` are compared with the working tree.
@@ -193,6 +207,7 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
 - Every target is **LIVE** unless `env = "staging"` or `env = "dev"`. sftp.json targets are always LIVE. The target card at the top of every command shows which one you are on, LIVE in red.
 - In a terminal, `push`, `rollback`, `restore`, `edit`, `mark` and `clean` print the plan and then ask with two buttons. **Upload** has the focus: `enter` or `y` runs it, `esc` or `n` cancels. Keys you typed before the question appeared are thrown away. `↑` opens the file list: `space` toggles a file or folder, `enter` shows its diff, `/` filters, `d` arms remote deletes, `esc` goes back.
 - Without a terminal (CI, pipes, `--json`), staging and dev accept `--yes`. LIVE needs a saved plan: `--plan` checks the server, prints the plan and saves it with an id; `--apply <id>` runs exactly that plan within 24 hours. It refuses with exit 2 if the plan is unknown or expired or your files changed, and with exit 3 if the server changed. `--yes` alone is refused on LIVE. `--confirm-host` no longer exists and exits 2.
+- Risky files start deselected on LIVE (`r` in the review, or `--allow-risky`).
 - Remote deletes need `--delete` (or `d` in the review). Deleting a file that is already gone counts as success.
 - `--dry-run` never opens a connection, so it shows the plan against the merge-base or `--since`, not the marker.
 - When the server rejects the password, hoist asks for it once more in an interactive session.
@@ -205,7 +220,7 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
 | 0 | Success, or nothing to do. |
 | 1 | Transfer, connection or auth failure, or another run holds the deploy lock. The server is unchanged or was restored. For `backup`: the snapshot is incomplete. |
 | 2 | Config, git range, missing marker or missing confirmation. |
-| 3 | Drift found by push or rollback, or a verify mismatch. Nothing changed. |
+| 3 | Drift found by push or rollback, a verify mismatch, or a file that `hoist doctor` found exposed. Nothing changed. |
 | 4 | The server is inconsistent: a failed run could not put every file back. See the listed files and the backup. |
 | 130 | Aborted by the user. |
 
@@ -262,6 +277,9 @@ ignore = ["/tests", "*.md"]
 | `ignore` | — | gitignore-style patterns relative to `local_root`. |
 | `include` | — | gitignore-style patterns for files to deploy although the ignore file excludes them. |
 | `include_with_ranges` | — | Accepted for older configs; range pushes check include files by default. |
+| `risky` | — | gitignore-style patterns added to the list of risky files. |
+| `allow_risky` | — | gitignore-style patterns for files that are never risky. |
+| `url` | — | The site's public address of `remote_root` (`https://example.com/shop`), for `hoist doctor`. |
 | `ignore_file` | `.gitignore` | Ignore file relative to the project root. |
 | `use_temp_file` | `true` | Upload everything to temp names first, then rename (two-phase upload). |
 | `strategy` | `auto` | How runs reach the server. `auto` picks it from the protocol; today every protocol uses `filephase` (the two-phase file upload), the only strategy so far. |
@@ -314,7 +332,7 @@ Target names: the slugged `name` (or `default`), `config-N` for unnamed array en
 - `NO_COLOR` (even empty) removes colors but keeps bold/reverse. `HOIST_COLOR_SCHEME=light|dark` overrides detection. `HOIST_ASCII=1` forces ASCII symbols.
 - `hoist status --json` adds `lock` (owner, operation, acquired and expiry time) while another run holds the deploy lock.
 - `hoist status --porcelain` prints `KIND<TAB>PATH` (renames: `R<TAB>OLD<TAB>NEW`).
-- `--json` on `status`, `push`, `verify`, `rollback`, `backup` and `restore` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `locked`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; their entries and those in `files` and `deletes` carry `"include": true`), `include_check` (`mode`: `manifest`, `compare` or `off`, `unchanged`, `folders_listed`, `tampered`), `includes_written` and `case_clashes`; a delete that belongs to a case-only rename carries `case_of` (the new path); verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`. New fields may appear; existing ones keep their names and meaning within a schema version.
+- `--json` on `status`, `push`, `verify`, `rollback`, `backup`, `restore` and `doctor` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `locked`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; their entries and those in `files` and `deletes` carry `"include": true`), `include_check` (`mode`: `manifest`, `compare` or `off`, `unchanged`, `folders_listed`, `tampered`), `includes_written`, `case_clashes` and `risky_left_out` (risky files left out on LIVE); uploads that are risky carry `risky` (the pattern); a delete that belongs to a case-only rename carries `case_of` (the new path); verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`; doctor prints `url`, `result` (`ok`, `exposed`, `error`), `exit_code`, `checks` (`path`, `url`, `status`, `result`: `protected`, `exposed` or `unclear`, `note`) and `unchecked`. New fields may appear; existing ones keep their names and meaning within a schema version.
 
 ## CI
 

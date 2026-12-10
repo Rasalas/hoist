@@ -278,8 +278,10 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 			Key: pwKey, Label: "Password for " + t.Protocol + "://" + id,
 			Ref: t.Password, Plain: t.PlainPassword, StoreRef: config.DefaultKeychainRef(t),
 		}),
-		HostKeys: hk,
-		Warn:     c.warn,
+		HostKeys:  hk,
+		Warn:      c.warn,
+		SSHConfig: c.rt.sshConfig(),
+		Getenv:    c.rt.Getenv,
 	}
 	if t.PrivateKey != "" {
 		opts.Passphrase = c.secretFunc(secret.Request{

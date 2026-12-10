@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/rasalas/hoist/internal/remote"
@@ -53,6 +54,25 @@ func (rt *Runtime) Env() func(string) (string, bool) {
 		return os.LookupEnv
 	}
 	return rt.LookupEnv
+}
+
+// sshConfig is the ssh_config file SSH logins read: $HOIST_SSH_CONFIG
+// ("none" turns it off), else ~/.ssh/config.
+func (rt *Runtime) sshConfig() string {
+	if v := rt.Getenv("HOIST_SSH_CONFIG"); v != "" {
+		if v == "none" {
+			return ""
+		}
+		return v
+	}
+	home := rt.Getenv("HOME")
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".ssh", "config")
 }
 
 // newResolver resolves secrets with the runtime's environment (env:VAR).

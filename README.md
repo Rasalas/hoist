@@ -321,11 +321,15 @@ security add-generic-password -U -s hoist -a deploy@ssh.example.com -w
 - Shared hosts often issue the certificate for their own name (`ftp.provider.example`), while sftp.json connects by IP or by the customer's domain. Set `tls_server_name = "ftp.provider.example"`: hoist still connects to `host` but verifies the certificate against that name, and the connection counts as verified.
 - Listings must include dotfiles such as `.htaccess`. hoist uses MLSD when the server offers it and it shows them, otherwise `LIST -a`, otherwise plain `LIST` with a warning that dotfiles are missing. It decides once per connection (ADR 014).
 
+### SFTP and SSH logins
+
+`sftp` and `ssh` targets read `~/.ssh/config` like `ssh` does: `host` may be an alias, and HostName, User, Port, IdentityFile, IdentitiesOnly, IdentityAgent, ProxyJump (also several hops), UserKnownHostsFile and ServerAliveInterval apply. `port` and `user` in config.toml win over the file. ProxyCommand is not supported; use ProxyJump. `HOIST_SSH_CONFIG=<file>` reads another file, `HOIST_SSH_CONFIG=none` none.
+
+Logins try, in this order: `private_key`, the keys in your SSH agent (`SSH_AUTH_SOCK` or IdentityAgent), your IdentityFiles (default `~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa`), then the password. The password is only resolved if the server asks for it. Encrypted IdentityFiles are used through the agent only. An agent that asks for approval (TouchID, Proton Pass) gets 90 seconds.
+
 ### SFTP host keys
 
 Host keys are checked against `~/.ssh/known_hosts` and `~/.config/hoist/known_hosts`. An unknown key is shown with its SHA-256 fingerprint and saved to hoist's file once you trust it (`--trust-host-key` in scripts). A changed key always aborts and names the file and line to fix. `HOIST_KNOWN_HOSTS=<file>` replaces both files.
-
-Authentication tries the private key (if configured), then password and keyboard-interactive. The password is only resolved if the server asks for it.
 
 ### Using .vscode/sftp.json directly
 

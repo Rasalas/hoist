@@ -134,9 +134,14 @@ func (t *Target) TempFile() bool { return t.UseTempFile == nil || *t.UseTempFile
 // VerifyTLS reports whether FTPS certificates are verified.
 func (t *Target) VerifyTLS() bool { return t.TLSVerify == nil || *t.TLSVerify }
 
-// Endpoint is what the transport needs to log in.
+// Endpoint is what the transport needs to log in. SSH logins get the port
+// only when it is set, so ~/.ssh/config can supply it.
 func (t *Target) Endpoint() remote.Endpoint {
-	return remote.Endpoint{Protocol: t.Protocol, Host: t.Host, Port: t.EffectivePort(), User: t.User,
+	port := t.EffectivePort()
+	if t.Protocol == SFTP {
+		port = t.Port
+	}
+	return remote.Endpoint{Protocol: t.Protocol, Host: t.Host, Port: port, User: t.User,
 		PrivateKey: t.PrivateKey, TLSServerName: t.TLSServerName, VerifyTLS: t.VerifyTLS()}
 }
 

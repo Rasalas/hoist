@@ -1,4 +1,4 @@
-// Package remote talks to FTP, FTPS and SFTP servers.
+// Package remote talks to FTP, FTPS, SFTP and SSH servers.
 package remote
 
 import (
@@ -55,22 +55,29 @@ const (
 	FTPS         = "ftps"          // explicit TLS required
 	FTPSImplicit = "ftps-implicit" // implicit TLS
 	SFTP         = "sftp"
+	SSH          = "ssh" // SFTP plus commands; see ShellClient
 )
 
 // Endpoint is where and as whom to log in. Port is the effective port.
 type Endpoint struct {
 	Protocol   string
 	Host       string
-	Port       int
-	User       string
-	PrivateKey string // SFTP key file; may start with ~/
+	Port       int    // 0 on sftp and ssh: ~/.ssh/config, else 22
+	User       string // may be empty on sftp and ssh: ~/.ssh/config, else the local user
+	PrivateKey string // SSH key file; may start with ~/
 	// TLSServerName is the name the FTPS certificate must be issued for when it is not Host.
 	TLSServerName string
 	VerifyTLS     bool
 }
 
 // Addr is host:port.
-func (e Endpoint) Addr() string { return net.JoinHostPort(e.Host, strconv.Itoa(e.Port)) }
+func (e Endpoint) Addr() string {
+	port := e.Port
+	if port == 0 && (e.Protocol == SFTP || e.Protocol == SSH) {
+		port = 22
+	}
+	return net.JoinHostPort(e.Host, strconv.Itoa(port))
+}
 
 // SecretFunc returns a secret on demand, so nothing is asked unless the server needs it.
 type SecretFunc func() (string, error)
@@ -80,9 +87,17 @@ type Options struct {
 	Endpoint   Endpoint
 	Password   SecretFunc
 	Passphrase SecretFunc
-	HostKeys   *HostKeys // SFTP only
+	HostKeys   *HostKeys // SFTP and SSH
 	Warn       func(string)
-	Timeout    time.Duration
+	// Timeout limits connecting; AuthTimeout the SSH login while an agent
+	// may be waiting for the user to approve a signature.
+	Timeout     time.Duration
+	AuthTimeout time.Duration
+	// SSHConfig is the ssh_config file (usually ~/.ssh/config); its folder
+	// holds the default identity files. Empty uses neither.
+	SSHConfig string
+	// Getenv reads SSH_AUTH_SOCK, HOME and variables IdentityAgent names.
+	Getenv func(string) string
 	// RootCAs overrides the system CA pool (tests).
 	RootCAs *x509.CertPool
 }
@@ -92,12 +107,17 @@ func Dial(ctx context.Context, o Options) (Client, error) {
 	if o.Timeout == 0 {
 		o.Timeout = 20 * time.Second
 	}
+	if o.AuthTimeout == 0 {
+		o.AuthTimeout = 90 * time.Second
+	}
 	if o.Warn == nil {
 		o.Warn = func(string) {}
 	}
 	switch o.Endpoint.Protocol {
 	case SFTP:
 		return dialSFTP(ctx, o)
+	case SSH:
+		return dialShell(ctx, o)
 	case FTP, FTPS, FTPSImplicit:
 		return dialFTP(ctx, o)
 	default:

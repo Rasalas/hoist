@@ -24,7 +24,7 @@ func testRuntime(t *testing.T) *app.Runtime {
 		return rt.(*app.Runtime)
 	}
 	noTerminal := errors.New("no terminal in tests")
-	env := map[string]string{"HOIST_KNOWN_HOSTS": filepath.Join(t.TempDir(), "known_hosts")}
+	env := map[string]string{"HOIST_KNOWN_HOSTS": filepath.Join(t.TempDir(), "known_hosts"), "HOIST_SSH_CONFIG": "none"}
 	for _, k := range []string{"HOME", "PATH"} {
 		env[k] = os.Getenv(k)
 	}

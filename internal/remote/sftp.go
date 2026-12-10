@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,75 +23,31 @@ type sftpClient struct {
 }
 
 func dialSFTP(ctx context.Context, o Options) (Client, error) {
-	t := o.Endpoint
-	addr := t.Addr()
-
-	var auths []ssh.AuthMethod
-	if t.PrivateKey != "" {
-		signer, err := loadKey(t.PrivateKey, o.Passphrase)
-		if err != nil {
-			return nil, err
-		}
-		auths = append(auths, ssh.PublicKeys(signer))
-	}
-	if o.Password != nil {
-		// Ask for the password only if the server gets that far.
-		var once sync.Once
-		var pw string
-		var pwErr error
-		get := func() (string, error) {
-			once.Do(func() { pw, pwErr = o.Password() })
-			return pw, pwErr
-		}
-		auths = append(auths,
-			ssh.PasswordCallback(get),
-			ssh.KeyboardInteractive(func(_, _ string, questions []string, echos []bool) ([]string, error) {
-				answers := make([]string, len(questions))
-				for i, q := range questions {
-					if echos[i] || !strings.Contains(strings.ToLower(q), "password") {
-						return nil, fmt.Errorf("unsupported keyboard-interactive prompt %q", q)
-					}
-					p, err := get()
-					if err != nil {
-						return nil, err
-					}
-					answers[i] = p
-				}
-				return answers, nil
-			}),
-		)
-	}
-
-	hk := o.HostKeys
-	if hk == nil {
-		hk = &HostKeys{}
-	}
-	cb, algos, err := hk.Callback(addr)
+	sc, err := dialSSH(ctx, o)
 	if err != nil {
 		return nil, err
 	}
-	cfg := &ssh.ClientConfig{
-		User:              t.User,
-		Auth:              auths,
-		HostKeyCallback:   cb,
-		HostKeyAlgorithms: algos,
-		Timeout:           o.Timeout,
-	}
+	return startSFTP(sc)
+}
 
-	d := net.Dialer{Timeout: o.Timeout}
-	conn, err := d.DialContext(ctx, "tcp", addr)
+// dialShell is protocol ssh: SFTP plus commands on one connection.
+func dialShell(ctx context.Context, o Options) (Client, error) {
+	sc, err := dialSSH(ctx, o)
 	if err != nil {
 		return nil, err
 	}
-	c, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
-	if err != nil {
-		_ = conn.Close()
-		if strings.Contains(err.Error(), "unable to authenticate") {
-			return nil, &AuthError{Err: err}
-		}
+	if err := probeShell(ctx, sc, o.Timeout); err != nil {
+		_ = sc.Close()
 		return nil, err
 	}
-	sc := ssh.NewClient(c, chans, reqs)
+	c, err := startSFTP(sc)
+	if err != nil {
+		return nil, err
+	}
+	return &shellClient{c.(*sftpClient)}, nil
+}
+
+func startSFTP(sc *ssh.Client) (Client, error) {
 	client, err := sftp.NewClient(sc, sftp.UseConcurrentWrites(true))
 	if err != nil {
 		_ = sc.Close()

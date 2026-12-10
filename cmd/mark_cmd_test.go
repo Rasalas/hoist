@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 )
 
@@ -19,13 +19,13 @@ func revParse(t *testing.T, dir, rev string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func serverMarker(t *testing.T, mem *remotetest.Mem) *deploy.Marker {
+func serverMarker(t *testing.T, mem *remotetest.Mem) *meta.Marker {
 	t.Helper()
 	raw, ok := mem.Get("/www/.hoist/deployed.json")
 	if !ok {
 		return nil
 	}
-	m, err := deploy.ParseMarker([]byte(raw))
+	m, err := meta.ParseMarker([]byte(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestMarkWritesTheMarkerOnlyWhenTheServerMatches(t *testing.T) {
 		Result string          `json:"result"`
 		Commit string          `json:"commit"`
 		Verify *jsonVerify     `json:"verify"`
-		Marker *deploy.Marker  `json:"written_marker"`
+		Marker *meta.Marker    `json:"written_marker"`
 		Backup string          `json:"backup"`
 		Files  json.RawMessage `json:"files"`
 	}

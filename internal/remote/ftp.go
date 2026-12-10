@@ -317,21 +317,13 @@ func (c *ftpClient) MkdirAll(ctx context.Context, dir string) error {
 	return nil
 }
 
-func (c *ftpClient) Upload(ctx context.Context, r io.Reader, remotePath string, temp bool) error {
+func (c *ftpClient) Upload(ctx context.Context, r io.Reader, remotePath string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !temp {
-		return c.conn.Stor(remotePath, r)
-	}
-	tmp := tempName(remotePath)
-	if err := c.conn.Stor(tmp, r); err != nil {
-		_ = c.conn.Delete(tmp)
-		return err
-	}
-	return replace(c.conn.Rename, c.conn.Delete, tmp, remotePath)
+	return c.conn.Stor(remotePath, r)
 }
 
 func (c *ftpClient) Download(ctx context.Context, remotePath string, w io.Writer, limit int64) error {
@@ -406,7 +398,7 @@ func (c *ftpClient) Rename(ctx context.Context, from, to string) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return replace(c.conn.Rename, c.conn.Delete, from, to)
+	return c.conn.Rename(from, to)
 }
 
 func (c *ftpClient) RemoveDir(ctx context.Context, dir string) error {

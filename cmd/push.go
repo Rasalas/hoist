@@ -9,6 +9,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
 	"github.com/rasalas/hoist/internal/ui/view"
@@ -423,7 +424,7 @@ func (r *runReport) outcome(out deploy.Outcome, written []byte) {
 	}
 	if written != nil && out.State == deploy.Complete {
 		r.MarkerSet = true
-		r.Written, _ = deploy.ParseMarker(written)
+		r.Written, _ = meta.ParseMarker(written)
 	}
 }
 

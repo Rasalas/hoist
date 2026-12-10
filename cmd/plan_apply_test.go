@@ -87,6 +87,7 @@ func TestApplyRefusesWhatChanged(t *testing.T) {
 		}, exitUsage, "HEAD moved"},
 		{"server file", func(t *testing.T, _ string, mem *remotetest.Mem) { mem.Files["/www/index.php"] = []byte("hotfix") }, exitDrift, "server changed"},
 		{"marker", func(t *testing.T, _ string, mem *remotetest.Mem) {
+			mem.Dirs["/www/.hoist"] = true
 			mem.Files["/www/.hoist/deployed.json"] = []byte(`{"schema":1,"commit":"0000000000000000000000000000000000000000"}`)
 		}, exitDrift, "server changed"},
 		{"target", func(t *testing.T, dir string, _ *remotetest.Mem) {

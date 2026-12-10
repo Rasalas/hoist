@@ -110,11 +110,11 @@ func exercise(t *testing.T, c Client) {
 	}
 	file := dir + "/index.php"
 	for _, content := range []string{"<?php echo 1;", "<?php echo 2; // overwritten"} {
-		if err := c.Upload(ctx, strings.NewReader(content), file, true); err != nil {
+		if err := c.Upload(ctx, strings.NewReader(content), file); err != nil {
 			t.Fatalf("Upload: %v", err)
 		}
 	}
-	if err := c.Upload(ctx, strings.NewReader(""), dir+"/empty.txt", false); err != nil {
+	if err := c.Upload(ctx, strings.NewReader(""), dir+"/empty.txt"); err != nil {
 		t.Fatalf("Upload empty without temp: %v", err)
 	}
 	entries, err := c.List(ctx, dir)
@@ -158,7 +158,7 @@ func exercise(t *testing.T, c Client) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{".htaccess", "-a", "ümlaut ä.txt"} {
-		if err := c.Upload(ctx, strings.NewReader("deny"), sp+"/"+name, false); err != nil {
+		if err := c.Upload(ctx, strings.NewReader("deny"), sp+"/"+name); err != nil {
 			t.Fatalf("upload %s: %v", name, err)
 		}
 	}
@@ -200,7 +200,7 @@ func exercise(t *testing.T, c Client) {
 		t.Fatal(err)
 	}
 	// Rename replaces an existing file; RemoveDir removes empty folders only.
-	if err := c.Upload(ctx, strings.NewReader("new"), sp+"/.x.hoist-1.tmp", false); err != nil {
+	if err := c.Upload(ctx, strings.NewReader("new"), sp+"/.x.hoist-1.tmp"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Rename(ctx, sp+"/.x.hoist-1.tmp", sp+"/.htaccess"); err != nil {

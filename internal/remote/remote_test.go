@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/textproto"
-	"path"
 	"strings"
 	"sync"
 	"testing"
@@ -41,68 +40,6 @@ func TestJoinAndRel(t *testing.T) {
 	}
 }
 
-func TestTempNameStaysInDirectoryAndIsHidden(t *testing.T) {
-	n := tempName("/www/css/app.css")
-	if !strings.HasPrefix(n, "/www/css/.app.css.hoist-") || !strings.HasSuffix(n, ".tmp") {
-		t.Errorf("tempName = %q", n)
-	}
-}
-
-// fakeFS records renames and can refuse to overwrite, like some FTP servers.
-type fakeFS struct {
-	files        map[string]string
-	noOverwrite  bool
-	failRenameTo string
-}
-
-func (f *fakeFS) rename(from, to string) error {
-	if _, exists := f.files[to]; exists && f.noOverwrite {
-		return errors.New("550 file exists")
-	}
-	if to == f.failRenameTo && strings.Contains(from, ".hoist-") && !strings.HasSuffix(from, ".bak") {
-		return errors.New("550 denied")
-	}
-	f.files[to] = f.files[from]
-	delete(f.files, from)
-	return nil
-}
-
-func (f *fakeFS) remove(p string) error { delete(f.files, p); return nil }
-
-func TestReplace(t *testing.T) {
-	f := &fakeFS{files: map[string]string{"a": "old", "tmp": "new"}, noOverwrite: true}
-	if err := replace(f.rename, f.remove, "tmp", "a"); err != nil {
-		t.Fatal(err)
-	}
-	if f.files["a"] != "new" || len(f.files) != 1 {
-		t.Errorf("files = %v", f.files)
-	}
-}
-
-func TestReplaceRestoresOldFileOnFailure(t *testing.T) {
-	f := &fakeFS{files: map[string]string{"a": "old", "x.hoist-1.tmp": "new"}, noOverwrite: true, failRenameTo: "a"}
-	if err := replace(f.rename, f.remove, "x.hoist-1.tmp", "a"); err == nil {
-		t.Fatal("expected error")
-	}
-	if f.files["a"] != "old" || len(f.files) != 1 {
-		t.Errorf("old file not restored or temp left: %v", f.files)
-	}
-}
-
-func TestLeftoverNames(t *testing.T) {
-	for name, want := range map[string]bool{
-		path.Base(TempName("/www/app.css", "0a1b2c3d")):          true,
-		path.Base(TempName("/www/app.css", "0a1b2c3d")) + ".bak": true,
-		".app.css.hoist-zz.tmp":                                  false,
-		"app.css.hoist-0a1b2c3d.tmp":                             false,
-		"app.css":                                                false,
-	} {
-		if IsLeftover(name) != want {
-			t.Errorf("IsLeftover(%q) != %v", name, want)
-		}
-	}
-}
-
 type flaky struct {
 	remotetestless
 	fails int
@@ -116,7 +53,7 @@ type remotetestless struct{}
 func (remotetestless) List(context.Context, string) ([]Entry, error)            { return nil, nil }
 func (remotetestless) MkdirAll(context.Context, string) error                   { return nil }
 func (remotetestless) Stat(context.Context, string) (Entry, error)              { return Entry{}, nil }
-func (remotetestless) Upload(context.Context, io.Reader, string, bool) error    { return nil }
+func (remotetestless) Upload(context.Context, io.Reader, string) error          { return nil }
 func (remotetestless) Download(context.Context, string, io.Writer, int64) error { return nil }
 func (remotetestless) Remove(context.Context, string) error                     { return nil }
 func (remotetestless) Rename(context.Context, string, string) error             { return nil }
@@ -135,7 +72,7 @@ func (f *flaky) List(context.Context, string) ([]Entry, error) {
 	return []Entry{{Name: "ok"}}, nil
 }
 
-func (f *flaky) Upload(context.Context, io.Reader, string, bool) error {
+func (f *flaky) Upload(context.Context, io.Reader, string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ups++
@@ -196,7 +133,7 @@ func TestReconnectingSwapIsRaceFree(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 200; j++ {
-				_ = c.Upload(ctx, strings.NewReader("x"), "/f", false)
+				_ = c.Upload(ctx, strings.NewReader("x"), "/f")
 				_ = c.MkdirAll(ctx, "/d")
 				_ = c.Remove(ctx, "/f")
 				_ = c.Rename(ctx, "/a", "/b")

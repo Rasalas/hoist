@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -126,7 +126,7 @@ func Extra(ctx context.Context, c remote.Client, root, dir string, known map[str
 	var out []Check
 	err := remote.Walk(ctx, c, dir, func(e remote.Entry) error {
 		rel := strings.TrimPrefix(strings.TrimPrefix(e.Path, strings.TrimSuffix(root, "/")), "/")
-		if rel == config.Dir || remote.IsLeftover(e.Name) {
+		if meta.IsReserved(rel) {
 			if e.IsDir {
 				return remote.ErrSkipDir
 			}
@@ -144,26 +144,5 @@ func Extra(ctx context.Context, c remote.Client, root, dir string, known map[str
 		return nil
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Rel < out[j].Rel })
-	return out, err
-}
-
-// FindLeftovers walks dir and returns temp and .bak files of interrupted
-// runs. skip gets paths relative to root; .hoist/ is always searched.
-func FindLeftovers(ctx context.Context, c remote.Client, root, dir string, skip func(rel string, isDir bool) bool) ([]remote.Entry, error) {
-	var out []remote.Entry
-	err := remote.Walk(ctx, c, dir, func(e remote.Entry) error {
-		rel := strings.TrimPrefix(strings.TrimPrefix(e.Path, strings.TrimSuffix(root, "/")), "/")
-		if e.IsDir {
-			if rel != config.Dir && skip(rel, true) {
-				return remote.ErrSkipDir
-			}
-			return nil
-		}
-		if remote.IsLeftover(e.Name) {
-			out = append(out, e)
-		}
-		return nil
-	})
-	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, err
 }

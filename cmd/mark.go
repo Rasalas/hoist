@@ -9,6 +9,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/ui/view"
 	"github.com/spf13/cobra"
@@ -109,7 +110,7 @@ func runMark(cmd *cobra.Command, args []string) error {
 	}
 	defer c.Close()
 	scr.spin("Reading the deploy marker")
-	current, raw, err := deploy.ReadMarker(ctx, c, t.RemoteRoot)
+	current, raw, err := meta.Store{C: c, Root: t.RemoteRoot}.ReadMarker(ctx)
 	scr.stop()
 	rep.MarkerChecked, rep.Marker = err == nil, current
 	scr.print(scr.targetCard(s, append(connStatus(c, conn), markerPart(current, err == nil)...)))
@@ -156,7 +157,7 @@ func runMark(cmd *cobra.Command, args []string) error {
 		branch = pl.repo.Branch()
 	}
 	o.marker = func(_ int, backupID string) []byte {
-		m := &deploy.Marker{Schema: deploy.MarkerSchema, Commit: commit, Branch: branch, DeployedAt: time.Now().UTC().Truncate(time.Second),
+		m := &meta.Marker{Schema: meta.MarkerSchema, Commit: commit, Branch: branch, DeployedAt: time.Now().UTC().Truncate(time.Second),
 			User: localUser(), HoistVersion: Version, Target: t.Name, Backup: backupID, Mark: mark}
 		return m.Encode()
 	}
@@ -213,9 +214,9 @@ func markVerify(ctx context.Context, scr *screen, pl *planned, c remote.Client, 
 }
 
 // markerChange says what a new marker replaces.
-func markerChange(current *deploy.Marker, next []byte) string {
+func markerChange(current *meta.Marker, next []byte) string {
 	to := "no marker"
-	if m, err := deploy.ParseMarker(next); err == nil && m != nil {
+	if m, err := meta.ParseMarker(next); err == nil && m != nil {
 		to = "commit " + gitdiff.Short(m.Commit)
 	}
 	if current == nil {

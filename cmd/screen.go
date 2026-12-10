@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/rasalas/hoist/internal/config"
-	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/secret"
 	"github.com/rasalas/hoist/internal/term"
@@ -175,7 +175,7 @@ func connStatus(c remote.Client, conn *connector) []view.Part {
 }
 
 // markerPart describes the deploy marker.
-func markerPart(m *deploy.Marker, read bool) []view.Part {
+func markerPart(m *meta.Marker, read bool) []view.Part {
 	switch {
 	case m != nil:
 		return []view.Part{view.Muted("deployed " + gitdiff.Short(m.Commit) + " " + term.T.Glyphs.Sep + " " + markerSummary(m))}

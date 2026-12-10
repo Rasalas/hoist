@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/rasalas/hoist/internal/config"
-	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 	"github.com/rasalas/hoist/internal/secret"
@@ -60,7 +60,7 @@ func TestPushWritesMarkerThatBecomesTheBase(t *testing.T) {
 	if _, ok := mem.Get("/www/old.php"); ok {
 		t.Error("old.php should be deleted")
 	}
-	m, err := deploy.ParseMarker([]byte(mustGet(t, mem, "/www/.hoist/deployed.json")))
+	m, err := meta.ParseMarker([]byte(mustGet(t, mem, "/www/.hoist/deployed.json")))
 	if err != nil || m.Target != "web" || m.Backup == "" || m.Uncommitted {
 		t.Fatalf("marker %+v, %v (the untracked .hoist/config.toml must not count as an uncommitted edit)", m, err)
 	}

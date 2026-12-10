@@ -14,6 +14,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/snapshot"
 	"github.com/rasalas/hoist/internal/term"
@@ -94,7 +95,7 @@ type restoreRun struct {
 	paths []string
 
 	o       *op
-	current *deploy.Marker
+	current *meta.Marker
 }
 
 func inScope(rel string, paths []string) bool {
@@ -253,12 +254,12 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, pro
 			}
 		}
 	}
-	cur, raw, err := deploy.ReadMarker(ctx, c, t.RemoteRoot)
+	cur, raw, err := meta.Store{C: c, Root: t.RemoteRoot}.ReadMarker(ctx)
 	if err != nil && raw == nil {
 		return err
 	}
 	r.current, o.prevMarker, o.snapshot = cur, raw, r.m.ID
-	if mk, err := deploy.ParseMarker(r.m.Marker); err == nil {
+	if mk, err := meta.ParseMarker(r.m.Marker); err == nil {
 		o.commit = mk.Commit
 	}
 	r.o = o
@@ -305,7 +306,7 @@ func (r *restoreRun) markerNote() string {
 		return ""
 	}
 	if r.hasMarker() {
-		if mk, err := deploy.ParseMarker(r.m.Marker); err == nil {
+		if mk, err := meta.ParseMarker(r.m.Marker); err == nil {
 			return "the deploy marker goes back to commit " + gitdiff.Short(mk.Commit) + " (as in the snapshot)"
 		}
 		return "the deploy marker goes back to the snapshot's"

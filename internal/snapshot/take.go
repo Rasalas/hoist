@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -89,11 +90,12 @@ func Scan(ctx context.Context, c remote.Client, root string, paths []string, ski
 			switch {
 			case e.IsLink:
 				symlinks = append(symlinks, r)
+			case meta.IsReserved(r):
 			case e.IsDir:
-				if e.Name != ".hoist" && !skip(r, true) {
+				if !skip(r, true) {
 					walk(e.Path)
 				}
-			case !remote.IsLeftover(e.Name) && !skip(r, false):
+			case !skip(r, false):
 				add(e)
 			}
 		}

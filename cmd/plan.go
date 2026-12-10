@@ -11,6 +11,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/spf13/cobra"
 )
@@ -50,7 +51,7 @@ type planned struct {
 	mode   string
 	rng    *gitdiff.Range // nil for explicit paths and --all
 
-	marker     *deploy.Marker
+	marker     *meta.Marker
 	markerRaw  []byte
 	markerRead bool // the server was asked for its marker
 
@@ -100,7 +101,7 @@ func (pl *planned) wantsMarker() bool {
 
 // readMarker fetches .hoist/deployed.json from the server.
 func (pl *planned) readMarker(ctx context.Context, c remote.Client) error {
-	m, raw, err := deploy.ReadMarker(ctx, c, pl.sess.target.RemoteRoot)
+	m, raw, err := meta.Store{C: c, Root: pl.sess.target.RemoteRoot}.ReadMarker(ctx)
 	if err != nil {
 		return err
 	}
@@ -279,7 +280,7 @@ func (pl *planned) markerRange() (gitdiff.Range, error) {
 }
 
 // markerSummary is "2026-12-01 09:00 UTC by tbuck from main".
-func markerSummary(m *deploy.Marker) string {
+func markerSummary(m *meta.Marker) string {
 	s := m.DeployedAt.UTC().Format("2006-01-02 15:04 UTC")
 	if m.User != "" {
 		s += " by " + m.User
@@ -350,8 +351,8 @@ func (pl *planned) newMarker(backupID string) ([]byte, bool) {
 		return nil, false
 	}
 	dirty := planFlags.uncommitted || pl.dirtyPlanned > 0
-	m := &deploy.Marker{
-		Schema: deploy.MarkerSchema, Commit: head, Branch: pl.repo.Branch(), DeployedAt: time.Now().UTC().Truncate(time.Second),
+	m := &meta.Marker{
+		Schema: meta.MarkerSchema, Commit: head, Branch: pl.repo.Branch(), DeployedAt: time.Now().UTC().Truncate(time.Second),
 		User: localUser(), HoistVersion: Version, Target: pl.sess.target.Name, Uncommitted: dirty, Backup: backupID,
 	}
 	return m.Encode(), true

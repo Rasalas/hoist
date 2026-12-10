@@ -79,7 +79,7 @@ func TestIncrementalSnapshotsLinkUnchangedFiles(t *testing.T) {
 	s := Store{Dir: filepath.Join(t.TempDir(), "snapshots")}
 	mem := server()
 	first, dir1 := take(t, s, mem, nil, Options{Jobs: 1})
-	_ = mem.Upload(context.Background(), strings.NewReader("<?php echo 2;"), "/www/index.php", false)
+	_ = mem.Upload(context.Background(), strings.NewReader("<?php echo 2;"), "/www/index.php")
 	second, dir2 := take(t, s, mem, first, Options{Jobs: 2, Dial: func(context.Context) (remote.Client, error) { return mem, nil }})
 	if second.Base != first.ID {
 		t.Errorf("base = %q", second.Base)

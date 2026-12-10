@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/rasalas/hoist/internal/config"
-	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/ignore"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/snapshot"
 	"github.com/rasalas/hoist/internal/term"
@@ -166,7 +166,7 @@ func snapshotJSON(s snapshot.Store, m *snapshot.Manifest) jsonSnapshot {
 			j.Linked++
 		}
 	}
-	if mk, err := deploy.ParseMarker(m.Marker); err == nil {
+	if mk, err := meta.ParseMarker(m.Marker); err == nil {
 		j.Marker = mk
 	}
 	return j
@@ -245,7 +245,7 @@ func (b *backupRun) dialer() func(ctx context.Context) (remote.Client, error) {
 func (b *backupRun) run(ctx context.Context, c remote.Client, report func(listing bool, p snapshot.Progress)) error {
 	start := time.Now()
 	t := b.sess.target
-	_, marker, err := deploy.ReadMarker(ctx, c, t.RemoteRoot)
+	_, marker, err := meta.Store{C: c, Root: t.RemoteRoot}.ReadMarker(ctx)
 	if err != nil && marker == nil {
 		return err
 	}
@@ -488,7 +488,7 @@ func listSnapshots(s snapshot.Store, target string) error {
 			state = "incomplete"
 		}
 		commit := "-"
-		if mk, err := deploy.ParseMarker(m.Marker); err == nil {
+		if mk, err := meta.ParseMarker(m.Marker); err == nil {
 			commit = gitdiff.Short(mk.Commit)
 		}
 		var notes []string

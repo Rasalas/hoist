@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -126,7 +127,7 @@ func Inspect(ctx context.Context, c remote.Client, root string, items []Item, ba
 			return nil, fmt.Errorf("list %s: %w", d, err)
 		}
 		for _, e := range entries {
-			if !e.IsDir && remote.IsLeftover(e.Name) {
+			if !e.IsDir && meta.IsLeftover(e.Name) {
 				in.Leftovers = append(in.Leftovers, e.Path)
 			}
 		}

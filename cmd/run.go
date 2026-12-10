@@ -10,6 +10,7 @@ import (
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -200,7 +201,7 @@ func mkdirOp(ctx context.Context, s *session, c remote.Client, dir string) (*op,
 		return nil, fmt.Errorf("create backup folder: %w", err)
 	}
 	o.backupID, o.backupDir, o.insp, o.mkdirs = id, bdir, in, []string{dir}
-	if _, raw, err := deploy.ReadMarker(ctx, c, s.target.RemoteRoot); err == nil || raw != nil {
+	if _, raw, err := (meta.Store{C: c, Root: s.target.RemoteRoot}).ReadMarker(ctx); err == nil || raw != nil {
 		o.prevMarker = raw
 	}
 	return o, nil

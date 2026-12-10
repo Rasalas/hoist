@@ -99,8 +99,8 @@ func (r *reconnecting) MkdirAll(ctx context.Context, dir string) error {
 	return r.current().MkdirAll(ctx, dir)
 }
 
-func (r *reconnecting) Upload(ctx context.Context, rd io.Reader, p string, temp bool) error {
-	return r.current().Upload(ctx, rd, p, temp)
+func (r *reconnecting) Upload(ctx context.Context, rd io.Reader, p string) error {
+	return r.current().Upload(ctx, rd, p)
 }
 
 func (r *reconnecting) Remove(ctx context.Context, p string) error {

@@ -3,16 +3,13 @@ package remote
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/x509"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"path"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -35,13 +32,13 @@ type Client interface {
 	// Stat describes one file; a missing file yields an error matching fs.ErrNotExist.
 	Stat(ctx context.Context, p string) (Entry, error)
 	MkdirAll(ctx context.Context, dir string) error
-	// Upload writes r to remotePath. With temp set it writes a temporary file
-	// next to it and renames it into place.
-	Upload(ctx context.Context, r io.Reader, remotePath string, temp bool) error
+	// Upload writes r to remotePath, replacing an existing file.
+	Upload(ctx context.Context, r io.Reader, remotePath string) error
 	// Download copies up to limit bytes (0 = all) of remotePath to w.
 	Download(ctx context.Context, remotePath string, w io.Writer, limit int64) error
 	Remove(ctx context.Context, remotePath string) error
-	// Rename moves from to to, replacing an existing file at to.
+	// Rename moves from to to. Whether it replaces an existing file at to
+	// depends on the server; meta.Replace handles both.
 	Rename(ctx context.Context, from, to string) error
 	// RemoveDir removes an empty directory.
 	RemoveDir(ctx context.Context, dir string) error
@@ -132,26 +129,6 @@ func Rel(root, p string) (string, bool) {
 	return strings.TrimPrefix(p, root+"/"), true
 }
 
-func tempName(remotePath string) string { return TempName(remotePath, NewRunID()) }
-
-// NewRunID returns a random id shared by the temp files of one run.
-func NewRunID() string {
-	var b [4]byte
-	_, _ = rand.Read(b[:])
-	return hex.EncodeToString(b[:])
-}
-
-// TempName is the hidden name a file is uploaded to before it is renamed into place.
-func TempName(remotePath, runID string) string {
-	dir, base := path.Split(remotePath)
-	return dir + "." + base + ".hoist-" + runID + ".tmp"
-}
-
-var leftoverRE = regexp.MustCompile(`^\..+\.hoist-[0-9a-f]+\.tmp(\.bak)?$`)
-
-// IsLeftover reports whether name is a temp or backup file of an interrupted hoist run.
-func IsLeftover(name string) bool { return leftoverRE.MatchString(name) }
-
 // Walk calls fn for every entry below dir, depth first. Symlinked
 // directories are reported but not entered.
 func Walk(ctx context.Context, c Client, dir string, fn func(Entry) error) error {
@@ -198,27 +175,6 @@ func (c *countingReader) Read(p []byte) (int, error) {
 		c.fn(int64(n))
 	}
 	return n, err
-}
-
-// replace renames tmp to final. Servers that refuse to rename over an existing
-// file get the old file moved aside first and restored if the swap fails.
-func replace(rename func(from, to string) error, remove func(string) error, tmp, final string) error {
-	err := rename(tmp, final)
-	if err == nil {
-		return nil
-	}
-	bak := tempName(final) + ".bak"
-	if rename(final, bak) != nil {
-		_ = remove(tmp)
-		return fmt.Errorf("rename %s into place: %w", path.Base(tmp), err)
-	}
-	if err := rename(tmp, final); err != nil {
-		_ = rename(bak, final)
-		_ = remove(tmp)
-		return fmt.Errorf("rename %s into place: %w", path.Base(tmp), err)
-	}
-	_ = remove(bak)
-	return nil
 }
 
 // Home returns the login directory when the client knows it, else "/".

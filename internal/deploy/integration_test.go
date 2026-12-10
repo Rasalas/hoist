@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 	"github.com/rasalas/hoist/internal/remote/testservers"
@@ -39,7 +40,7 @@ func newLive(t *testing.T, s testservers.Server, local, server map[string]string
 		if err := l.c.MkdirAll(context.Background(), filepathDir(p)); err != nil {
 			t.Fatal(err)
 		}
-		if err := l.c.Upload(context.Background(), strings.NewReader(content), p, false); err != nil {
+		if err := l.c.Upload(context.Background(), strings.NewReader(content), p); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -67,13 +68,13 @@ func (l *live) job(c remote.Client, ups, dels []Item, base BaseFunc) *Job {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	_, raw, err := ReadMarker(context.Background(), c, l.root)
+	_, raw, err := meta.Store{C: c, Root: l.root}.ReadMarker(context.Background())
 	if err != nil {
 		l.t.Fatal(err)
 	}
 	return &Job{RemoteRoot: l.root, Uploads: ups, Deletes: dels, Temp: true, Inspection: in, BackupDir: l.backup,
 		Manifest: &Manifest{ID: "it", Kind: KindDeploy, Target: "it", RemoteRoot: l.root, HadMarker: raw != nil, PreviousMarker: raw},
-		Marker:   (&Marker{Schema: 1, Commit: sha1, Target: "it"}).Encode()}
+		Marker:   (&meta.Marker{Schema: 1, Commit: sha1, Target: "it"}).Encode()}
 }
 
 // files downloads everything below the root, by relative path.
@@ -182,11 +183,11 @@ func TestLiveDeployVerifyRollback(t *testing.T) {
 			t.Error("old.php should be deleted")
 		}
 		for p := range got {
-			if remote.IsLeftover(filepath.Base(p)) {
+			if meta.IsLeftover(filepath.Base(p)) {
 				t.Errorf("temp file left: %s", p)
 			}
 		}
-		m, _, err := ReadMarker(context.Background(), l.c, l.root)
+		m, _, err := meta.Store{C: l.c, Root: l.root}.ReadMarker(context.Background())
 		if err != nil || m == nil || m.Commit != sha1 {
 			t.Fatalf("marker = %+v, %v", m, err)
 		}

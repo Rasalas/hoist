@@ -1,7 +1,6 @@
 package deploy
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -13,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -120,7 +120,7 @@ func Execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Out
 	if on == nil {
 		on = func(Event) {}
 	}
-	r := &runner{ctx: ctx, live: context.WithoutCancel(ctx), c: c, job: job, on: on, nUp: len(job.Uploads), runID: remote.NewRunID(),
+	r := &runner{ctx: ctx, live: context.WithoutCancel(ctx), c: c, job: job, on: on, nUp: len(job.Uploads), runID: meta.NewRunID(),
 		sums: map[string][32]byte{}, sizes: map[string]int64{}}
 	for _, it := range job.Items() {
 		r.results = append(r.results, Result{Item: it, Status: Queued})
@@ -152,13 +152,13 @@ func (r *runner) run() Outcome {
 		}
 	}
 	var out Outcome
-	for _, p := range job.Leftovers {
+	if len(job.Leftovers) > 0 {
 		r.emit(StageClean, -1, Running, 0, nil, 0)
-		if err := r.c.Remove(r.live, p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("could not remove %s: %v", p, err))
-			continue
+		cleaned, problems := r.store().CleanLeftovers(r.live, job.Leftovers)
+		out.Cleaned = cleaned
+		for _, err := range problems {
+			out.Warnings = append(out.Warnings, err.Error())
 		}
-		out.Cleaned = append(out.Cleaned, p)
 	}
 
 	// Phase 1.
@@ -170,10 +170,10 @@ func (r *runner) run() Outcome {
 				out.State, out.Err, out.Stage = Unchanged, r.ctx.Err(), StageUpload
 				return out
 			}
-			tmp := remote.TempName(it.Remote, r.runID)
+			tmp := meta.TempName(it.Remote, r.runID)
 			t0 := time.Now()
 			r.emit(StageUpload, i, Running, 0, nil, 0)
-			err := r.put(i, it, tmp, false)
+			err := r.put(i, it, tmp)
 			if err != nil {
 				r.temps[i] = tmp // may exist partially
 				r.emit(StageUpload, i, Failed, 0, err, time.Since(t0))
@@ -197,9 +197,9 @@ func (r *runner) run() Outcome {
 		r.emit(StageSwap, i, Running, 0, nil, 0)
 		var err error
 		if job.Temp {
-			err = r.c.Rename(r.live, r.temps[i], it.Remote)
+			err = meta.Replace(r.live, r.c, r.temps[i], it.Remote, r.runID)
 		} else {
-			err = r.put(i, it, it.Remote, false)
+			err = r.put(i, it, it.Remote)
 		}
 		if err != nil {
 			r.emit(StageSwap, i, Failed, 0, err, time.Since(t0))
@@ -253,7 +253,7 @@ func (r *runner) run() Outcome {
 }
 
 // put uploads item i's local file to dest and records what was written.
-func (r *runner) put(i int, it Item, dest string, temp bool) error {
+func (r *runner) put(i int, it Item, dest string) error {
 	if dir := path.Dir(dest); dir != "." && dir != "/" {
 		if err := r.c.MkdirAll(r.live, dir); err != nil {
 			return err
@@ -270,7 +270,7 @@ func (r *runner) put(i int, it Item, dest string, temp bool) error {
 		sent += n
 		r.on(Event{Stage: StageUpload, Index: i, Item: it, Status: Running, Bytes: sent})
 	})
-	if err := r.c.Upload(r.live, rd, dest, temp); err != nil {
+	if err := r.c.Upload(r.live, rd, dest); err != nil {
 		return err
 	}
 	var sum [32]byte
@@ -360,7 +360,17 @@ func (r *runner) undo(it Item) error {
 			return err
 		}
 	}
-	return r.c.Upload(r.live, f, it.Remote, r.job.Temp)
+	return meta.Put(r.live, r.c, f, it.Remote, r.tempID())
+}
+
+func (r *runner) store() meta.Store { return meta.Store{C: r.c, Root: r.job.RemoteRoot} }
+
+// tempID is the run id when writes go through temp names, else "".
+func (r *runner) tempID() string {
+	if r.job.Temp {
+		return r.runID
+	}
+	return ""
 }
 
 func (r *runner) writeMarker() error {
@@ -368,20 +378,12 @@ func (r *runner) writeMarker() error {
 	switch {
 	case job.Marker != nil:
 		r.emit(StageMarker, -1, Running, 0, nil, 0)
-		if err := r.c.MkdirAll(r.live, path.Dir(MarkerPath(job.RemoteRoot))); err != nil {
-			return fmt.Errorf("create .hoist folder: %w", err)
-		}
-		if err := r.c.Upload(r.live, bytes.NewReader([]byte(Htaccess)), HtaccessPath(job.RemoteRoot), job.Temp); err != nil {
-			return fmt.Errorf("write .hoist/.htaccess: %w", err)
-		}
-		if err := r.c.Upload(r.live, bytes.NewReader(job.Marker), MarkerPath(job.RemoteRoot), job.Temp); err != nil {
-			return fmt.Errorf("write .hoist/deployed.json: %w", err)
+		if err := r.store().WriteMarker(r.live, job.Marker, r.tempID()); err != nil {
+			return err
 		}
 		r.emit(StageMarker, -1, Done, 0, nil, 0)
 	case job.RemoveMarker:
-		if err := r.c.Remove(r.live, MarkerPath(job.RemoteRoot)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove .hoist/deployed.json: %w", err)
-		}
+		return r.store().RemoveMarker(r.live)
 	}
 	return nil
 }

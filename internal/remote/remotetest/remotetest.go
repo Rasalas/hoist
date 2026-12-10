@@ -135,7 +135,7 @@ func (m *Mem) MkdirAll(ctx context.Context, dir string) error {
 	return nil
 }
 
-func (m *Mem) Upload(ctx context.Context, r io.Reader, p string, temp bool) error {
+func (m *Mem) Upload(ctx context.Context, r io.Reader, p string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -259,14 +259,14 @@ func FailOn(suffix string) func(string) error {
 	}
 }
 
-func (f *Faults) Upload(ctx context.Context, r io.Reader, p string, temp bool) error {
+func (f *Faults) Upload(ctx context.Context, r io.Reader, p string) error {
 	f.Calls = append(f.Calls, "upload "+p)
 	if f.OnUpload != nil {
 		if err := f.OnUpload(p); err != nil {
 			return err
 		}
 	}
-	return f.Client.Upload(ctx, r, p, temp)
+	return f.Client.Upload(ctx, r, p)
 }
 
 func (f *Faults) Rename(ctx context.Context, from, to string) error {

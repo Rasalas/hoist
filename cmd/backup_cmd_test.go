@@ -54,7 +54,7 @@ func TestBackupCopiesTheServerIncrementally(t *testing.T) {
 		}
 	}
 
-	_ = mem.Upload(context.Background(), strings.NewReader("v2"), "/www/index.php", false)
+	_ = mem.Upload(context.Background(), strings.NewReader("v2"), "/www/index.php")
 	out, errOut, code = run(t, dir, "backup", "--jobs", "3")
 	if code != 0 {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
@@ -144,10 +144,10 @@ func TestRestorePutsTheSnapshotBackAndRollbackUndoesIt(t *testing.T) {
 		t.Fatalf("backup %d\n%s\n%s", code, out, errOut)
 	}
 	// Someone breaks the site and deploys something else.
-	_ = mem.Upload(context.Background(), strings.NewReader("broken"), "/www/index.php", false)
+	_ = mem.Upload(context.Background(), strings.NewReader("broken"), "/www/index.php")
 	_ = mem.Remove(context.Background(), "/www/.htaccess")
-	_ = mem.Upload(context.Background(), strings.NewReader("evil"), "/www/shell.php", false)
-	_ = mem.Upload(context.Background(), strings.NewReader(`{"schema":1,"commit":"fedcba9876543210fedcba9876543210fedcba98","target":"web"}`), "/www/.hoist/deployed.json", false)
+	_ = mem.Upload(context.Background(), strings.NewReader("evil"), "/www/shell.php")
+	_ = mem.Upload(context.Background(), strings.NewReader(`{"schema":1,"commit":"fedcba9876543210fedcba9876543210fedcba98","target":"web"}`), "/www/.hoist/deployed.json")
 
 	out, _, code := run(t, dir, "restore", "--dry-run", "--delete")
 	if code != 0 || !strings.Contains(out, "shell.php") || !strings.Contains(out, "Dry run") || mustGet(t, mem, "/www/index.php") != "broken" {
@@ -207,9 +207,9 @@ func TestPartialRestoreLeavesTheMarker(t *testing.T) {
 		t.Fatal(code)
 	}
 	newer := `{"schema":1,"commit":"fedcba9876543210fedcba9876543210fedcba98","target":"web"}`
-	_ = mem.Upload(context.Background(), strings.NewReader(newer), "/www/.hoist/deployed.json", false)
-	_ = mem.Upload(context.Background(), strings.NewReader("x"), "/www/sub dir/grüße.txt", false)
-	_ = mem.Upload(context.Background(), strings.NewReader("y"), "/www/index.php", false)
+	_ = mem.Upload(context.Background(), strings.NewReader(newer), "/www/.hoist/deployed.json")
+	_ = mem.Upload(context.Background(), strings.NewReader("x"), "/www/sub dir/grüße.txt")
+	_ = mem.Upload(context.Background(), strings.NewReader("y"), "/www/index.php")
 	out, errOut, code := run(t, dir, "restore", "--yes", "sub dir")
 	if code != 0 {
 		t.Fatalf("%d\n%s\n%s", code, out, errOut)

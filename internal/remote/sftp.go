@@ -207,34 +207,21 @@ func (c *sftpClient) MkdirAll(ctx context.Context, dir string) error {
 	return c.sftp.MkdirAll(dir)
 }
 
-func (c *sftpClient) Upload(ctx context.Context, r io.Reader, remotePath string, temp bool) error {
+func (c *sftpClient) Upload(ctx context.Context, r io.Reader, remotePath string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	target := remotePath
-	if temp {
-		target = tempName(remotePath)
-	}
-	f, err := c.sftp.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
+	f, err := c.sftp.OpenFile(remotePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
 	if err != nil {
 		return err
 	}
 	if _, err := f.ReadFrom(r); err != nil {
 		_ = f.Close()
-		if temp {
-			_ = c.sftp.Remove(target)
-		}
 		return err
 	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if !temp {
-		return nil
-	}
-	return c.rename(target, remotePath)
+	return f.Close()
 }
 
 func (c *sftpClient) Rename(ctx context.Context, from, to string) error {
@@ -254,7 +241,7 @@ func (c *sftpClient) rename(from, to string) error {
 	if err := c.sftp.PosixRename(from, to); err == nil {
 		return nil
 	}
-	return replace(c.sftp.Rename, c.sftp.Remove, from, to)
+	return c.sftp.Rename(from, to)
 }
 
 func (c *sftpClient) RemoveDir(ctx context.Context, dir string) error {

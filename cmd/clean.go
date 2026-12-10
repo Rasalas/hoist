@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
 	"github.com/rasalas/hoist/internal/ui/tui"
@@ -82,7 +83,7 @@ func runClean(cmd *cobra.Command, args []string) error {
 	}
 	defer c.Close()
 	scr.spin("Looking for leftover temp files")
-	found, err := deploy.FindLeftovers(ctx, c, t.RemoteRoot, dir, skip)
+	found, err := meta.FindLeftovers(ctx, c, t.RemoteRoot, dir, skip)
 	scr.stop()
 	scr.print(scr.targetCard(s, connStatus(c, conn)))
 	if errors.Is(err, fs.ErrNotExist) {

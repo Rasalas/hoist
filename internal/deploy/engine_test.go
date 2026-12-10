@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 )
@@ -19,13 +20,13 @@ import (
 const sha1 = "0123456789abcdef0123456789abcdef01234567"
 
 func TestParseMarker(t *testing.T) {
-	m := &Marker{Schema: 1, Commit: sha1, Branch: "main", DeployedAt: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC), User: "t", HoistVersion: "1.0", Target: "prod"}
-	back, err := ParseMarker(m.Encode())
+	m := &meta.Marker{Schema: 1, Commit: sha1, Branch: "main", DeployedAt: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC), User: "t", HoistVersion: "1.0", Target: "prod"}
+	back, err := meta.ParseMarker(m.Encode())
 	if err != nil || !reflect.DeepEqual(back, m) {
 		t.Fatalf("round trip = %+v, %v", back, err)
 	}
 	// Fields added by later versions are ignored.
-	if _, err := ParseMarker([]byte(`{"schema":2,"commit":"` + sha1 + `","future":true}`)); err != nil {
+	if _, err := meta.ParseMarker([]byte(`{"schema":2,"commit":"` + sha1 + `","future":true}`)); err != nil {
 		t.Errorf("newer marker: %v", err)
 	}
 	for name, in := range map[string]string{
@@ -34,7 +35,7 @@ func TestParseMarker(t *testing.T) {
 		"no schema":    `{"commit":"` + sha1 + `"}`,
 		"upper hex":    `{"schema":1,"commit":"` + strings.ToUpper(sha1) + `"}`,
 	} {
-		if _, err := ParseMarker([]byte(in)); err == nil {
+		if _, err := meta.ParseMarker([]byte(in)); err == nil {
 			t.Errorf("%s: expected error", name)
 		}
 	}
@@ -84,7 +85,7 @@ func (f *fixture) job(c remote.Client, ups, dels []Item, base BaseFunc) *Job {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	marker := (&Marker{Schema: 1, Commit: sha1, Target: "t"}).Encode()
+	marker := (&meta.Marker{Schema: 1, Commit: sha1, Target: "t"}).Encode()
 	return &Job{RemoteRoot: "www", Uploads: ups, Deletes: dels, Temp: true, Inspection: in, BackupDir: f.backup,
 		Manifest: &Manifest{ID: "b1", Kind: KindDeploy, Target: "t", RemoteRoot: "www"}, Marker: marker}
 }
@@ -165,11 +166,11 @@ func TestExecuteSwapsDeletesAndWritesMarkerLast(t *testing.T) {
 	if got["www/a.php"] != "A2" || got["www/sub/b.php"] != "B" || got["www/old.php"] != "" || !strings.Contains(got["www/.hoist/.htaccess"], "Require all denied") {
 		t.Errorf("server = %v", got)
 	}
-	if m, err := ParseMarker([]byte(got["www/.hoist/deployed.json"])); err != nil || m.Commit != sha1 {
+	if m, err := meta.ParseMarker([]byte(got["www/.hoist/deployed.json"])); err != nil || m.Commit != sha1 {
 		t.Errorf("marker = %v, %v", m, err)
 	}
 	for p := range got {
-		if remote.IsLeftover(filepath.Base(p)) {
+		if meta.IsLeftover(filepath.Base(p)) {
 			t.Errorf("temp file left: %s", p)
 		}
 	}
@@ -329,7 +330,13 @@ func TestFailedRestoreIsInconsistent(t *testing.T) {
 
 func TestMarkerFailureKeepsFilesLive(t *testing.T) {
 	f := newFixture(t, map[string]string{"a.php": "A2"}, map[string]string{"www/a.php": "A1"})
-	fc := &remotetest.Faults{Client: f.srv, OnUpload: remotetest.FailOn("deployed.json")}
+	// The marker goes to a temp name first, so match the name anywhere in the path.
+	fc := &remotetest.Faults{Client: f.srv, OnUpload: func(p string) error {
+		if strings.Contains(p, "deployed.json") {
+			return remotetest.ErrInjected
+		}
+		return nil
+	}}
 	job := f.job(fc, []Item{f.up("a.php", gitdiff.Modified)}, nil, nil)
 	out := Execute(context.Background(), fc, job, nil)
 	if out.State != MarkerFailed || !out.Live() {
@@ -410,7 +417,7 @@ func TestRollbackRestoresOriginalState(t *testing.T) {
 		map[string]string{"www/a.php": "A1", "www/old.php": "O", "www/keep.php": "K", "www/.hoist/deployed.json": prev})
 	before := f.files()
 	job := f.job(f.srv, []Item{f.up("a.php", gitdiff.Modified), f.up("n/b.php", gitdiff.Added)}, []Item{del("old.php"), del("never-there.php")}, nil)
-	_, raw, _ := ReadMarker(context.Background(), f.srv, "www")
+	_, raw, _ := meta.Store{C: f.srv, Root: "www"}.ReadMarker(context.Background())
 	job.Manifest.HadMarker, job.Manifest.PreviousMarker = raw != nil, raw
 	if out := Execute(context.Background(), f.srv, job, nil); out.State != Complete {
 		t.Fatalf("deploy: %+v", out)
@@ -452,7 +459,7 @@ func TestRollbackRestoresOriginalState(t *testing.T) {
 	job2.BackupDir = t.TempDir()
 	job2.Inspection, _ = Inspect(context.Background(), f.srv, "www", job2.Uploads, nil, job2.BackupDir, nil)
 	Execute(context.Background(), f.srv, job2, nil)
-	_ = f.srv.Upload(context.Background(), strings.NewReader("hotfix"), "www/a.php", false)
+	_ = f.srv.Upload(context.Background(), strings.NewReader("hotfix"), "www/a.php")
 	rp, _ = PlanRollback(job2.Manifest, job2.BackupDir)
 	in, _ = Inspect(context.Background(), f.srv, "www", rp.Uploads, func(it Item) (Expect, error) { return rp.Expect[it.Remote], nil }, t.TempDir(), nil)
 	if d := in.Drifted(rp.Uploads); len(d) != 1 {
@@ -512,7 +519,7 @@ func TestMkdirIsRecordedAndRolledBackWhileEmpty(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(rp.RemoveDirs, []string{"www/new/deep", "www/new"}) {
 		t.Fatalf("rollback plan = %+v, %v", rp, err)
 	}
-	_ = f.srv.Upload(context.Background(), strings.NewReader("x"), "www/new/keep.txt", false)
+	_ = f.srv.Upload(context.Background(), strings.NewReader("x"), "www/new/keep.txt")
 	out = Execute(context.Background(), f.srv, &Job{RemoteRoot: "www", Inspection: &Inspection{}, BackupDir: t.TempDir(),
 		Manifest: &Manifest{ID: "rb", Kind: KindRollback}, RemoveDirs: rp.RemoveDirs}, nil)
 	if out.State != Complete || f.srv.Dirs["www/new/deep"] || !f.srv.Dirs["www/new"] {

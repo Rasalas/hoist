@@ -8,6 +8,7 @@ import (
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/term"
 )
 
@@ -71,15 +72,15 @@ type jsonSkip struct {
 
 // jsonPlan is shared by status, push and rollback.
 type jsonPlan struct {
-	Schema        int            `json:"schema"`
-	Command       string         `json:"command"`
-	Target        jsonTarget     `json:"target"`
-	Base          *jsonBase      `json:"base,omitempty"`
-	MarkerChecked bool           `json:"marker_checked"`
-	Marker        *deploy.Marker `json:"marker"`
-	Uploads       []jsonFile     `json:"uploads"`
-	Deletes       []jsonFile     `json:"deletes"`
-	Skipped       []jsonSkip     `json:"skipped"`
+	Schema        int          `json:"schema"`
+	Command       string       `json:"command"`
+	Target        jsonTarget   `json:"target"`
+	Base          *jsonBase    `json:"base,omitempty"`
+	MarkerChecked bool         `json:"marker_checked"`
+	Marker        *meta.Marker `json:"marker"`
+	Uploads       []jsonFile   `json:"uploads"`
+	Deletes       []jsonFile   `json:"deletes"`
+	Skipped       []jsonSkip   `json:"skipped"`
 	// Includes are include-pattern files a range push uploads (--with-includes).
 	Includes []jsonFile `json:"includes"`
 	// IncludeChanges counts include files whose size differs from the server.
@@ -117,25 +118,25 @@ func filesJSON(items []deploy.Item) []jsonFile {
 // jsonRun extends the plan with what push or rollback did.
 type jsonRun struct {
 	jsonPlan
-	Result     string         `json:"result"` // see runResult
-	ExitCode   int            `json:"exit_code"`
-	Backup     string         `json:"backup,omitempty"`
-	RollsBack  string         `json:"rolls_back,omitempty"`
-	Snapshot   string         `json:"snapshot,omitempty"` // hoist restore
-	MarkerSet  bool           `json:"marker_written"`
-	Drift      []jsonDrift    `json:"drift"`
-	Identical  []string       `json:"identical"` // already on the server, not uploaded
-	Files      []jsonOutcome  `json:"files"`
-	Leftovers  []string       `json:"leftovers"`
-	Cleaned    []string       `json:"cleaned"`
-	Error      string         `json:"error,omitempty"`
-	RestoreErr []string       `json:"restore_errors,omitempty"`
-	Warnings   []string       `json:"warnings"`
-	Written    *deploy.Marker `json:"written_marker,omitempty"`
-	Plan       *jsonPlanRef   `json:"plan,omitempty"`    // --plan: the saved plan
-	PlanID     string         `json:"plan_id,omitempty"` // --apply: the plan that ran
-	Commit     string         `json:"commit,omitempty"`  // hoist mark: the commit recorded
-	Verify     *jsonVerify    `json:"verify,omitempty"`  // hoist mark: the comparison before writing
+	Result     string        `json:"result"` // see runResult
+	ExitCode   int           `json:"exit_code"`
+	Backup     string        `json:"backup,omitempty"`
+	RollsBack  string        `json:"rolls_back,omitempty"`
+	Snapshot   string        `json:"snapshot,omitempty"` // hoist restore
+	MarkerSet  bool          `json:"marker_written"`
+	Drift      []jsonDrift   `json:"drift"`
+	Identical  []string      `json:"identical"` // already on the server, not uploaded
+	Files      []jsonOutcome `json:"files"`
+	Leftovers  []string      `json:"leftovers"`
+	Cleaned    []string      `json:"cleaned"`
+	Error      string        `json:"error,omitempty"`
+	RestoreErr []string      `json:"restore_errors,omitempty"`
+	Warnings   []string      `json:"warnings"`
+	Written    *meta.Marker  `json:"written_marker,omitempty"`
+	Plan       *jsonPlanRef  `json:"plan,omitempty"`    // --plan: the saved plan
+	PlanID     string        `json:"plan_id,omitempty"` // --apply: the plan that ran
+	Commit     string        `json:"commit,omitempty"`  // hoist mark: the commit recorded
+	Verify     *jsonVerify   `json:"verify,omitempty"`  // hoist mark: the comparison before writing
 }
 
 type jsonDrift struct {

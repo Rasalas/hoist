@@ -17,6 +17,7 @@ import (
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/editor"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
 	"github.com/rasalas/hoist/internal/ui/format"
@@ -151,10 +152,11 @@ func runEdit(cmd *cobra.Command, args []string) error {
 func openEdit(ctx context.Context, s *session, c remote.Client, arg string, limit int64) (*editSession, error) {
 	t := s.target
 	p := path.Clean(remoteDir(t.RemoteRoot, []string{arg}))
-	for _, seg := range strings.Split(p, "/") {
-		if seg == ".hoist" {
-			return nil, usagef("%s is below .hoist/, where hoist keeps its deploy marker; hoist edit leaves it alone", p)
+	if meta.IsReserved(p) {
+		if meta.IsLeftover(path.Base(p)) {
+			return nil, usagef("%s is a temp file of an interrupted run; hoist clean removes it", p)
 		}
+		return nil, usagef("%s is below .hoist/, where hoist keeps its deploy marker; hoist edit leaves it alone", p)
 	}
 	ent, err := c.Stat(ctx, p)
 	switch {
@@ -255,7 +257,7 @@ func (e *editSession) prepareOp(ctx context.Context) (*op, error) {
 		return nil, err
 	}
 	// Only the raw marker matters here (rollback compares it), so a damaged one does not block.
-	_, raw, err := deploy.ReadMarker(ctx, e.client, e.sess.target.RemoteRoot)
+	_, raw, err := meta.Store{C: e.client, Root: e.sess.target.RemoteRoot}.ReadMarker(ctx)
 	if err != nil && raw == nil {
 		return nil, err
 	}

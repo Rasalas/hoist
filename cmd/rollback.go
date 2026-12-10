@@ -13,6 +13,7 @@ import (
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
 	"github.com/rasalas/hoist/internal/ui/view"
@@ -190,8 +191,8 @@ func listBackups(b deploy.Backups, target string) error {
 }
 
 // rollbackOp connects the rollback plan to the server and checks it.
-func rollbackOp(ctx context.Context, s *session, c remote.Client, m *deploy.Manifest, rp deploy.RollbackPlan, progress func(done, total int)) (*op, *deploy.Marker, error) {
-	current, raw, err := deploy.ReadMarker(ctx, c, s.target.RemoteRoot)
+func rollbackOp(ctx context.Context, s *session, c remote.Client, m *deploy.Manifest, rp deploy.RollbackPlan, progress func(done, total int)) (*op, *meta.Marker, error) {
+	current, raw, err := meta.Store{C: c, Root: s.target.RemoteRoot}.ReadMarker(ctx)
 	if err != nil {
 		return nil, nil, failure(err)
 	}
@@ -205,7 +206,7 @@ func rollbackOp(ctx context.Context, s *session, c remote.Client, m *deploy.Mani
 	o.base = func(it deploy.Item) (deploy.Expect, error) { return rp.Expect[it.Remote], nil }
 	o.baseLabel = "as pushed"
 	o.rollsBack, o.prevMarker = m.ID, raw
-	if pm, err := deploy.ParseMarker(rp.Marker); err == nil {
+	if pm, err := meta.ParseMarker(rp.Marker); err == nil {
 		o.commit = pm.Commit
 	}
 	o.removeMarker, o.removeDirs = rp.RemoveMarker, rp.RemoveDirs
@@ -220,7 +221,7 @@ func rollbackOp(ctx context.Context, s *session, c remote.Client, m *deploy.Mani
 }
 
 // markerMatches refuses to roll back a push that a later deploy built on.
-func markerMatches(m *deploy.Manifest, current *deploy.Marker, raw []byte) error {
+func markerMatches(m *deploy.Manifest, current *meta.Marker, raw []byte) error {
 	expected := m.PreviousMarker
 	if m.WroteMarker {
 		expected = m.WrittenMarker

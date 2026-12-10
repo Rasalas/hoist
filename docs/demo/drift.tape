@@ -17,7 +17,7 @@ Type "clear" Enter
 Sleep 300ms
 Show
 Type "hoist push" Enter
-Sleep 2.5s
+Sleep 4s
 Up
 Sleep 800ms
 Down Down

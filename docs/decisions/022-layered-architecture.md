@@ -1,6 +1,6 @@
 # 022. Layers: cmd, app, deploy, meta, remote
 
-**Status:** Accepted
+**Status:** Accepted; the jobs of `cmd/` and `internal/app` are refined by [028](028-use-cases-and-presenters.md)
 
 ## Context
 

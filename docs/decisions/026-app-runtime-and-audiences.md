@@ -1,6 +1,6 @@
 # 026. Runtime injection and one confirmation path for every audience
 
-**Status:** Accepted
+**Status:** Accepted; the output part is superseded by [028](028-use-cases-and-presenters.md)
 
 ## Context
 

@@ -124,3 +124,13 @@ _Avoid_: file dialog, browser (for the picker alone)
 **Verify**:
 Comparing the server with the files of a commit without changing anything.
 _Avoid_: check, audit
+
+## Output
+
+**Audience**:
+Who reads a command's output: a person at a terminal (inline, with the live region and review screen), a log or pipe (plain lines), a script (`--json`), or `git status`-style tooling (`--porcelain`). The commands are the same for every audience; only the presenter differs.
+_Avoid_: mode, output format
+
+**Presenter**:
+The part that turns a command's events and result into what its audience sees, and answers its questions (review, yes/no, picker) or refuses them when nobody can.
+_Avoid_: renderer, printer

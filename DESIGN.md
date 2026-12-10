@@ -343,8 +343,9 @@ Save the plan and apply exactly that plan:
   - `RunReview`: the confirmation (a Bubble Tea program without alt screen).
   - `RunPicker`: the remote picker.
   - `NewProgress`: deploy events to progress lines.
-- `cmd/screen.go` prints blocks in order; `cmd/flow.go` connects plan, review
-  and execution for push, rollback, restore, edit and mark.
+- `internal/ui/presenter`: turns the app's events into these blocks for each
+  audience (inline, plain, `--json`, `--porcelain`) and runs the review and
+  prompts; `internal/app/flow.go` connects plan, review and execution.
 
 ### 9.2 Styles (`theme.Styles`)
 

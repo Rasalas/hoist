@@ -5,31 +5,31 @@ Go CLI that deploys git-changed files to web servers reachable only over FTP, FT
 ## Layout
 
 - Layers (ADR 022): `cmd` → `internal/app` → `internal/deploy` → `internal/meta` → `internal/remote`; `remote` does not import `config`.
-- `cmd/` — Cobra commands built per run by `newRootCmd(rt)`; each is a constructor (`newPushCmd(c *cli)`) with its own option struct, and `cli` holds the runtime, global flags, audience and `--json` writer. `session.go` loads config and dials, `screen.go` prints a command's blocks in order (header, target card, spinner), `flow.go` runs plan → confirmation → execute → result for push, rollback, restore, edit and mark.
+- `cmd/` — Cobra commands built per run by `newRootCmd(rt)`; each is a constructor (`newPushCmd(c *cli)`) whose option struct embeds the use case's options. `RunE` only parses flags, builds the run with `c.app(presenter.Options{...})` (or `c.human()`), calls the use case and returns its error; `root.go` maps it to the exit status.
 - `internal/config` — .hoist/config.toml (+ config.local.toml merged over it) and .vscode/sftp.json (JSONC, object/array, profiles).
 - `internal/secret` — reference → plaintext → implicit Keychain → prompt (ADR 002).
 - `internal/gitdiff`, `internal/ignore` — ranges, blobs at a commit, ignore rules.
-- `internal/app` — use cases without Cobra, Lip Gloss or package variables (ADR 026): `Runtime` (streams, working dir, env, terminal detection, dialer, clock, prompts), `Confirm` with the `Interactor`/`Reporter` interfaces, `PlanStore` (`.hoist/plans`).
+- `internal/app` — use cases without Cobra, Lip Gloss or package variables (ADR 026, 028): one per command (`push.go`, `rollback.go`, …) on `App` (runtime, Output, Interactor, global flags). `events.go` is the event stream they emit, `report.go` the result documents, `errors.go` the exit codes. `plan.go` resolves the base, `run.go` wraps one inspect-and-execute run (`op`), `flow.go` runs plan → confirmation → execute → result for push, rollback, restore, edit and mark, `saved.go` stores and applies `--plan`/`--apply` plans (ADR 019). `Runtime` (streams, working dir, env, terminal detection, size, dialer, clock, prompts, temp dir), `Confirm` with the `Interactor`/`Reporter` interfaces, `PlanStore` (`.hoist/plans`).
 - `internal/deploy` — plan (`Mapper`), `Inspect` (drift + backup copies), the gate in `gate.go` (`Prepare` → `Authorize` → `Execute`, ADR 024), the `Strategy` seam (`strategy.go`, ADR 027) with the two-phase engine `FilePhase` (`execute.go`), backups/rollback plans, `Verify`. `app.StrategyFor` picks a target's strategy.
 - `internal/meta` — the server's `.hoist/` folder (ADR 023): deploy marker, `.htaccess`, temp and leftover names, `IsReserved`, `Store` (`ReadState`, `WriteMarker`, `RemoveMarker`, `CleanLeftovers`).
-- `cmd/plan.go` resolves the base, `cmd/run.go` wraps one inspect-and-execute run (`op`) shared by push, rollback, restore, edit, mark and new folders, `cmd/saved.go` prints and applies `--plan`/`--apply` plans (ADR 019), `cmd/interact.go` picks the run's Interactor, `cmd/jsonout.go` holds the `--json` schema.
-- `cmd/edit.go` — `hoist edit` and browse's `e` (ADR 016); `internal/editor` resolves `$VISUAL`/`$EDITOR`.
-- `internal/snapshot` — snapshot store, manifest, parallel incremental copy (`Scan`, `Take`), archives; `cmd/backup.go` and `cmd/restore.go` drive it (ADR 017). Restore runs through `op` like a push.
+- `internal/app/edit.go` — `hoist edit` and browse's `e` (ADR 016); `internal/editor` resolves `$VISUAL`/`$EDITOR`.
+- `internal/snapshot` — snapshot store, manifest, parallel incremental copy (`Scan`, `Take`), archives; `app/backup.go` and `app/restore.go` drive it (ADR 017). Restore runs through `op` like a push.
 - `internal/casefold` — local names for backup and snapshot copies: `files/<path>`, or `case/<sha256>` when paths differ only in case (ADR 025).
 - `internal/remote` — FTP/FTPS and SFTP (pkg/sftp) behind `remote.Client` (every method takes a context), reached through `remote.Endpoint` and `remote.Dialer`; `Reconnecting` redials for browse; `ftplist.go` picks MLSD / `LIST -a` / `LIST` per connection (ADR 014); `remotetest` has an in-memory server and a fault injector, `testservers` the Docker setup.
 - `internal/ftp` — fork of jlaffaye/ftp v0.2.4; only `hoist.go` is ours. Keep the other files identical to upstream.
-- `internal/ui/theme` — every color, glyph and Lip Gloss style. `internal/ui/view` — cards, plans, diffs and buttons as strings. `internal/ui/tui` — the live parts: `Live` (spinner/progress region), `RunReview` (confirmation), `RunPicker` (remote picker, ADR 020). No alternate screen (ADR 018).
+- `internal/ui/presenter` — renders app events per audience (ADR 028): `human.go` (inline and plain), `json.go` (the `--json` schema and `--porcelain`), `interact.go` (inline review, line prompts, nobody).
+- `internal/ui/theme` — every color, glyph and Lip Gloss style; each `Theme` has its own renderer. `internal/ui/view` — cards, plans, diffs and buttons as strings. `internal/ui/tui` — the live parts: `Live` (spinner/progress region), `RunReview` (confirmation), `RunPicker` (remote picker, ADR 020). No alternate screen (ADR 018).
 
 ## Conventions
 
 - Styling comes only from `internal/ui/theme`; DESIGN.md is the visual spec. A screen change updates the goldens (`go test ./internal/ui/tui -run Golden -update`); render them with `scripts/gallery.sh` and look at the PNGs of the changed screens before committing.
-- Line output goes through `term.W` / `term.E` so tests capture it; warnings go to stderr.
-- Exit codes: 0 ok, 1 failure (server unchanged or restored), 2 config/range/missing confirmation, 3 drift or verify mismatch, 4 server inconsistent, 130 user abort. Return `usageErr`, `failure` or `silentExit` from commands.
-- `--json` output (`jsonSchema = 1`): only add fields, never rename or remove them.
-- Every server change goes through the gate: `deploy.Prepare*` backs up, `deploy.Authorize` checks selection, arming, drift and confirmation, `deploy.Execute` runs the sealed Approval once. Commands confirm through `app.Confirm` with `c.interactor(...)`; never call `remote.Client` write methods outside the engine.
+- Use cases never print: they emit `app` events and ask the `Interactor`; the presenter decides glyphs, colors and streams (warnings and failures on stderr). Output goes to `Runtime.Stdout`/`Stderr` so tests capture it.
+- Exit codes: 0 ok, 1 failure (server unchanged or restored), 2 config/range/missing confirmation, 3 drift or verify mismatch, 4 server inconsistent, 130 user abort. Return `app.Usage`, `app.Failure` or `app.Silent` from use cases (`usageErr`/`usagef` for flag checks in cmd).
+- `--json` output (`presenter.Schema = 1`): only add fields, never rename or remove them.
+- Every server change goes through the gate: `deploy.Prepare*` backs up, `deploy.Authorize` checks selection, arming, drift and confirmation, `deploy.Execute` runs the sealed Approval once. Use cases confirm through `app.Confirm` with the run's Interactor; never call `remote.Client` write methods outside the engine.
 - Paths in the server's `.hoist/` and temp names come from `internal/meta`; skip them with `meta.IsReserved`.
-- No package variables in `cmd/` or `internal/app`: per-run state lives on `cli` or the `app.Runtime`; paths on the command line resolve with `c.absPath`.
-- Command tests get a fresh runtime per test from `testRuntime(t)`; `fakeServer` sets its dialer to a `remotetest.Mem` (see `cmd/deploy_cmd_test.go`), `editEnv` (`cmd/edit_cmd_test.go`) fakes a terminal, the editor and the prompts. cmd tests stay serial while `internal/term` is global.
+- No package variables in `cmd/`, `internal/app` or `internal/ui/presenter`: per-run state lives on `cli`, `app.App` or the `app.Runtime`; paths on the command line resolve with `App.AbsPath`, the environment is read with `Runtime.Getenv`.
+- Command tests get a fresh runtime per test from `testRuntime(t)`; `fakeServer` sets its dialer to a `remotetest.Mem` (see `cmd/deploy_cmd_test.go`), `editEnv` (`cmd/edit_cmd_test.go`) fakes a terminal, the editor and the prompts, `setenv` changes the runtime's environment. cmd tests run with `t.Parallel()`; never use `t.Setenv` or `os.Chdir` in them.
 - Secrets reach disk only through the Keychain (`security -i` on stdin). Never log, print or commit a password, host or user from a real sftp.json.
 - Code comments: one or two lines, only what is not obvious.
 - Documentation in English.

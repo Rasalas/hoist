@@ -149,6 +149,10 @@ _Avoid_: atomic target, capistrano target
 One immutable folder `releases/<id>/` on a release target, with a record in `.hoist/releases/<id>.json`. The id is the UTC time and the short commit, `20261210T091500Z-8e41b07`, with `-wip` when uncommitted changes were overlaid.
 _Avoid_: version, build, deployment
 
+**Version** (of hoist):
+A tag `vX.Y.Z` and what the release workflow builds from it: an archive per system and `checksums.txt` on GitHub (ADR 049). `hoist update` and the installers fetch versions. Only GitHub calls this a release; in hoist a release is a folder on a release target.
+_Avoid_: release (for hoist's own builds)
+
 **Live root**:
 The folder holding the deployed files: the remote root, or `current` on a release target. The server's `.hoist/` stays in the remote root (the **meta root**).
 _Avoid_: docroot (that is the web root)

@@ -214,8 +214,33 @@ func TestReleaseMissingSharedFileStops(t *testing.T) {
 	dir := sshProject(t, "shared = [\".env\"]\n")
 	mem, _ := releaseServer(t, nil)
 	out, errOut, code := run(t, dir, "push", "--yes")
-	if code != 1 || !strings.Contains(out, "hoist edit .env --from") || currentRelease(t, mem) != "" {
+	if code != 2 || !strings.Contains(out, "hoist edit .env --from") || currentRelease(t, mem) != "" {
 		t.Errorf("code %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+func TestReleaseIDCollisionLeavesTheLiveReleaseAlone(t *testing.T) {
+	t.Parallel()
+	dir := sshProject(t, "")
+	mem, _ := releaseServer(t, nil)
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	testRuntime(t).Now = func() time.Time { return at }
+	write(t, dir, "index.php", "wip1")
+	if _, errOut, code := run(t, dir, "push", "--yes", "-u"); code != 0 {
+		t.Fatal(errOut)
+	}
+	live := currentRelease(t, mem)
+	sums := mustGet(t, mem.Mem, "/www/.hoist/releases/"+live+".sha256")
+	write(t, dir, "index.php", "wip2")
+	out, errOut, code := run(t, dir, "push", "--yes", "-u", "--force")
+	if code != 1 || !strings.Contains(out+errOut, "already exists") {
+		t.Fatalf("second push in the same second: %d\n%s\n%s", code, out, errOut)
+	}
+	if currentRelease(t, mem) != live || mustGet(t, mem.Mem, "/www/.hoist/releases/"+live+".sha256") != sums {
+		t.Error("the live release or its checksums changed")
+	}
+	if _, ok := mem.Get("/www/.hoist/releases/" + live + ".json"); !ok {
+		t.Error("the live release lost its record")
 	}
 }
 

@@ -583,6 +583,11 @@ func (r *releaseRun) push() {
 	}
 	id := r.rp.ID
 	staging, release := meta.StagingPath(r.root, id), meta.ReleasePath(r.root, id)
+	// Ids have one-second resolution; never stage over an existing release or its record.
+	if slices.Contains(r.rs.Releases, id) || r.exists(release) || r.exists(staging) {
+		r.fail(StageRelease, fmt.Errorf("release %s already exists on the server; push again", id))
+		return
+	}
 	sums := map[string]string{}
 	for rel, f := range tree {
 		sums[rel] = f.sum
@@ -1025,6 +1030,11 @@ func (r *releaseRun) writeMarker() bool {
 }
 
 // removeRelease deletes a release that did not go live and its records.
+func (r *releaseRun) exists(p string) bool {
+	_, err := r.sc.Stat(r.live, p)
+	return err == nil
+}
+
 func (r *releaseRun) removeRelease(dir, id string) {
 	r.step(StageRemove, Running, id, nil)
 	if code, err := r.sc.Exec(r.live, rmCommand(dir), remote.ExecOptions{}); err != nil || code != 0 {

@@ -481,7 +481,7 @@ func (a *App) releaseFailure(rep *RunReport, t *config.Target, err error) error 
 		a.emit(Message{Kind: MessageFail, Title: []string{err.Error()}, Notes: notes})
 		rep.Result = "error"
 		rep.Error = err.Error()
-		return a.done(rep, Silent(ExitFailure))
+		return a.done(rep, Silent(ExitUsage))
 	}
 	return a.fail(rep, Failure(err))
 }

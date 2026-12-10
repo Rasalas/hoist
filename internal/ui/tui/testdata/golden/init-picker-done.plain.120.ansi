@@ -1,0 +1,8 @@
+hoist init   acme-shop
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs  |  .hoist/config.toml
+| ok signed in with Keychain | FTPS | deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+  ok Created /var/www/shop · hoist rollback 20261210T091500Z-production removes it while empty
+  Selected /var/www/shop
+ok Wrote .hoist/config.toml with 1 target

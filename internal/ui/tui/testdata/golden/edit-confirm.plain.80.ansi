@@ -1,0 +1,24 @@
+hoist edit   acme-shop | production
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs
+| ok signed in with Keychain | FTPS
+| deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+| Edit  app/Http/Controllers/CheckoutController.php | +5 −1
+|
+| @@ -41,9 +41,18 @@ class CheckoutController extends Controller
+|      public function store(Request $request)
+|      {
+| -        $order = Order::create($request->all());                           
+| +        $data = $request->validate([                                       
+| +            'iban' => ['required', new Iban],                              
+| +            'email' => ['required', 'email'],                              
+| +        ]);                                                                
+| +        $order = Order::create($data);                                     
+|          event(new OrderPlaced($order));
+|          return redirect()->route('checkout.done', $order);
+|      }
+
+  Upload 1 file to production?  LIVE
+   > Upload      Edit again      Cancel 
+  enter upload | esc cancel | e edit again | ^ files | v list all

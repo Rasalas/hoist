@@ -1,0 +1,16 @@
+hoist init   acme-shop
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs
+| ok signed in with Keychain | FTPS
+| deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+  Choose the remote folder that matches this project
+  /var/www
+> ./  (this folder)
+  acme-shop/             2026-12-08 09:14
+  html/                  2026-12-08 10:14
+  staging/               2026-12-08 11:14
+  Create /var/www/shop on production?
+  LIVE | backed up; hoist rollback removes it while empty
+   > Create      Cancel 
+  enter choose | esc back

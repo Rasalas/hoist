@@ -1,0 +1,11 @@
+hoist edit   acme-shop | production
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs
+| ok signed in with Keychain | FTPS
+| deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+  Choose the file to edit
+  /var/www/acme-shop
+  / ht 
+> .htaccess     6.0 KB  2026-12-08 13:14
+  enter keep | esc clear

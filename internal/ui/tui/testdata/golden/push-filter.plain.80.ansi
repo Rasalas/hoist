@@ -1,0 +1,28 @@
+hoist push   acme-shop | production
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs
+| ok signed in with Keychain | FTPS
+| deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+| Plan  3f9c2a1..8e41b07 | 4 commits | 6 files | 53.0 KB
+|
+| ~ app/Http/Controllers/CheckoutController.php      +12   -3
+| + app/Services/Payment/InvoiceCsv.php             +184
+| ~ public/css/app.css                               +27   -2
+| ~ resources/views/checkout/summary.blade.php        +4   -4
+| ~ routes/web.php                                    +1
+| + vendor/acme/pay/src/Client.php               17.8 KB
+|
+| - public/js/legacy-checkout.js                          -40
+|   stays on the server unless deletes are armed (d, or --delete)
+
+  / che 
+> x ~ app/Http/Controllers/CheckoutController.php  +12   -3
+  x ~ resources/views/checkout/summary.blade.php    +4   -4
+    
+    Deletes on the server
+    - public/js/legacy-checkout.js                      -40
+
+  Upload 6 files to production?  LIVE | 53.0 KB
+     Upload      Cancel 
+  enter keep filter | esc clear

@@ -1,0 +1,18 @@
+hoist rollback   acme-shop | production
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs
+| ok signed in with Keychain | FTPS
+| deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+| Rollback  undo 20261210T091500Z-production | 2 files | 23.2 KB
+|
+| ~ app/Http/Controllers/CheckoutController.php  +3   -12
+| ~ public/css/app.css                           +2   -27
+|
+| - app/Services/Payment/InvoiceCsv.php              -184
+|
+| the deploy marker goes back to commit 3f9c2a1
+
+  Roll back 2 files and delete 1 on production?  LIVE | 23.2 KB
+   > Roll back      Cancel 
+  enter roll back | esc cancel | ^ files | v list all | d deletes

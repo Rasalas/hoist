@@ -1,0 +1,17 @@
+hoist status   acme-shop | staging
+
+| [STAGING]  staging  sftp://deploy@192.0.2.20:22/var/www/staging
+| ok signed in with env $DEPLOY_PW | SFTP | no deploy marker yet
+
+| Plan  3f9c2a1..8e41b07 | 4 commits | 6 files | 53.0 KB
+|
+| ~ app/Http/Controllers/CheckoutController.php      +12   -3
+| + app/Services/Payment/InvoiceCsv.php             +184
+| ~ public/css/app.css                               +27   -2
+| ~ resources/views/checkout/summary.blade.php        +4   -4
+| ~ routes/web.php                                    +1
+| + vendor/acme/pay/src/Client.php               17.8 KB
+|
+| - public/js/legacy-checkout.js                          -40
+|   stays on the server unless deletes are armed (d, or --delete)
+

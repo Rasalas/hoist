@@ -1,0 +1,10 @@
+[7m [0m[1;7mhoist[0m[7m [0m [1minit[0m   [2macme-shop[0m
+
+┃ [7m [0m[1;7mLIVE[0m[7m [0m  [1mproduction[0m  [2mftps://deploy@acme-shop.invalid:21/httpdocs[0m
+┃ ✓ [2msigned in with Keychain[0m[2m · [0m[2mFTPS[0m
+┃ [2mdeployed 3f9c2a1 · 2026-12-08 09:14 UTC by alex from main[0m
+
+  ✓ [2mCreated /var/www/shop · hoist rollback 20261210T091500Z-production removes[0m
+  [2m  it while empty[0m
+  [2mSelected [0m[1m/var/www/shop[0m
+✓ Wrote .hoist/config.toml with 1 target

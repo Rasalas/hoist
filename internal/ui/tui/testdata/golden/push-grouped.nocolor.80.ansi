@@ -1,0 +1,23 @@
+[7m [0m[1;7mhoist[0m[7m [0m [1mpush[0m   [2macme-shop · production[0m
+
+┃ [7m [0m[1;7mLIVE[0m[7m [0m  [1mproduction[0m  [2mftps://deploy@acme-shop.invalid:21/httpdocs[0m
+┃ ✓ [2msigned in with Keychain[0m[2m · [0m[2mFTPS[0m
+┃ [2mdeployed 3f9c2a1 · 2026-12-08 09:14 UTC by alex from main[0m
+
+┃ [1mPlan[0m  [2m3f9c2a1..8e41b07 · 12 commits · 63 files · 393 KB[0m
+┃
+┃ [1m~[0m [2mapp/Models/[0mModel00.php                        +1
+┃ [1m~[0m [2mapp/Models/[0mModel01.php                        +2   −1
+┃ [1m~[0m [2mapp/Models/[0mModel02.php                        +3   −2
+┃ [1m~[0m [2mapp/Models/[0mModel03.php                        +4
+┃ [1m~[0m [2mapp/Models/[0mModel04.php                        +5   −1
+┃ [1m~[0m [2mapp/Models/[0mModel05.php                        +6   −2
+┃ [1m~[0m [2mapp/Models/[0mModel06.php                        +7
+┃ [1m~[0m [2mapp/Models/[0mModel07.php                        +8   −1
+┃ [2m▸[0m [4;4mr[0m[4;4me[0m[4;4ms[0m[4;4mo[0m[4;4mu[0m[4;4mr[0m[4;4mc[0m[4;4me[0m[4;4ms[0m[4;4m/[0m[4;4mv[0m[4;4mi[0m[4;4me[0m[4;4mw[0m[4;4ms[0m[4;4m/[0m[4;4ms[0m[4;4mh[0m[4;4mo[0m[4;4mp[0m[4;4m/[0m[4;4mp[0m[4;4ma[0m[4;4mr[0m[4;4mt[0m[4;4mi[0m[4;4ma[0m[4;4ml[0m[4;4ms[0m[4;4m/[0m  [2m14 files[0m     +28  −14
+┃ [2m▸[0m [4;4mv[0m[4;4me[0m[4;4mn[0m[4;4md[0m[4;4mo[0m[4;4mr[0m[4;4m/[0m[4;4ma[0m[4;4mc[0m[4;4mm[0m[4;4me[0m[4;4m/[0m[4;4mp[0m[4;4ma[0m[4;4my[0m[4;4m/[0m[4;4ms[0m[4;4mr[0m[4;4mc[0m[4;4m/[0m[4;4mG[0m[4;4ma[0m[4;4mt[0m[4;4me[0m[4;4mw[0m[4;4ma[0m[4;4my[0m[4;4m/[0m  [2m40 files[0m    [2m160 KB[0m
+┃ [1m~[0m [2m[0mcomposer.lock                               +120  −64
+
+  [1mUpload 63 files to production?[0m  [2mLIVE · 393 KB[0m
+  [7m [0m[1;7m› Upload[0m[7m [0m     Cancel 
+  [1;2menter[0m[3;2m upload[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m[3;2m · [0m[1;2m↑[0m[3;2m files[0m[3;2m · [0m[1;2mv[0m[3;2m list all[0m

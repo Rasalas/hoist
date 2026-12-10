@@ -221,7 +221,7 @@ func plural(n int, s string) string {
 func (m *reviewModel) question() (string, string) {
 	n, d, size := m.counts()
 	if b := m.blocked(); b != "" && n+d+m.in.Extra > 0 {
-		return b, "deselect them, or re-run with --force"
+		return b, "deselect, or re-run with --force"
 	}
 	var q string
 	if m.in.Ask != nil {
@@ -684,7 +684,7 @@ func (m *reviewModel) filterKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 const indent = "  "
 
 func (m *reviewModel) View() string {
-	th, st := m.th, m.th.Styles
+	th := m.th
 	w := m.listWidth()
 	var out []string
 	if m.focus != focusButtons && !m.done {
@@ -693,7 +693,9 @@ func (m *reviewModel) View() string {
 	}
 	q, meta := m.question()
 	if m.blocked() != "" && m.blocked() != "nothing selected" {
-		out = append(out, indent+view.Fit(th, st.Warn.Render(th.Glyphs.Warn+" "+q)+"  "+st.Muted.Render(meta), w-2))
+		for _, l := range view.Parts(th, []view.Part{view.Warn(th, q), view.Muted(meta)}, w-2) {
+			out = append(out, indent+l)
+		}
 	} else {
 		for _, l := range view.Question(th, q, meta, w-2) {
 			out = append(out, indent+l)

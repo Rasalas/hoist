@@ -1,0 +1,10 @@
+[48;2;3;105;161m [0m[1;38;2;255;255;255;48;2;3;105;161mhoist[0m[48;2;3;105;161m [0m [1;38;2;24;24;27minit[0m   [38;2;81;81;91macme-shop[0m
+
+[38;2;185;28;28m┃[0m [48;2;185;28;28m [0m[1;38;2;255;255;255;48;2;185;28;28mLIVE[0m[48;2;185;28;28m [0m  [1;38;2;24;24;27mproduction[0m  [38;2;81;81;91mftps://deploy@acme-shop.invalid:21/httpdocs[0m
+[38;2;185;28;28m┃[0m [38;2;4;120;87m✓[0m [38;2;81;81;91msigned in with Keychain[0m[38;2;138;138;147m · [0m[38;2;81;81;91mFTPS[0m
+[38;2;185;28;28m┃[0m [38;2;81;81;91mdeployed 3f9c2a1 · 2026-12-08 09:14 UTC by alex from main[0m
+
+  [38;2;4;120;87m✓[0m [38;2;81;81;91mCreated /var/www/shop · hoist rollback 20261210T091500Z-production removes[0m
+  [38;2;81;81;91m  it while empty[0m
+  [38;2;81;81;91mSelected [0m[1;38;2;24;24;27m/var/www/shop[0m
+[38;2;4;120;87m✓[0m Wrote .hoist/config.toml with 1 target

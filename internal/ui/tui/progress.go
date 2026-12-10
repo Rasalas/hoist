@@ -11,6 +11,9 @@ import (
 	"github.com/rasalas/hoist/internal/ui/view"
 )
 
+// since is swapped by the golden tests.
+var since = time.Since
+
 // Progress turns deploy events into the two live lines shown during a run.
 type Progress struct {
 	th    theme.Theme
@@ -95,20 +98,20 @@ func (p *Progress) render(spin string) []string {
 		head += "  " + st.Muted.Render(fmt.Sprintf("%d of %d", min(p.index+1, p.n), p.n))
 	}
 	if p.current != "" && p.stage != deploy.StageMarker {
-		head += "  " + st.Muted.Render(g.Sep) + " " + p.current
+		head += " " + st.Muted.Render(g.Sep) + " " + p.current
 	}
 	lines := []string{head}
 	if p.total > 0 {
 		pct := float64(p.sent) / float64(p.total)
-		barW := max(10, min(40, p.width-40))
 		info := fmt.Sprintf("%s of %s", format.Size(p.sent), format.Size(p.total))
-		if el := time.Since(p.start); el > time.Second && p.sent > 0 {
+		if el := since(p.start); el > time.Second && p.sent > 0 {
 			rate := float64(p.sent) / el.Seconds()
 			info += fmt.Sprintf(" %s %s/s", g.Sep, format.Size(int64(rate)))
 			if left := float64(p.total-p.sent) / rate; p.sent < p.total && left >= 1 {
 				info += fmt.Sprintf(" %s %s left", g.Sep, format.Duration(time.Duration(left*float64(time.Second))))
 			}
 		}
+		barW := max(10, min(40, p.width-5-len([]rune(info))))
 		lines = append(lines, "  "+view.ProgressBar(p.th, pct, barW)+"  "+st.Muted.Render(info))
 	}
 	lines = append(lines, "  "+view.Hint(p.th, p.width-2, "ctrl+c", "stop (before the swap nothing changes)"))

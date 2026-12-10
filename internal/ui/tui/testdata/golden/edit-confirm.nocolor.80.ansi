@@ -1,0 +1,24 @@
+[7m [0m[1;7mhoist[0m[7m [0m [1medit[0m   [2macme-shop · production[0m
+
+┃ [7m [0m[1;7mLIVE[0m[7m [0m  [1mproduction[0m  [2mftps://deploy@acme-shop.invalid:21/httpdocs[0m
+┃ ✓ [2msigned in with Keychain[0m[2m · [0m[2mFTPS[0m
+┃ [2mdeployed 3f9c2a1 · 2026-12-08 09:14 UTC by alex from main[0m
+
+┃ [1mEdit[0m  [2mapp/Http/Controllers/CheckoutController.php · +5 −1[0m
+┃
+┃ @@ -41,9 +41,18 @@ class CheckoutController extends Controller
+┃ [2m     public function store(Request $request)[0m
+┃ [2m     {[0m
+┃ -        $order = Order::create($request->all());                           
+┃ +        $data = $request->validate([                                       
+┃ +            'iban' => ['required', new Iban],                              
+┃ +            'email' => ['required', 'email'],                              
+┃ +        ]);                                                                
+┃ +        $order = Order::create($data);                                     
+┃ [2m         event(new OrderPlaced($order));[0m
+┃ [2m         return redirect()->route('checkout.done', $order);[0m
+┃ [2m     }[0m
+
+  [1mUpload 1 file to production?[0m  [2mLIVE[0m
+  [7m [0m[1;7m› Upload[0m[7m [0m     Edit again      Cancel 
+  [1;2menter[0m[3;2m upload[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m[3;2m · [0m[1;2me[0m[3;2m edit again[0m[3;2m · [0m[1;2m↑[0m[3;2m files[0m[3;2m · [0m[1;2mv[0m[3;2m list all[0m

@@ -1,0 +1,16 @@
+┃ [1m1 file changed on the server[0m
+┃ ✗ public/css/app.css  changed on the server since 3f9c2a1
+┃ [2mnothing was changed; --show-diff shows the differences, --force overrides[0m
+
+@@ -41,9 +41,18 @@ class CheckoutController extends Controller
+[2m     public function store(Request $request)[0m
+[2m     {[0m
+-        $order = Order::create($request->all());                               
++        $data = $request->validate([                                           
++            'iban' => ['required', new Iban],                                  
++            'email' => ['required', 'email'],                                  
++        ]);                                                                    
++        $order = Order::create($data);                                         
+[2m         event(new OrderPlaced($order));[0m
+[2m         return redirect()->route('checkout.done', $order);[0m
+[2m     }[0m

@@ -1,0 +1,23 @@
+hoist push   acme-shop | production
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs
+| ok signed in with Keychain | FTPS
+| deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+| Plan  3f9c2a1..8e41b07 | 12 commits | 63 files | 393 KB
+|
+| ~ app/Models/Model00.php                        +1
+| ~ app/Models/Model01.php                        +2   -1
+| ~ app/Models/Model02.php                        +3   -2
+| ~ app/Models/Model03.php                        +4
+| ~ app/Models/Model04.php                        +5   -1
+| ~ app/Models/Model05.php                        +6   -2
+| ~ app/Models/Model06.php                        +7
+| ~ app/Models/Model07.php                        +8   -1
+| > resources/views/shop/partials/  14 files     +28  -14
+| > vendor/acme/pay/src/Gateway/  40 files    160 KB
+| ~ composer.lock                               +120  -64
+
+  Upload 63 files to production?  LIVE | 393 KB
+   > Upload      Cancel 
+  enter upload | esc cancel | ^ files | v list all

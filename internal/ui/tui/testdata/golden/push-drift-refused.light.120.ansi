@@ -1,0 +1,16 @@
+[38;2;185;28;28m┃[0m [1;38;2;185;28;28m1 file changed on the server[0m
+[38;2;185;28;28m┃[0m [38;2;185;28;28m✗[0m [38;2;185;28;28mpublic/css/app.css  changed on the server since 3f9c2a1[0m
+[38;2;185;28;28m┃[0m [38;2;81;81;91mnothing was changed; --show-diff shows the differences, --force overrides[0m
+
+[38;2;3;105;161m@@ -41,9 +41,18 @@ class CheckoutController extends Controller[0m
+[38;2;81;81;91m     public function store(Request $request)[0m
+[38;2;81;81;91m     {[0m
+[38;2;185;28;28;48;2;254;226;226m-        $order = Order::create($request->all());                                                                       [0m
+[38;2;4;120;87;48;2;220;252;231m+        $data = $request->validate([                                                                                   [0m
+[38;2;4;120;87;48;2;220;252;231m+            'iban' => ['required', new Iban],                                                                          [0m
+[38;2;4;120;87;48;2;220;252;231m+            'email' => ['required', 'email'],                                                                          [0m
+[38;2;4;120;87;48;2;220;252;231m+        ]);                                                                                                            [0m
+[38;2;4;120;87;48;2;220;252;231m+        $order = Order::create($data);                                                                                 [0m
+[38;2;81;81;91m         event(new OrderPlaced($order));[0m
+[38;2;81;81;91m         return redirect()->route('checkout.done', $order);[0m
+[38;2;81;81;91m     }[0m

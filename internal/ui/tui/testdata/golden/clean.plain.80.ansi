@@ -1,0 +1,14 @@
+hoist clean   acme-shop | production
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs
+| ok signed in with Keychain | FTPS
+| deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+| Leftovers  below httpdocs | 2 files
+|
+| - public/css/.app.css.hoist-ab12cd34.tmp  18.0 KB
+| - routes/.web.php.hoist-ab12cd34.tmp.bak   1.9 KB
+
+  Remove 2 leftover files on production?  LIVE
+   > Remove      Cancel 
+  enter remove | esc cancel | ^ files | v list all | d deletes

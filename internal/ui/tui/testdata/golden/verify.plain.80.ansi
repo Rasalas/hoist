@@ -1,0 +1,16 @@
+hoist verify   acme-shop | production
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs
+| ok signed in with Keychain | FTPS
+| deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+| 3 of 412 files do not match | 1 extra on the server
+| compared with HEAD | 8e41b07 2026-12-10 Validate the IBAN at checkout
+| x missing on the server  app/Services/Payment/InvoiceCsv.php
+| x different  public/css/app.css  (local 18.0 KB, server 17.6 KB)
+| ! deleted locally, still on the server  public/js/legacy-checkout.js
+| ! only on the server  public/phpinfo.php  (20 B)
+
+| All 412 files match
+| compared with HEAD | 8e41b07 2026-12-10 Validate the IBAN at checkout
+

@@ -1,0 +1,11 @@
+| Failed: upload public/css/app.css: 553 Could not create file
+| nothing on the server was changed; temp files were removed
+
+| Failed during the swap: rename routes/web.php: connection reset
+| the 3 files already swapped were restored from the backup; the server is as before
+
+| Server in a mixed state: rename routes/web.php: connection reset
+| x restore app/Http/Controllers/CheckoutController.php: connection reset
+| the originals are in .hoist/backups/20261210T091500Z-production; fix the cause and run hoist rollback
+| 20261210T091500Z-production
+

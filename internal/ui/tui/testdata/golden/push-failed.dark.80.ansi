@@ -1,0 +1,12 @@
+[38;2;248;113;113m┃[0m [1;38;2;248;113;113mFailed: upload public/css/app.css: 553 Could not create file[0m
+[38;2;248;113;113m┃[0m [38;2;139;147;167mnothing on the server was changed; temp files were removed[0m
+
+[38;2;248;113;113m┃[0m [1;38;2;248;113;113mFailed during the swap: rename routes/web.php: connection reset[0m
+[38;2;248;113;113m┃[0m [38;2;139;147;167mthe 3 files already swapped were restored from the backup; the server is as[0m
+[38;2;248;113;113m┃[0m [38;2;139;147;167mbefore[0m
+
+[38;2;248;113;113m┃[0m [1;38;2;248;113;113mServer in a mixed state: rename routes/web.php: connection reset[0m
+[38;2;248;113;113m┃[0m [38;2;248;113;113m✗[0m [38;2;248;113;113mrestore app/Http/Controllers/CheckoutController.php: connection reset[0m
+[38;2;248;113;113m┃[0m [38;2;230;233;239mthe originals are in .hoist/backups/20261210T091500Z-production; fix the cause[0m
+[38;2;248;113;113m┃[0m [38;2;230;233;239mand run hoist rollback 20261210T091500Z-production[0m
+

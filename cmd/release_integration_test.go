@@ -178,7 +178,9 @@ func TestReleaseCommandsOnSSH(t *testing.T) {
 	if err := c.Upload(ctx, strings.NewReader("old site"), docroot+"/index.html"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = sc.Exec(context.Background(), "rm -rf -- "+remote.ShellQuote(docroot)+" "+remote.ShellQuote(docroot)+".hoist-old-*", remote.ExecOptions{}) })
+	t.Cleanup(func() {
+		_, _ = sc.Exec(context.Background(), "rm -rf -- "+remote.ShellQuote(docroot)+" "+remote.ShellQuote(docroot)+".hoist-old-*", remote.ExecOptions{})
+	})
 	must := func(want int, args ...string) string {
 		t.Helper()
 		out, errOut, code := run(t, dir, append([]string{"--plain"}, append(args, "--trust-host-key")...)...)

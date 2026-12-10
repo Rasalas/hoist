@@ -10,6 +10,7 @@ import (
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/ui/format"
 )
 
@@ -23,6 +24,7 @@ type flow struct {
 	verb    string // primary button: "Upload", "Roll back", "Restore"
 	prep    string // "to" or "on" in the question
 	armed   bool   // deletes take part
+	whole   bool   // a release: every row is part of it, nothing to toggle
 	force   bool   // drift does not block
 	// allowRisky keeps risky uploads selected on LIVE (--allow-risky).
 	allowRisky bool
@@ -36,6 +38,7 @@ type flow struct {
 	done       string                            // what a run of only such changes did, for the result card
 	ask        func(n, d int, size int64) string // overrides the question
 	planOpts   *PlanOptions                      // what --plan records besides the files (restore)
+	saved      func(*SavedPlan)                  // records more in a plan (releases)
 }
 
 // prepare computes the rows of the plan.
@@ -48,14 +51,14 @@ func (f *flow) prepare() {
 	}
 	for _, it := range f.o.deletes() {
 		v := f.o.planFile(it)
-		v.Off = (!f.armed && it.CaseOf == "") || it.Overlay
+		v.Off = !f.whole && ((!f.armed && it.CaseOf == "") || it.Overlay)
 		f.deletes = append(f.deletes, v)
 	}
 }
 
 // riskyOff reports whether a risky upload starts deselected: on LIVE, without --allow-risky.
 func (f *flow) riskyOff(it deploy.Item) bool {
-	return it.Risky != "" && f.o.sess.Target.IsLive() && !f.allowRisky
+	return !f.whole && it.Risky != "" && f.o.sess.Target.IsLive() && !f.allowRisky
 }
 
 // card is the plan with the current rows.
@@ -66,13 +69,16 @@ func (f *flow) card() Plan {
 	}
 	p.Files, p.Deletes = f.files, f.deletes
 	p.Meta = append([]string(nil), p.Meta...)
+	if p.Release == nil {
+		p.Release = f.o.tasks
+	}
 	how := "--allow-risky"
 	if !f.yes {
 		how = "r in the review or " + how
 	}
 	p.Notes = append(riskyNotes(f.files, f.o.sess.Target.IsLive() && !f.allowRisky, how), p.Notes...)
-	p.Summary = len(f.files)+len(f.deletes) > 0
-	if armable(f.deletes) > 0 && p.DeleteNote == "" {
+	p.Summary = p.Summary || len(f.files)+len(f.deletes) > 0
+	if !f.whole && armable(f.deletes) > 0 && p.DeleteNote == "" {
 		p.DeleteNote = "stays on the server unless deletes are armed (d, or --delete)"
 	}
 	return p
@@ -140,7 +146,7 @@ func (f *flow) request(ups, dels []deploy.Item, clean bool) deploy.Request {
 // review is what the Interactor shows to confirm the plan.
 func (f *flow) review() Review {
 	t := f.o.sess.Target
-	return Review{Verb: f.verb, Target: t.Name, Env: EnvLabel(t), Plan: f.card(), Armed: f.armed, Force: f.force,
+	return Review{Verb: f.verb, Target: t.Name, Env: EnvLabel(t), Plan: f.card(), Armed: f.armed, Force: f.force, WholeRelease: f.whole,
 		Leftovers: len(f.o.prep.Leftovers()), Clean: f.clean, Ask: f.question, Extra: f.extra,
 		Diff: func(del bool, i int) string {
 			if del {
@@ -158,6 +164,9 @@ func (f *flow) confirm(ctx context.Context) (deploy.Approval, error) {
 	f.rep.Leftovers = append(f.rep.Leftovers, f.o.prep.Leftovers()...)
 	ups, dels := f.selection(nil, nil)
 	pick := func(sel Selection) deploy.Request {
+		if f.whole {
+			sel.Files, sel.Deletes = nil, nil
+		}
 		ups, dels := f.selection(sel.Files, sel.Deletes)
 		req := f.request(ups, dels, sel.Clean)
 		req.Armed = true // the list shows deletes selected only once armed
@@ -274,8 +283,22 @@ func (f *flow) execute(ctx context.Context, appr deploy.Approval) error {
 	for _, it := range appr.RiskyLeftOut() {
 		f.rep.RiskyLeftOut = append(f.rep.RiskyLeftOut, it.Rel)
 	}
-	f.a.emit(RunStart{Items: append(append([]deploy.Item{}, ups...), dels...), Temp: o.sess.Target.TempFile()})
+	start := RunStart{Items: append(append([]deploy.Item{}, ups...), dels...), Temp: o.sess.Target.TempFile()}
+	if r := o.spec.Release; r != nil {
+		start.Release = r.ID
+		if r.SwitchTo != "" {
+			start.Release = r.SwitchTo
+		}
+	}
+	f.a.emit(start)
+	// Builds and tasks run for minutes without touching the client; a shell
+	// connection takes the renewals alongside them.
+	stop := func() {}
+	if _, ok := remote.AsShell(o.client); ok {
+		stop = f.a.held.keepAlive()
+	}
 	out := o.execute(ctx, appr, func(e deploy.Event) { f.a.emit(RunStep{Event: e}) })
+	stop()
 	f.a.emit(RunEnd{})
 	f.outcome(out)
 	f.result(ctx, out)
@@ -304,11 +327,15 @@ func (f *flow) outcome(out deploy.Outcome) {
 		r.Error = out.Err.Error()
 	}
 	r.IncludesWritten = out.Includes != nil
+	if out.Release != "" {
+		r.Release, r.PreviousRelease = out.Release, out.PreviousRelease
+	}
+	r.Tasks, r.Pruned = out.Tasks, out.Pruned
 	r.RemovedDirs = nil
 	for _, d := range out.RemovedDirs {
 		r.RemovedDirs = append(r.RemovedDirs, f.o.relDir(d))
 	}
-	if out.Marker != nil && out.State == deploy.Complete {
+	if out.Marker != nil && (out.State == deploy.Complete || out.State == deploy.TaskFailed) {
 		r.MarkerWritten = true
 		r.Written, _ = meta.ParseMarker(out.Marker)
 	}
@@ -329,6 +356,10 @@ func uploadedPHP(rs []deploy.Result) bool {
 // result reports the card that ends a run.
 func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 	o := f.o
+	if o.spec.Release != nil {
+		f.releaseResult(ctx, out)
+		return
+	}
 	written := out.Marker
 	sum := deploy.Summarize(out.Results)
 	var counts []string
@@ -348,7 +379,7 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 		counts = append(counts, "no files changed")
 	}
 	counts[len(counts)-1] += " in " + format.Duration(out.Took)
-	var notes []Note
+	notes := taskNotes(out.Tasks)
 	for _, r := range out.Results {
 		if r.Status == deploy.Failed {
 			notes = append(notes, badNote(fmt.Sprintf("%s %s: %v", r.Item.Op, r.Item.Rel, r.Err)))
@@ -398,6 +429,9 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 		}
 		notes = append(notes, textNote(fmt.Sprintf("the originals are in %s; fix the cause and run hoist rollback %s", o.relBackup(), o.backupID())))
 		f.a.emit(Message{Kind: MessageFail, Title: []string{"Server in a mixed state: " + errText(out.Err)}, Notes: notes})
+	case deploy.TaskFailed:
+		notes = append(notes, textNote("fix the cause and push again, or undo with hoist rollback "+o.backupID()))
+		f.a.emit(Message{Kind: MessageFail, Title: append([]string{"The files are live, but " + failedName(out.Tasks) + " failed"}, counts...), Notes: notes})
 	case deploy.MarkerFailed:
 		notes = append(notes, muted("the next --since remote uses the previous marker"), backup)
 		f.a.emit(Message{Kind: MessageWarn, Title: []string{"All files are live, but the deploy marker was not written: " + errText(out.Err)}, Notes: notes})

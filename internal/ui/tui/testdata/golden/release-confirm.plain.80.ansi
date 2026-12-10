@@ -1,0 +1,25 @@
+hoist push   acme-shop | production
+
+| [LIVE]  production  ssh://deploy@acme-shop.invalid:22/var/www/shop
+| ok signed in with agent key | SSH | live release 20261208T091400Z-3f9c2a1
+
+| Release  20261210T091500Z-8e41b07 | 5 files | 35.2 KB
+|
+| ~ app/Http/Controllers/CheckoutController.php   +12   -3
+| + app/Services/Payment/InvoiceExport.php       +184    0
+| ~ public/css/app.css                            +27   -2
+| ~ resources/views/checkout/summary.blade.php     +4   -4
+| ~ routes/web.php                                 +1    0
+|
+| - public/js/legacy-checkout.js                    0  -40
+|
+| Shared  .env | storage/
+| Build   composer:install | assets
+| Before  laravel:migrate ! mutates database
+| After   laravel:optimize | opcache:reset
+|
+| 412 files unchanged from release 20261208T091400Z-3f9c2a1
+
+  Deploy release 20261210T091500Z-8e41b07 to production?  LIVE | 35.2 KB
+   > Deploy      Cancel 
+  enter deploy | esc cancel | ^ files | v list all

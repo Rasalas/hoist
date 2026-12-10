@@ -1,0 +1,8 @@
+ok laravel:migrate  1.3s
+ok laravel:optimize  0.9s
+ok opcache:reset  0.2s
+
+| Release 20261210T091500Z-8e41b07 is live in 24.1s
+| removed 1 old release: 20261201T080000Z-1a2b3c4
+| undo with hoist rollback 20261208T091400Z-3f9c2a1
+

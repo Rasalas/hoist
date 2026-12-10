@@ -60,6 +60,9 @@ func inScope(rel string, paths []string) bool {
 
 // Restore puts the server back to a snapshot (hoist restore).
 func (a *App) Restore(ctx context.Context, o RestoreOptions) error {
+	if err := a.notOnReleases("restore"); err != nil {
+		return err
+	}
 	p, err := a.LoadProject()
 	if err != nil {
 		return err

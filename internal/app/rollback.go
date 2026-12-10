@@ -56,6 +56,9 @@ func (a *App) Rollback(ctx context.Context, o RollbackOptions) error {
 		}
 		o.Backup, o.Force = saved.RollsBack, saved.Options.Force
 	}
+	if t := a.releaseTarget(p, o, saved, backups); t != nil {
+		return a.rollbackRelease(ctx, p, t, o, saved)
+	}
 	var m *deploy.Manifest
 	name := a.TargetName
 	if o.Backup != "" {
@@ -146,8 +149,12 @@ func (a *App) rollbackOp(ctx context.Context, s *Session, c remote.Client, force
 	o.spec.Base = func(it deploy.Item) (deploy.Expect, error) { return rp.Expect[it.Remote], nil }
 	o.baseLabel = "as pushed"
 	o.spec.RollsBack, o.spec.PrevMarker = m.ID, raw
+	branch := ""
 	if pm, err := meta.ParseMarker(rp.Marker); err == nil {
-		o.spec.Commit = pm.Commit
+		o.spec.Commit, branch = pm.Commit, pm.Branch
+	}
+	if o.spec.Hooks, err = a.fileHooks(s, c, o, "", config.HookAfterRollback, o.spec.Commit, branch); err != nil {
+		return nil, current, err
 	}
 	o.spec.RemoveDirs, o.spec.Mkdirs = rp.RemoveDirs, rp.Mkdirs
 	if rp.Marker != nil || rp.RemoveMarker {
@@ -333,4 +340,27 @@ func absRoot(c remote.Client, root string) string {
 		root = path.Join(remote.Home(c), root)
 	}
 	return path.Clean(root)
+}
+
+// releaseTarget is the release target a rollback switches, or nil when it
+// undoes a backup the usual way.
+func (a *App) releaseTarget(p *config.Project, o RollbackOptions, saved *SavedPlan, backups deploy.Backups) *config.Target {
+	name := a.TargetName
+	if name == "" && saved != nil {
+		name = saved.Target.Name
+	}
+	if o.Backup != "" && !meta.IsReleaseID(o.Backup) {
+		m, err := backups.Load(o.Backup)
+		if err != nil || m.Strategy != deploy.ReleasesName {
+			return nil
+		}
+		if name == "" {
+			name = m.Target
+		}
+	}
+	t, err := p.Target(name)
+	if err != nil || !t.IsReleases() {
+		return nil
+	}
+	return t
 }

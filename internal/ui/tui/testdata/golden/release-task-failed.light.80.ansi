@@ -1,0 +1,12 @@
+[38;2;4;120;87m✓[0m laravel:migrate  [38;2;81;81;91m1.3s[0m
+[38;2;185;28;28m✗[0m [38;2;185;28;28mlaravel:optimize[0m  [38;2;185;28;28mexit status 1[0m  [38;2;81;81;91m2.1s[0m
+    [38;2;81;81;91mIn Container.php line 1019:[0m
+    [38;2;81;81;91m  Target class [payment.gateway] does not exist.[0m
+[38;2;81;81;91m· opcache:reset skipped[0m
+
+[38;2;185;28;28m┃[0m [1;38;2;185;28;28mRelease 20261210T091500Z-8e41b07 is live, but laravel:optimize failed[0m
+[38;2;185;28;28m┃[0m [38;2;185;28;28m✗[0m [38;2;185;28;28mlaravel:optimize failed: exit status 1[0m
+[38;2;185;28;28m┃[0m [38;2;81;81;91mopcache:reset skipped[0m
+[38;2;185;28;28m┃[0m [38;2;24;24;27mfix the cause and push again, or hoist rollback 20261208T091400Z-3f9c2a1[0m
+[38;2;185;28;28m┃[0m [38;2;24;24;27mswitches back[0m
+

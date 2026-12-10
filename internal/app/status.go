@@ -14,6 +14,9 @@ type StatusOptions struct {
 
 // Status lists what changed since the base (hoist status).
 func (a *App) Status(ctx context.Context, o StatusOptions) error {
+	if err := a.notOnReleases("status"); err != nil {
+		return err
+	}
 	pl, err := a.newPlanned(o.Range, o.Paths)
 	if err != nil {
 		return err

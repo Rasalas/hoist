@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/rasalas/hoist/internal/remote"
@@ -15,30 +14,6 @@ func sshProject(t *testing.T, extra string) string {
 	dir := project(t, "staging")
 	write(t, dir, ".hoist/config.toml", "[targets.web]\nenv = \"staging\"\nprotocol = \"ssh\"\nhost = \"deploy.example.invalid\"\nremote_root = \"/www\"\n"+extra)
 	return dir
-}
-
-func TestReleaseTargetsAreNotImplementedYet(t *testing.T) {
-	t.Parallel()
-	for name, extra := range map[string]string{"auto": "", "releases": "strategy = \"releases\"\n"} {
-		dir := sshProject(t, extra)
-		dialed := false
-		testRuntime(t).Dial = func(context.Context, remote.Options) (remote.Client, error) { dialed = true; return nil, nil }
-		for _, args := range [][]string{{"push", "--yes"}, {"status"}} {
-			_, errOut, code := run(t, dir, args...)
-			if code != 2 || !strings.Contains(errOut, "not implement yet") || dialed {
-				t.Errorf("%s %v: code %d dialed %v\n%s", name, args, code, dialed, errOut)
-			}
-		}
-	}
-}
-
-func TestTasksAreNotImplementedYet(t *testing.T) {
-	t.Parallel()
-	dir := sshProject(t, "strategy = \"filephase\"\n[targets.web.tasks]\nafter_switch = [\"laravel:optimize\"]\n")
-	_, errOut, code := run(t, dir, "push", "--yes")
-	if code != 2 || !strings.Contains(errOut, "runs tasks") {
-		t.Errorf("code %d\n%s", code, errOut)
-	}
 }
 
 func TestFilePhaseOverSSH(t *testing.T) {

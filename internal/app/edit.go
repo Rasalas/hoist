@@ -46,6 +46,9 @@ type editSession struct {
 
 // Edit edits one server file in the user's editor and uploads it (hoist edit).
 func (a *App) Edit(ctx context.Context, o EditOptions) error {
+	if err := a.notOnReleases("edit"); err != nil {
+		return err
+	}
 	if !a.RT.StdinTTY || !a.RT.StdoutTTY {
 		return Usagef("hoist edit needs a terminal for the editor; there is no --json or CI mode")
 	}

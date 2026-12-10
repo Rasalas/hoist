@@ -30,7 +30,14 @@ type Progress struct {
 	index   int
 	done    map[int]int64 // bytes per finished or running item
 	sent    int64
+	// detail is the release id or hook of a release stage; released the bytes packed so far.
+	detail   string
+	released int64
+	release  bool // a release run: no per-file counts
 }
+
+// Show puts the progress back into the live region (after task output).
+func (p *Progress) Show() { p.live.Set(p.render) }
 
 // NewProgress tracks a run of items whose uploads sum to total bytes.
 func NewProgress(th theme.Theme, live *Live, width int, items []deploy.Item, temp bool) *Progress {
@@ -62,14 +69,46 @@ func StageTitle(s deploy.Stage, temp bool) string {
 		return "Writing the deploy marker"
 	case deploy.StageRestore:
 		return "Restoring originals from the backup"
+	case deploy.StageBuild:
+		return "Building in a clean checkout"
+	case deploy.StageRelease:
+		return "Uploading the release"
+	case deploy.StageShared:
+		return "Linking shared paths"
+	case deploy.StageBeforeSwitch:
+		return "Running before_switch tasks"
+	case deploy.StageSwitch:
+		return "Switching current"
+	case deploy.StageAfterSwitch:
+		return "Running after_switch tasks"
+	case deploy.StagePrune:
+		return "Removing old releases"
+	case deploy.StageRemove:
+		return "Removing the unfinished release"
 	}
 	return s.String()
+}
+
+// fileStage reports whether a stage works through the items one by one.
+func fileStage(s deploy.Stage) bool {
+	switch s {
+	case deploy.StageClean, deploy.StageUpload, deploy.StageSwap, deploy.StageDelete, deploy.StageRestore:
+		return true
+	}
+	return false
 }
 
 // Event records a deploy event.
 func (p *Progress) Event(e deploy.Event) {
 	p.mu.Lock()
 	p.stage = e.Stage
+	p.detail = e.Detail
+	if !fileStage(e.Stage) && e.Stage != deploy.StageMarker {
+		p.release = true
+	}
+	if e.Stage == deploy.StageRelease {
+		p.released = e.Bytes
+	}
 	if e.Index >= 0 {
 		p.index = e.Index
 		p.current = e.Item.Rel
@@ -94,6 +133,19 @@ func (p *Progress) render(spin string) []string {
 	st, g := p.th.Styles, p.th.Glyphs
 	title := StageTitle(p.stage, p.temp)
 	head := spin + " " + st.Title.Render(title)
+	if p.release {
+		if p.detail != "" && p.stage != deploy.StagePrune && p.stage != deploy.StageMarker {
+			head += "  " + st.Muted.Render(p.detail)
+		}
+		if p.stage == deploy.StageRelease && p.released > 0 {
+			head += " " + st.Muted.Render(g.Sep+" "+format.Size(p.released)+" packed")
+		}
+		hint := "stop (the live release stays)"
+		if (p.stage >= deploy.StageSwitch && p.stage != deploy.StageRemove) || p.stage == deploy.StageMarker {
+			hint = "stop the remaining tasks"
+		}
+		return []string{head, "  " + view.Hint(p.th, p.width-2, "ctrl+c", hint)}
+	}
 	if p.n > 0 && p.stage != deploy.StageMarker {
 		head += "  " + st.Muted.Render(fmt.Sprintf("%d of %d", min(p.index+1, p.n), p.n))
 	}

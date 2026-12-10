@@ -57,6 +57,8 @@ type Review struct {
 	Extra int // changes that are not rows (folders, the marker)
 	// Alt is an optional second button ("Edit again") chosen with AltKey.
 	Alt, AltKey string
+	// WholeRelease: the plan runs as a whole; rows cannot be toggled (ADR 039).
+	WholeRelease bool
 }
 
 // Selection is what the person confirmed in a review.

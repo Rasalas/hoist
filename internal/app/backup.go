@@ -74,6 +74,9 @@ func excluder(patterns []string) func(rel string, isDir bool) bool {
 
 // Backup copies the server into a local snapshot (hoist backup).
 func (a *App) Backup(ctx context.Context, o BackupOptions) error {
+	if err := a.notOnReleases("backup"); err != nil {
+		return err
+	}
 	p, err := a.LoadProject()
 	if err != nil {
 		return err

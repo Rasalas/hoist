@@ -23,6 +23,9 @@ type MarkOptions struct {
 
 // Mark records a commit as deployed once the server matches it (hoist mark).
 func (a *App) Mark(ctx context.Context, o MarkOptions) error {
+	if err := a.notOnReleases("mark"); err != nil {
+		return err
+	}
 	pl, err := a.newPlanned(Range{}, nil)
 	if err != nil {
 		return err

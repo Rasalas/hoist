@@ -175,7 +175,39 @@ func viewPlan(th theme.Theme, p app.Plan, width int) view.Plan {
 	if p.Diff != "" {
 		v.Body = view.DiffLines(th, p.Diff, max(0, width-2), 200)
 	}
+	v.Steps = releaseSteps(p.Release)
 	return v
+}
+
+// releaseSteps lists the shared paths and the tasks of a release plan.
+func releaseSteps(r *app.ReleaseInfo) []view.Step {
+	if r == nil {
+		return nil
+	}
+	var steps []view.Step
+	add := func(label string, rows []app.TaskRow) {
+		if len(rows) == 0 {
+			return
+		}
+		s := view.Step{Label: label}
+		for _, t := range rows {
+			s.Items = append(s.Items, view.StepItem{Name: t.Name, Destructive: t.Destructive})
+		}
+		steps = append(steps, s)
+	}
+	var shared []app.TaskRow
+	for _, p := range r.Shared {
+		shared = append(shared, app.TaskRow{Name: p})
+	}
+	add("Shared", shared)
+	add("Build", r.Build)
+	add("Before", r.Before)
+	label := "After"
+	if r.Rollback {
+		label = "After rollback"
+	}
+	add(label, r.After)
+	return steps
 }
 
 // Failure prints the error that ended a run on stderr.

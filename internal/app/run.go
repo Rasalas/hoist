@@ -22,9 +22,10 @@ type op struct {
 	client    remote.Client
 	spec      deploy.Spec
 	prep      *deploy.Prepared
-	baseLabel string // e.g. "base a1b2c3d" for diff headers
-	baseNote  string // why drift is not checked, if it is not
-	marked    bool   // the run wrote or removed the deploy marker
+	baseLabel string       // e.g. "base a1b2c3d" for diff headers
+	baseNote  string       // why drift is not checked, if it is not
+	marked    bool         // the run wrote or removed the deploy marker
+	tasks     *ReleaseInfo // the tasks of a file-phase run, for the plan card
 }
 
 // newOp starts a run; the deploy lock, if held, renews between its steps.
@@ -242,11 +243,14 @@ func exitCode(out deploy.Outcome, cancelled bool) int {
 	switch out.State {
 	case deploy.Complete:
 		return ExitOK
-	case deploy.Inconsistent:
+	case deploy.Inconsistent, deploy.TaskFailed:
 		return ExitInconsistent
 	case deploy.Unchanged:
-		if cancelled && out.Stage == deploy.StageUpload && failedCount(out) == 0 {
-			return ExitAbort
+		if cancelled && failedCount(out) == 0 {
+			switch out.Stage {
+			case deploy.StageUpload, deploy.StageBuild, deploy.StageRelease, deploy.StageShared, deploy.StageBeforeSwitch:
+				return ExitAbort
+			}
 		}
 	}
 	return ExitFailure

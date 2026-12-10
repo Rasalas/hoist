@@ -78,8 +78,8 @@ type Inspection struct {
 	Release *ReleaseState
 	// ExtraDrift blocks the run unless forced, like Spec.ExtraDrift.
 	ExtraDrift []State
-	byRemote    map[string]int
-	listed      map[string][]remote.Entry // folder listings, by folder
+	byRemote   map[string]int
+	listed     map[string][]remote.Entry // folder listings, by folder
 }
 
 // State returns the state for a remote path.

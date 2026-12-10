@@ -50,6 +50,9 @@ const maxProbes = 50
 // the server and fetches only URLs below the target's url, without
 // following redirects.
 func (a *App) Doctor(ctx context.Context, o DoctorOptions) error {
+	if err := a.notOnReleases("doctor"); err != nil {
+		return err
+	}
 	s, err := a.LoadSession()
 	if err != nil {
 		return err
@@ -87,57 +90,11 @@ func (a *App) Doctor(ctx context.Context, o DoctorOptions) error {
 	a.emit(Idle{})
 	a.targetCard(s, c.status())
 
-	type probe struct {
-		rel  string
-		size int64
-	}
-	var probes []probe
-	// The marker is only reachable over HTTP when .hoist/ lies in the web root.
-	if t.WebRoot() == t.MetaRoot() {
-		if st.MarkerRaw != nil {
-			probes = append(probes, probe{".hoist/" + meta.MarkerFile, int64(len(st.MarkerRaw))})
-		}
-		if st.IncludesRaw != nil {
-			probes = append(probes, probe{".hoist/" + meta.IncludesFile, int64(len(st.IncludesRaw))})
-		}
-	}
-	a.emit(Busy{Text: "Looking for risky files on the server"})
-	var risky []probe
-	root := strings.TrimSuffix(t.WebRoot(), "/")
-	err = remote.Walk(ctx, c, t.WebRoot(), func(e remote.Entry) error {
-		rel := strings.TrimPrefix(strings.TrimPrefix(e.Path, root), "/")
-		if meta.IsReserved(e.Name) || rel == meta.Dir {
-			if e.IsDir {
-				return remote.ErrSkipDir
-			}
-			return nil
-		}
-		// URLs are relative to the web root, risk rules to the deployed tree.
-		if !e.IsDir && m.Risk(filepath.Join(m.LocalDir, filepath.FromSlash(t.PublicDir), filepath.FromSlash(rel))) != "" {
-			risky = append(risky, probe{rel, e.Size})
-		}
-		return nil
-	})
-	a.emit(Idle{})
+	checks, unchecked, answered, n, err := a.doctorChecks(ctx, s, c, m, base, st)
 	if err != nil {
 		return fail(Failure(err))
 	}
-	if len(risky) > maxProbes {
-		rep.Unchecked = len(risky) - maxProbes
-		risky = risky[:maxProbes]
-	}
-	probes = append(probes, risky...)
-
-	hc := a.RT.httpClient()
-	a.emit(Busy{Text: "Fetching " + t.SiteURL})
-	answered := 0
-	for _, p := range probes {
-		ch := fetch(ctx, hc, base, p.rel, p.size, a.RT.Version)
-		if ch.Status != 0 {
-			answered++
-		}
-		rep.Checks = append(rep.Checks, ch)
-	}
+	rep.Checks, rep.Unchecked = checks, unchecked
 	a.emit(Idle{})
 	rep.Result = "ok"
 	for _, ch := range rep.Checks {
@@ -151,7 +108,7 @@ func (a *App) Doctor(ctx context.Context, o DoctorOptions) error {
 		rep.ExitCode = ExitDrift
 		a.emit(Report{Doc: rep})
 		return Silent(ExitDrift)
-	case len(probes) > 0 && answered == 0:
+	case n > 0 && answered == 0:
 		return fail(Failure(fmt.Errorf("%s did not answer", t.SiteURL)))
 	}
 	a.emit(Report{Doc: rep})
@@ -269,4 +226,61 @@ func (a *App) probeMeta(ctx context.Context, t *config.Target, marker []byte, re
 	w := ch.URL + " is publicly readable; run hoist doctor"
 	rep.Warnings = append(rep.Warnings, w)
 	a.emit(Warn{Text: w, Now: true})
+}
+
+// doctorChecks fetches the server's .hoist/ files (when they lie in the web
+// root) and its risky files through the target's url.
+func (a *App) doctorChecks(ctx context.Context, s *Session, c remote.Client, m *deploy.Mapper, base *url.URL, st meta.State) (checks []DoctorCheck, unchecked, answered, probed int, err error) {
+	t := s.Target
+	type probe struct {
+		rel  string
+		size int64
+	}
+	var probes []probe
+	// The marker is only reachable over HTTP when .hoist/ lies in the web root.
+	if t.WebRoot() == t.MetaRoot() {
+		if st.MarkerRaw != nil {
+			probes = append(probes, probe{".hoist/" + meta.MarkerFile, int64(len(st.MarkerRaw))})
+		}
+		if st.IncludesRaw != nil {
+			probes = append(probes, probe{".hoist/" + meta.IncludesFile, int64(len(st.IncludesRaw))})
+		}
+	}
+	a.emit(Busy{Text: "Looking for risky files on the server"})
+	var risky []probe
+	root := strings.TrimSuffix(t.WebRoot(), "/")
+	err = remote.Walk(ctx, c, t.WebRoot(), func(e remote.Entry) error {
+		rel := strings.TrimPrefix(strings.TrimPrefix(e.Path, root), "/")
+		if meta.IsReserved(e.Name) || rel == meta.Dir {
+			if e.IsDir {
+				return remote.ErrSkipDir
+			}
+			return nil
+		}
+		// URLs are relative to the web root, risk rules to the deployed tree.
+		if !e.IsDir && m.Risk(filepath.Join(m.LocalDir, filepath.FromSlash(t.PublicDir), filepath.FromSlash(rel))) != "" {
+			risky = append(risky, probe{rel, e.Size})
+		}
+		return nil
+	})
+	a.emit(Idle{})
+	if err != nil {
+		return nil, 0, 0, 0, err
+	}
+	if len(risky) > maxProbes {
+		unchecked = len(risky) - maxProbes
+		risky = risky[:maxProbes]
+	}
+	probes = append(probes, risky...)
+
+	hc := a.RT.httpClient()
+	a.emit(Busy{Text: "Fetching " + t.SiteURL})
+	for _, p := range probes {
+		ch := fetch(ctx, hc, base, p.rel, p.size, a.RT.Version)
+		if ch.Status != 0 {
+			answered++
+		}
+		checks = append(checks, ch)
+	}
+	return checks, unchecked, answered, len(probes), nil
 }

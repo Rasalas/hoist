@@ -37,6 +37,8 @@ type ReviewInput struct {
 	// Alt is an optional second button (e.g. "Edit again") chosen with AltKey.
 	Alt    string
 	AltKey string
+	// Whole runs every row as one release: nothing toggles, the list only browses.
+	Whole bool
 }
 
 // ReviewResult is the confirmed selection.
@@ -115,7 +117,7 @@ func newReview(in ReviewInput, width, height int) *reviewModel {
 	m.delOn = make([]bool, len(in.Plan.Deletes))
 	for i := range m.delOn {
 		d := in.Plan.Deletes[i]
-		m.delOn[i] = (in.Armed || d.CaseOf != "") && !d.Overlay
+		m.delOn[i] = in.Whole || ((in.Armed || d.CaseOf != "") && !d.Overlay)
 	}
 	// The list starts grouped like the printed plan.
 	budget := in.Plan.Budget
@@ -519,6 +521,9 @@ func (m *reviewModel) finishAlt() (tea.Model, tea.Cmd) {
 }
 
 func (m *reviewModel) common(s string) (tea.Cmd, bool) {
+	if m.in.Whole && (s == "d" || s == "r") {
+		return nil, true
+	}
 	switch s {
 	case "d":
 		if len(m.delOn) > 0 {
@@ -647,8 +652,10 @@ func (m *reviewModel) listKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.moveCursor(-1)
 		}
 	case " ", "space":
-		m.toggle()
-		m.rebuild()
+		if !m.in.Whole {
+			m.toggle()
+			m.rebuild()
+		}
 	case "right", "l":
 		if n, del := m.current(); n != nil && n.Dir {
 			m.section(del).Open[n.Path] = true
@@ -787,10 +794,13 @@ func (m *reviewModel) hint(w int) string {
 			lr = "left/right"
 		}
 		pairs = []string{"space", "toggle", "enter", "diff", lr, "folder", "/", "filter"}
-		if len(m.delOn) > 0 {
+		if m.in.Whole {
+			pairs = pairs[2:]
+		}
+		if len(m.delOn) > 0 && !m.in.Whole {
 			pairs = append(pairs, "d", "deletes")
 		}
-		if m.risky() > 0 {
+		if m.risky() > 0 && !m.in.Whole {
 			pairs = append(pairs, "r", "risky")
 		}
 		pairs = append(pairs, "esc", "back")
@@ -802,10 +812,10 @@ func (m *reviewModel) hint(w int) string {
 		if len(m.lines) > 0 {
 			pairs = append(pairs, g.Up, "files", "v", "list all")
 		}
-		if len(m.delOn) > 0 {
+		if len(m.delOn) > 0 && !m.in.Whole {
 			pairs = append(pairs, "d", "deletes")
 		}
-		if m.risky() > 0 {
+		if m.risky() > 0 && !m.in.Whole {
 			pairs = append(pairs, "r", "risky")
 		}
 		if m.in.Leftovers > 0 {

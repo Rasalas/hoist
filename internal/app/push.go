@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
@@ -32,6 +33,8 @@ type PushOptions struct {
 	AllowRisky bool
 	Plan       bool
 	Apply      string
+	// NoCache starts the build without the kept composer/npm caches.
+	NoCache bool
 	// Changed lists flags given besides --apply; --apply refuses them.
 	Changed []string
 }
@@ -53,11 +56,18 @@ func (a *App) Push(ctx context.Context, o PushOptions) error {
 		return Usagef("--with-includes and --no-includes contradict each other")
 	}
 	pl.noIncludes, pl.fast = o.NoIncludes, o.Fast
+	release := deploy.IsWholeRelease(pl.sess.Strategy)
+	if o.DryRun && release {
+		return Usagef("a release is compared with the live release on the server; use --plan to see it without changing anything")
+	}
 	if o.DryRun {
 		return a.dryRun(pl, o)
 	}
 	if err := a.confirmable("push", pl.sess.Target.IsLive(), o.Yes, o.Plan, a.asks()); err != nil {
 		return err
+	}
+	if release {
+		return a.pushRelease(ctx, pl, o, nil)
 	}
 	return a.pushRun(ctx, pl, o, nil)
 }
@@ -114,6 +124,15 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 		return nil, Failure(err)
 	}
 	o.spec.PrevMarker = pl.markerRaw
+	branch := ""
+	if pl.repo != nil {
+		branch = pl.repo.Branch(pl.app.RT.Getenv)
+	}
+	hooks, err := a.fileHooks(pl.sess, c, o, config.HookBeforeSwitch, config.HookAfterSwitch, pl.head(), branch)
+	if err != nil {
+		return nil, err
+	}
+	o.spec.Hooks = hooks
 	o.spec.CaseTwin = pl.mapper.CaseTwin
 	o.spec.Includes, o.spec.IncludesRaw, o.spec.IncludesKnown = pl.state.Includes, pl.state.IncludesRaw, pl.markerRead
 	if pl.rng != nil || pl.mode == modeAll {
@@ -372,6 +391,9 @@ func (a *App) applyPush(ctx context.Context, po PushOptions) error {
 	}
 	if head := pl.head(); sp.Head != "" && head != sp.Head {
 		return sp.stale("HEAD moved from %s to %s", gitdiff.Short(sp.Head), gitdiff.Short(head))
+	}
+	if deploy.IsWholeRelease(pl.sess.Strategy) {
+		return a.pushRelease(ctx, pl, po, sp)
 	}
 	return a.pushRun(ctx, pl, po, sp)
 }

@@ -498,7 +498,9 @@ func (r *releaseRun) step(stage Stage, status Status, detail string, err error) 
 	r.on(Event{Stage: stage, Index: -1, Status: status, Detail: detail, Err: err})
 }
 
-func (r *releaseRun) warn(f string, a ...any) { r.out.Warnings = append(r.out.Warnings, fmt.Sprintf(f, a...)) }
+func (r *releaseRun) warn(f string, a ...any) {
+	r.out.Warnings = append(r.out.Warnings, fmt.Sprintf(f, a...))
+}
 
 func (Releases) Execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Outcome {
 	if !job.Approved() {

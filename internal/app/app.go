@@ -147,6 +147,9 @@ type conn struct {
 	dialer *connector
 }
 
+// Unwrap lets remote.AsShell find the shell session.
+func (c *conn) Unwrap() remote.Client { return c.Client }
+
 // Home passes the login folder through (remote.Home looks for it).
 func (c *conn) Home() string { return remote.Home(c.Client) }
 

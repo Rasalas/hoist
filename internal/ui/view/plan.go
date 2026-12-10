@@ -56,6 +56,42 @@ type Plan struct {
 	Empty      string   // shown instead of rows when there is nothing to do
 	Flat       bool     // every file, no grouping
 	Budget     int
+	// Steps are the release lines below the rows: shared paths and the tasks per hook.
+	Steps []Step
+}
+
+// Step is one line of a release plan: "Before  laravel:migrate ! mutates database".
+type Step struct {
+	Label string
+	Items []StepItem
+}
+
+// StepItem is a task or shared path; Destructive tasks get a badge.
+type StepItem struct {
+	Name        string
+	Destructive bool
+}
+
+// stepLines renders the release steps with aligned labels.
+func stepLines(th theme.Theme, steps []Step, w int) []string {
+	st, g := th.Styles, th.Glyphs
+	lw := 0
+	for _, s := range steps {
+		lw = max(lw, lipgloss.Width(s.Label))
+	}
+	var out []string
+	for _, s := range steps {
+		var names []string
+		for _, it := range s.Items {
+			n := it.Name
+			if it.Destructive {
+				n = st.Warn.Render(n + " " + g.Warn + " mutates database")
+			}
+			names = append(names, n)
+		}
+		out = append(out, Fit(th, st.Muted.Render(Pad(s.Label, lw))+"  "+strings.Join(names, st.Muted.Render(" "+g.Sep+" ")), w))
+	}
+	return out
 }
 
 // Summary is "6 files · 64.0 KB" for the files that take part.
@@ -369,6 +405,10 @@ func PlanCard(th theme.Theme, p Plan, width int) string {
 		if p.DeleteNote != "" {
 			lines = append(lines, Lines(th, []Part{Muted("  " + p.DeleteNote)}, w)...)
 		}
+	}
+	if len(p.Steps) > 0 {
+		lines = append(lines, "")
+		lines = append(lines, stepLines(th, p.Steps, w)...)
 	}
 	if len(p.Notes) > 0 {
 		lines = append(lines, "")

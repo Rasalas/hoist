@@ -4,6 +4,7 @@ import (
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/snapshot"
+	"github.com/rasalas/hoist/internal/task"
 )
 
 // Output receives what a use case has to show, as one stream of events.
@@ -151,6 +152,26 @@ type Plan struct {
 	Diff       string // a unified diff shown below the rows (hoist edit)
 	Empty      string
 	Flat       bool
+	// Release is the release section of a release target's plan.
+	Release *ReleaseInfo
+}
+
+// ReleaseInfo describes the release a plan builds or switches to (ADR 039).
+type ReleaseInfo struct {
+	ID       string
+	Current  string // the live release, "" before the first
+	Partial  bool   // the live release plus the listed files
+	Rollback bool   // switches back to ID
+	Shared   []string
+	Build    []TaskRow
+	Before   []TaskRow
+	After    []TaskRow
+}
+
+// TaskRow is a task in a plan card.
+type TaskRow struct {
+	Name        string
+	Destructive bool // may change the database
 }
 
 // PlanCard prints a plan.
@@ -180,6 +201,25 @@ type Diff struct{ Text string }
 type RunStart struct {
 	Items []deploy.Item
 	Temp  bool
+	// Release is the release a release run builds or switches to.
+	Release string
+}
+
+// TaskStart, TaskOutput and TaskEnd report a task of a hook (ADR 037).
+// Output is redacted.
+type TaskStart struct {
+	Index, Total int
+	Spec         task.Spec
+}
+
+type TaskOutput struct {
+	Spec task.Spec
+	Line string
+}
+
+type TaskEnd struct {
+	Index, Total int
+	Result       task.Result
 }
 
 type RunStep struct{ Event deploy.Event }
@@ -212,6 +252,9 @@ func (Diff) event()         {}
 func (RunStart) event()     {}
 func (RunStep) event()      {}
 func (RunEnd) event()       {}
+func (TaskStart) event()    {}
+func (TaskOutput) event()   {}
+func (TaskEnd) event()      {}
 func (CopyProgress) event() {}
 func (Listing) event()      {}
 func (Report) event()       {}

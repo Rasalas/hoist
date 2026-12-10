@@ -16,6 +16,9 @@ import (
 
 // Ls lists a remote directory (hoist ls).
 func (a *App) Ls(ctx context.Context, dir string, trust bool) error {
+	if err := a.notOnReleases("ls"); err != nil {
+		return err
+	}
 	s, err := a.LoadSession()
 	if err != nil {
 		return err
@@ -47,6 +50,9 @@ func sortEntries(es []remote.Entry) {
 
 // BrowseRemote runs the remote navigator (hoist browse).
 func (a *App) BrowseRemote(ctx context.Context, dir string, trust bool) error {
+	if err := a.notOnReleases("browse"); err != nil {
+		return err
+	}
 	s, err := a.LoadSession()
 	if err != nil {
 		return err

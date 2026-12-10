@@ -13,6 +13,7 @@ import (
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/snapshot"
+	"github.com/rasalas/hoist/internal/task"
 	"github.com/rasalas/hoist/internal/ui/format"
 	"github.com/rasalas/hoist/internal/ui/theme"
 	"github.com/rasalas/hoist/internal/ui/tui"
@@ -35,7 +36,17 @@ type human struct {
 	live  *tui.Live
 	notes []view.Part // warnings while connecting, shown in the next target card
 	step  func(deploy.Event)
+	prog  *tui.Progress
 	copy  copyState
+	task  taskState
+}
+
+// taskState is the running task; mu guards it for the live region's goroutine.
+type taskState struct {
+	mu    sync.Mutex
+	head  string
+	tail  []string
+	start time.Time
 }
 
 // copyState is the progress of hoist backup; mu guards cur, which the
@@ -112,7 +123,8 @@ func (h *human) Emit(e app.Event) {
 		h.stop()
 		if h.anim {
 			h.live = tui.StartLive(h.out, th, h.width)
-			h.step = tui.NewProgress(th, h.live, h.width, e.Items, e.Temp).Event
+			h.prog = tui.NewProgress(th, h.live, h.width, e.Items, e.Temp)
+			h.step = h.prog.Event
 		} else {
 			h.step = plainEvents(th, h.out, len(e.Items), e.Temp)
 		}
@@ -120,8 +132,14 @@ func (h *human) Emit(e app.Event) {
 		if h.step != nil {
 			h.step(e.Event)
 		}
+	case app.TaskStart:
+		h.taskStart(e)
+	case app.TaskOutput:
+		h.taskOutput(e)
+	case app.TaskEnd:
+		h.taskEnd(e)
 	case app.RunEnd:
-		h.step = nil
+		h.step, h.prog = nil, nil
 		if h.anim {
 			h.stop()
 		} else {
@@ -200,9 +218,16 @@ func message(th theme.Theme, m app.Message, width int) string {
 func plainEvents(th theme.Theme, w io.Writer, n int, temp bool) func(deploy.Event) {
 	stage := deploy.Stage(-1)
 	return func(e deploy.Event) {
+		if e.Stage >= deploy.StageBuild && e.Status != deploy.Running {
+			return // release stages: the title when they start is enough
+		}
 		if e.Stage != stage && (e.Index < 0 || e.Status != deploy.Running) {
 			stage = e.Stage
-			fmt.Fprintln(w, th.Styles.Muted.Render(tui.StageTitle(e.Stage, temp)))
+			title := tui.StageTitle(e.Stage, temp)
+			if e.Detail != "" && e.Stage != deploy.StagePrune {
+				title += " " + e.Detail
+			}
+			fmt.Fprintln(w, th.Styles.Muted.Render(title))
 		}
 		if e.Index < 0 {
 			return
@@ -362,4 +387,90 @@ func plural(n int, forms ...string) string {
 		return forms[1]
 	}
 	return forms[0] + "s"
+}
+
+// Inline task output keeps this many lines under the spinner; a failure
+// prints up to failTail into scrollback.
+const (
+	liveTail = 5
+	failTail = 30
+)
+
+func viewTaskState(s task.Status) view.TaskState {
+	switch s {
+	case task.Done:
+		return view.TaskDone
+	case task.Warned:
+		return view.TaskWarned
+	case task.Skipped:
+		return view.TaskSkipped
+	}
+	return view.TaskFailed
+}
+
+func (h *human) taskStart(e app.TaskStart) {
+	th := h.th
+	head := view.TaskHead(th, e.Index, e.Total, e.Spec.Name)
+	if !h.anim {
+		fmt.Fprintln(h.out, "==> "+head)
+		return
+	}
+	h.task.mu.Lock()
+	h.task.head, h.task.tail, h.task.start = head, nil, h.clock()
+	h.task.mu.Unlock()
+	if h.live == nil {
+		h.live = tui.StartLive(h.out, th, h.width)
+	}
+	h.live.Set(h.renderTask)
+}
+
+func (h *human) taskOutput(e app.TaskOutput) {
+	if !h.anim {
+		fmt.Fprintln(h.out, "    "+e.Line)
+		return
+	}
+	h.task.mu.Lock()
+	h.task.tail = append(h.task.tail, e.Line)
+	if len(h.task.tail) > failTail {
+		h.task.tail = h.task.tail[len(h.task.tail)-failTail:]
+	}
+	h.task.mu.Unlock()
+	if h.live != nil {
+		h.live.Set(h.renderTask)
+	}
+}
+
+func (h *human) taskEnd(e app.TaskEnd) {
+	th := h.th
+	r := e.Result
+	line := view.TaskLine(th, viewTaskState(r.Status), r.Name, r.Error, r.Took())
+	if !h.anim {
+		fmt.Fprintln(h.out, "    "+line)
+		return
+	}
+	h.task.mu.Lock()
+	tail := h.task.tail
+	h.task.mu.Unlock()
+	resume := h.pause()
+	fmt.Fprintln(h.out, line)
+	if r.Status == task.Failed || r.Status == task.Warned {
+		for _, l := range view.TaskTail(th, tail, h.width) {
+			fmt.Fprintln(h.out, l)
+		}
+	}
+	resume()
+	if h.prog != nil {
+		h.prog.Show()
+	}
+}
+
+// renderTask draws the running task; Live calls it on its own goroutine.
+func (h *human) renderTask(spin string) []string {
+	h.task.mu.Lock()
+	defer h.task.mu.Unlock()
+	tail := h.task.tail
+	if len(tail) > liveTail {
+		tail = tail[len(tail)-liveTail:]
+	}
+	return view.TaskRunning(h.th, spin, h.task.head, h.clock().Sub(h.task.start), tail, h.width)
 }

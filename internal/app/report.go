@@ -7,6 +7,7 @@ import (
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/snapshot"
+	"github.com/rasalas/hoist/internal/task"
 )
 
 // The documents of Report events. The JSON presenter turns them into
@@ -86,6 +87,11 @@ type RunReport struct {
 	RiskyLeftOut []string
 	// RemovedDirs are empty folders the run removed after include deletes, below the remote root.
 	RemovedDirs []string
+	// Release targets (ADR 039): the release current points at after and
+	// before the run, the tasks that ran and the old releases removed.
+	Release, PreviousRelease string
+	Tasks                    []task.Result
+	Pruned                   []string
 }
 
 // VerifyReport is the result of hoist verify (and the check of hoist mark).

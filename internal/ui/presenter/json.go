@@ -11,6 +11,7 @@ import (
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/snapshot"
+	"github.com/rasalas/hoist/internal/task"
 )
 
 // Schema versions the --json output. Fields are only ever added.
@@ -227,6 +228,12 @@ type jsonRun struct {
 	RiskyLeftOut []string `json:"risky_left_out,omitempty"`
 	// RemovedDirs are empty folders the run removed after include deletes.
 	RemovedDirs []string `json:"removed_dirs,omitempty"`
+	// Release targets (ADR 039): the release live after and before the run,
+	// the tasks that ran (output redacted) and the old releases removed.
+	Release         string        `json:"release,omitempty"`
+	PreviousRelease string        `json:"previous_release,omitempty"`
+	Tasks           []task.Result `json:"tasks,omitempty"`
+	Pruned          []string      `json:"pruned,omitempty"`
 }
 
 // jsonPlanRef is the plan block of --plan and --apply output.
@@ -254,7 +261,7 @@ func runJSON(r *app.RunReport) jsonRun {
 		Snapshot: r.Snapshot, MarkerSet: r.MarkerWritten, Drift: []jsonDrift{}, Identical: orEmpty(r.Identical), Files: outcomeJSON(r.Files),
 		Leftovers: orEmpty(r.Leftovers), Cleaned: orEmpty(r.Cleaned), Error: r.Error, RestoreErr: r.RestoreErrors, Warnings: orEmpty(r.Warnings),
 		Written: r.Written, PlanID: r.PlanID, Commit: r.Commit, IncludesW: r.IncludesWritten, RiskyLeftOut: r.RiskyLeftOut,
-		RemovedDirs: r.RemovedDirs}
+		RemovedDirs: r.RemovedDirs, Release: r.Release, PreviousRelease: r.PreviousRelease, Tasks: r.Tasks, Pruned: r.Pruned}
 	for _, d := range r.Drift {
 		out.Drift = append(out.Drift, jsonDrift{d.Path, d.Reason})
 	}

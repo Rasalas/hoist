@@ -197,6 +197,29 @@ func progressFrame(p *page, stage deploy.Stage, index int) []string {
 	return pr.render(p.th.Styles.Spinner.Render("⠹"))
 }
 
+// Example data only: reserved .invalid hosts.
+func releaseTop(p *page) {
+	p.header("push", "acme-shop"+p.sep()+"production")
+	t := liveTarget(p)
+	t.URL = "ssh://deploy@acme-shop.invalid:22/var/www/shop"
+	t.Status = []view.Part{view.OK(p.th, "signed in with agent key"), view.Muted("SSH"), view.Muted("live release 20261208T091400Z-3f9c2a1")}
+	p.block(view.TargetCard(p.th, t, p.w))
+	p.block(view.PlanCard(p.th, releasePlan(p), p.w))
+}
+
+func releasePlan(p *page) view.Plan {
+	files := smallPlan(p).Files[:5]
+	return view.Plan{Title: "Release", Meta: []string{"20261210T091500Z-8e41b07", view.Summary(p.th, files)},
+		Files: files, Deletes: []view.File{{Path: "public/js/legacy-checkout.js", Sym: view.Removed, Del: 40, Lines: true}},
+		Steps: []view.Step{
+			{Label: "Shared", Items: []view.StepItem{{Name: ".env"}, {Name: "storage/"}}},
+			{Label: "Build", Items: []view.StepItem{{Name: "composer:install"}, {Name: "assets"}}},
+			{Label: "Before", Items: []view.StepItem{{Name: "laravel:migrate", Destructive: true}}},
+			{Label: "After", Items: []view.StepItem{{Name: "laravel:optimize"}, {Name: "opcache:reset"}}},
+		},
+		Notes: []view.Part{view.Muted("412 files unchanged from release 20261208T091400Z-3f9c2a1")}}
+}
+
 func pushTop(p *page) {
 	p.header("push", "acme-shop"+p.sep()+"production")
 	p.block(view.TargetCard(p.th, liveTarget(p), p.w))
@@ -340,6 +363,44 @@ var screens = []struct {
 		p.block(view.Message(p.th, p.th.Styles.CardPlan, p.th.Styles.Title.Render("Plan saved"+p.sep()+"3f9c2a1b"),
 			[]view.Part{view.Text("hoist push --apply 3f9c2a1b"),
 				view.Muted("runs exactly this plan until 2026-12-11 09:15; it refuses if the files or the server change")}, p.w))
+	}},
+	{"release-confirm", func(p *page) {
+		releaseTop(p)
+		p.model(review(p, ReviewInput{Plan: releasePlan(p), Verb: "Deploy", Target: "production", Env: "LIVE", Whole: true,
+			Ask: func(int, int, int64) string { return "Deploy release 20261210T091500Z-8e41b07 to production?" }}))
+	}},
+	{"release-tasks", func(p *page) {
+		releaseTop(p)
+		p.model(review(p, ReviewInput{Plan: releasePlan(p), Verb: "Deploy", Target: "production", Env: "LIVE", Whole: true,
+			Ask: func(int, int, int64) string { return "Deploy release 20261210T091500Z-8e41b07 to production?" }}, "enter"))
+		p.lines = append(p.lines, "")
+		p.add(view.TaskLine(p.th, view.TaskDone, "composer:install", "", 4600*time.Millisecond))
+		p.add(view.TaskLine(p.th, view.TaskDone, "assets", "", 11200*time.Millisecond))
+		p.add(strings.Join(view.TaskRunning(p.th, p.th.Styles.Spinner.Render("⠹"), view.TaskHead(p.th, 0, 1, "laravel:migrate"), 3*time.Second,
+			[]string{"INFO  Running migrations.", "2026_12_01_000000_add_iban_to_customers ........ 31ms DONE"}, p.w), "\n"))
+	}},
+	{"release-done", func(p *page) {
+		p.add(view.TaskLine(p.th, view.TaskDone, "laravel:migrate", "", 1300*time.Millisecond))
+		p.add(view.TaskLine(p.th, view.TaskDone, "laravel:optimize", "", 900*time.Millisecond))
+		p.add(view.TaskLine(p.th, view.TaskDone, "opcache:reset", "", 200*time.Millisecond))
+		p.lines = append(p.lines, "")
+		p.message(true, "Release 20261210T091500Z-8e41b07 is live in 24.1s",
+			view.Muted("removed 1 old release: 20261201T080000Z-1a2b3c4"),
+			view.Muted("undo with hoist rollback 20261208T091400Z-3f9c2a1"))
+	}},
+	{"release-task-failed", func(p *page) {
+		p.add(view.TaskLine(p.th, view.TaskDone, "laravel:migrate", "", 1300*time.Millisecond))
+		p.add(view.TaskLine(p.th, view.TaskFailed, "laravel:optimize", "exit status 1", 2100*time.Millisecond))
+		p.add(strings.Join(view.TaskTail(p.th, []string{"In Container.php line 1019:", "  Target class [payment.gateway] does not exist."}, p.w), "\n"))
+		p.add(view.TaskLine(p.th, view.TaskSkipped, "opcache:reset", "", 0))
+		p.lines = append(p.lines, "")
+		p.message(false, "Release 20261210T091500Z-8e41b07 is live, but laravel:optimize failed",
+			view.Bad(p.th, "laravel:optimize failed: exit status 1"), view.Muted("opcache:reset skipped"),
+			view.Text("fix the cause and push again, or hoist rollback 20261208T091400Z-3f9c2a1 switches back"))
+	}},
+	{"release-progress", func(p *page) {
+		pr := &Progress{th: p.th, width: p.w, done: map[int]int64{}, stage: deploy.StageRelease, release: true, detail: "20261210T091500Z-8e41b07", released: 3_400_000}
+		p.add(strings.Join(pr.render(p.th.Styles.Spinner.Render("⠹")), "\n"))
 	}},
 	{"edit-confirm", func(p *page) {
 		p.header("edit", "acme-shop"+p.sep()+"production")

@@ -188,7 +188,7 @@ func (i *inline) Review(ctx context.Context, r app.Review) (app.Selection, bool,
 	th := i.th
 	res, err := tui.RunReview(tui.ReviewInput{Theme: th, Verb: r.Verb, Target: r.Target, Env: r.Env, Plan: viewPlan(th, r.Plan, i.width()),
 		Armed: r.Armed, Force: r.Force, Leftovers: r.Leftovers, Clean: r.Clean, Ask: r.Ask, Diff: r.Diff, Extra: r.Extra,
-		Alt: r.Alt, AltKey: r.AltKey}, i.width(), i.height())
+		Alt: r.Alt, AltKey: r.AltKey, Whole: r.WholeRelease}, i.width(), i.height())
 	i.gap()
 	if err != nil {
 		return app.Selection{}, true, cancel(err)

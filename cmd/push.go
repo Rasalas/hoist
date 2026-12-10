@@ -76,6 +76,7 @@ keeps them selected (also in --plan).`,
 	f.BoolVar(&o.WithIncludes, "with-includes", false, "accepted for old scripts; include files are checked by default")
 	_ = f.MarkHidden("with-includes")
 	f.BoolVar(&o.Fast, "fast", false, "without an include manifest: compare include files by size only")
+	f.BoolVar(&o.NoCache, "no-cache", false, "release targets: build without the kept composer/npm caches")
 	f.BoolVar(&o.AllowRisky, "allow-risky", false, "keep risky files (dumps, .env, archives, keys) selected on LIVE targets")
 	addPlanApplyFlags(cmd, &o.Plan, &o.Apply)
 	return cmd

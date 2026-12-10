@@ -1,0 +1,12 @@
+✓ laravel:migrate  [2m1.3s[0m
+✗ laravel:optimize  exit status 1  [2m2.1s[0m
+    [2mIn Container.php line 1019:[0m
+    [2m  Target class [payment.gateway] does not exist.[0m
+[2m· opcache:reset skipped[0m
+
+┃ [1mRelease 20261210T091500Z-8e41b07 is live, but laravel:optimize failed[0m
+┃ ✗ laravel:optimize failed: exit status 1
+┃ [2mopcache:reset skipped[0m
+┃ fix the cause and push again, or hoist rollback 20261208T091400Z-3f9c2a1
+┃ switches back
+

@@ -26,6 +26,9 @@ type VerifyOptions struct {
 
 // Verify compares the server with a commit (hoist verify).
 func (a *App) Verify(ctx context.Context, o VerifyOptions) error {
+	if err := a.notOnReleases("verify"); err != nil {
+		return err
+	}
 	ranged := o.Range.Since != "" || o.Range.SinceDate != ""
 	if ranged && o.Ref != "" {
 		return Usagef("--since and --since-date always end at HEAD; --ref does not combine with them")

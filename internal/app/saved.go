@@ -96,6 +96,9 @@ func (f *flow) savePlan(pl *planned) error {
 	if f.command == "mark" {
 		sp.Commit = f.o.spec.Commit
 	}
+	if f.saved != nil {
+		f.saved(sp)
+	}
 	return f.store(sp)
 }
 

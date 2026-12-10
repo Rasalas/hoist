@@ -25,6 +25,9 @@ type CleanOptions struct {
 
 // Clean removes temp files that interrupted runs left on the server (hoist clean).
 func (a *App) Clean(ctx context.Context, o CleanOptions) error {
+	if err := a.notOnReleases("clean"); err != nil {
+		return err
+	}
 	p, err := a.LoadProject()
 	if err != nil {
 		return err

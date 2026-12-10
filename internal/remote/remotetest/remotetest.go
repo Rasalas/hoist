@@ -23,6 +23,7 @@ type Mem struct {
 	mu    sync.Mutex
 	Files map[string][]byte
 	Dirs  map[string]bool
+	Links map[string]string    // symlink → target as stored; only ShellMem makes them
 	Times map[string]time.Time // modification times; each write advances a fake clock by a minute
 	clock time.Time
 }
@@ -34,6 +35,38 @@ func NewMem(files map[string]string) *Mem {
 		m.put(clean(p), []byte(c))
 	}
 	return m
+}
+
+// real resolves symlinks in p's folders, and in p itself when follow is set.
+func (m *Mem) real(p string, follow bool) string {
+	p = clean(p)
+	for range 40 {
+		segs := strings.Split(p, "/")
+		changed := false
+		for i := 1; i <= len(segs); i++ {
+			if i == len(segs) && !follow {
+				break
+			}
+			prefix := strings.Join(segs[:i], "/")
+			if prefix == "" {
+				continue
+			}
+			target, ok := m.Links[prefix]
+			if !ok {
+				continue
+			}
+			if !path.IsAbs(target) {
+				target = path.Join(path.Dir(prefix), target)
+			}
+			p = clean(path.Join(append([]string{target}, segs[i:]...)...))
+			changed = true
+			break
+		}
+		if !changed {
+			return p
+		}
+	}
+	return p
 }
 
 func clean(p string) string {
@@ -55,7 +88,7 @@ func (m *Mem) put(p string, data []byte) {
 func (m *Mem) Get(p string) (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	b, ok := m.Files[clean(p)]
+	b, ok := m.Files[m.real(p, true)]
 	return string(b), ok
 }
 
@@ -84,20 +117,27 @@ func (m *Mem) List(ctx context.Context, dir string) ([]remote.Entry, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	dir = clean(dir)
+	asked := clean(dir)
+	dir = m.real(dir, true)
 	if !m.dirExists(dir) {
 		return nil, &fs.PathError{Op: "list", Path: dir, Err: fs.ErrNotExist}
 	}
 	var out []remote.Entry
 	child := func(p string) bool { return path.Dir(p) == dir }
+	shown := func(p string) string { return path.Join(asked, path.Base(p)) }
 	for p, b := range m.Files {
 		if child(p) {
-			out = append(out, remote.Entry{Name: path.Base(p), Path: p, Size: int64(len(b)), ModTime: m.Times[p]})
+			out = append(out, remote.Entry{Name: path.Base(p), Path: shown(p), Size: int64(len(b)), ModTime: m.Times[p]})
 		}
 	}
 	for d := range m.Dirs {
 		if child(d) {
-			out = append(out, remote.Entry{Name: path.Base(d), Path: d, IsDir: true})
+			out = append(out, remote.Entry{Name: path.Base(d), Path: shown(d), IsDir: true})
+		}
+	}
+	for l := range m.Links {
+		if child(l) {
+			out = append(out, remote.Entry{Name: path.Base(l), Path: shown(l), IsLink: true, IsDir: m.dirExists(m.real(l, true))})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -110,7 +150,7 @@ func (m *Mem) Stat(ctx context.Context, p string) (remote.Entry, error) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	p = clean(p)
+	p = m.real(p, true)
 	if b, ok := m.Files[p]; ok {
 		return remote.Entry{Name: path.Base(p), Path: p, Size: int64(len(b)), ModTime: m.Times[p]}, nil
 	}
@@ -126,7 +166,7 @@ func (m *Mem) MkdirAll(ctx context.Context, dir string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for d := clean(dir); d != "." && d != "/"; d = path.Dir(d) {
+	for d := m.real(dir, true); d != "." && d != "/"; d = path.Dir(d) {
 		if _, isFile := m.Files[d]; isFile {
 			return fmt.Errorf("mkdir %s: file exists", d)
 		}
@@ -145,7 +185,7 @@ func (m *Mem) Upload(ctx context.Context, r io.Reader, p string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	p = clean(p)
+	p = m.real(p, true)
 	if !m.dirExists(path.Dir(p)) {
 		return &fs.PathError{Op: "upload", Path: p, Err: fs.ErrNotExist}
 	}
@@ -159,7 +199,7 @@ func (m *Mem) Download(ctx context.Context, p string, w io.Writer, limit int64) 
 		return err
 	}
 	m.mu.Lock()
-	b, ok := m.Files[clean(p)]
+	b, ok := m.Files[m.real(p, true)]
 	m.mu.Unlock()
 	if !ok {
 		return &fs.PathError{Op: "download", Path: p, Err: fs.ErrNotExist}
@@ -177,7 +217,11 @@ func (m *Mem) Remove(ctx context.Context, p string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	p = clean(p)
+	p = m.real(p, false)
+	if _, ok := m.Links[p]; ok {
+		delete(m.Links, p)
+		return nil
+	}
 	if _, ok := m.Files[p]; !ok {
 		return &fs.PathError{Op: "remove", Path: p, Err: fs.ErrNotExist}
 	}
@@ -192,7 +236,7 @@ func (m *Mem) Rename(ctx context.Context, from, to string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	from, to = clean(from), clean(to)
+	from, to = m.real(from, false), m.real(to, false)
 	b, ok := m.Files[from]
 	if !ok {
 		return &fs.PathError{Op: "rename", Path: from, Err: fs.ErrNotExist}
@@ -213,7 +257,7 @@ func (m *Mem) RemoveDir(ctx context.Context, dir string) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	dir = clean(dir)
+	dir = m.real(dir, false)
 	if !m.Dirs[dir] {
 		return &fs.PathError{Op: "rmdir", Path: dir, Err: fs.ErrNotExist}
 	}
@@ -224,6 +268,11 @@ func (m *Mem) RemoveDir(ctx context.Context, dir string) error {
 	}
 	for d := range m.Dirs {
 		if strings.HasPrefix(d, dir+"/") {
+			return fmt.Errorf("rmdir %s: directory not empty", dir)
+		}
+	}
+	for l := range m.Links {
+		if strings.HasPrefix(l, dir+"/") {
 			return fmt.Errorf("rmdir %s: directory not empty", dir)
 		}
 	}

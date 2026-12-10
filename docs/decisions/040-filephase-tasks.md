@@ -16,4 +16,4 @@
 
 ## Consequences
 
-A migration in `before_switch` runs while the old code is still live, as on release targets, so it must stay compatible with both. A push with nothing to upload runs no tasks.
+Before the swap the new files exist only under temp names, so `before_switch` sees the old code: config refuses built-in tasks there (migrations, composer, caches belong in `after_switch`); it is for custom tasks such as a maintenance switch. A push with nothing to upload runs no tasks.

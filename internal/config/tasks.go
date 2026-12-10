@@ -172,6 +172,9 @@ func (t *Target) checkHookTask(hook, name string, tasks map[string]*Task) error 
 			return fmt.Errorf("build cannot run %s: it needs the server", name)
 		case hook != HookBuild && !b.Remote:
 			return fmt.Errorf("%s cannot run %s on the server", hook, name)
+		case hook == HookBeforeSwitch && !t.IsReleases():
+			// In place, the new files are still under temp names before the swap.
+			return fmt.Errorf("before_switch cannot run %s on a filephase target: the new files are not in place yet; put it in after_switch", name)
 		case name == "opcache:reset" && t.OpcacheReset == "":
 			// The fallback through url (a single-use script in the web root) is not built yet.
 			return fmt.Errorf("%s runs opcache:reset, which needs opcache_reset (a command that resets PHP-FPM, e.g. \"cachetool opcache:reset\")", hook)

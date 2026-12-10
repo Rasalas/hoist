@@ -310,7 +310,7 @@ Unknown keys are an error, so typos do not pass silently.
 
 `protocol = "ssh"` needs an account with shell access; an SFTP-only account fails with a hint to use `sftp`. It reads `~/.ssh/config` and your SSH agent (see [SFTP and SSH logins](#sftp-and-ssh-logins)).
 
-With the default `strategy` such a target deploys release folders: every push uploads a new folder below `releases/`, links `shared/` paths into it and switches the `current` symlink at once. `strategy = "filephase"` uploads in place over `ssh` instead and runs the same `before_switch`/`after_switch` tasks around the swap.
+With the default `strategy` such a target deploys release folders: every push uploads a new folder below `releases/`, links `shared/` paths into it and switches the `current` symlink at once. `strategy = "filephase"` uploads in place over `ssh` instead and runs the same `before_switch`/`after_switch` tasks around the swap. In place, `before_switch` still sees the old code, so built-in tasks (migrations, composer, caches) belong in `after_switch` there.
 
 ```toml
 [targets.production]

@@ -477,6 +477,7 @@ func TestSSHTargetErrors(t *testing.T) {
 		"remote task in build": {sshBase + "[targets.app.build]\ntasks = [\"x\"]\n[tasks.x]\nrun = \"make\"\n", "where = \"local\""},
 		"builtin in build":     {sshBase + "[targets.app.build]\ntasks = [\"laravel:migrate\"]\n", "needs the server"},
 		"warn before switch":   {sshBase + "[targets.app.tasks]\nbefore_switch = [\"x\"]\n[tasks.x]\nrun = \"make\"\non_failure = \"warn\"\n", "only after_switch"},
+		"builtin before swap":  {sshBase + "strategy = \"filephase\"\n[targets.app.tasks]\nbefore_switch = [\"laravel:migrate\"]\n", "not in place yet"},
 		"opcache without way":  {sshBase + "[targets.app.tasks]\nafter_switch = [\"opcache:reset\"]\n", "needs opcache_reset"},
 		"opcache with url":     {sshBase + "url = \"https://shop.example.invalid\"\n[targets.app.tasks]\nafter_switch = [\"opcache:reset\"]\n", "needs opcache_reset"},
 		"twice":                {sshBase + "[targets.app.tasks]\nafter_switch = [\"laravel:optimize\", \"laravel:optimize\"]\n", "twice"},

@@ -26,8 +26,6 @@ type CleanOptions struct {
 	Changed   []string // flags given besides --apply
 	// Prune also removes releases beyond keep_releases (release targets).
 	Prune bool
-	// OldDocroot also removes the folder hoist docroot set aside (ADR 041).
-	OldDocroot bool
 }
 
 // Clean removes temp files that interrupted runs left on the server (hoist clean).
@@ -56,7 +54,7 @@ func (a *App) Clean(ctx context.Context, o CleanOptions) error {
 		if name == "" {
 			name = saved.Target.Name
 		}
-		o.Prune, o.OldDocroot = saved.Options.Prune, saved.Options.OldDocroot
+		o.Prune = saved.Options.Prune
 	}
 	s, err := a.session(p, name)
 	if err != nil {
@@ -76,9 +74,6 @@ func (a *App) Clean(ctx context.Context, o CleanOptions) error {
 	}
 	if o.Prune {
 		return Usagef("--prune removes old releases; target %s deploys in place", t.Name)
-	}
-	if o.OldDocroot {
-		return Usagef("--old-docroot removes the folder hoist docroot set aside; target %s deploys in place", t.Name)
 	}
 	m, err := deploy.NewMapper(s.Project.Root, t)
 	if err != nil {
@@ -247,7 +242,7 @@ func (a *App) cleanReleases(ctx context.Context, s *Session, o CleanOptions, sav
 		defer release()
 	}
 	a.emit(Busy{Text: "Looking for leftovers"})
-	extra, kept, err := a.releaseExtras(ctx, c, t, o.OldDocroot)
+	extra, kept, err := a.releaseExtras(ctx, c, t)
 	if err != nil {
 		a.emit(Idle{})
 		return releaseErr(t, err)
@@ -280,13 +275,8 @@ func (a *App) cleanReleases(ctx context.Context, s *Session, o CleanOptions, sav
 	if releases > 0 {
 		plan.Meta = append(plan.Meta, fmt.Sprintf("%d old %s beyond keep_releases = %d", releases, plural(releases, "release"), t.Keep()))
 	}
-	for _, e := range found {
-		if t.Docroot != "" && meta.IsDocrootAside(path.Base(t.DocrootPath()), e.Name) {
-			plan.Notes = append(plan.Notes, warnNote(e.Path+" is the web folder hoist docroot replaced; once removed, hoist rollback of the docroot change cannot put it back"))
-		}
-	}
 	for _, e := range kept {
-		plan.Notes = append(plan.Notes, muted("kept "+e.Path+"/", "the web folder hoist docroot replaced; --old-docroot removes it"))
+		plan.Notes = append(plan.Notes, muted("kept "+e.Path+"/", "the web folder hoist docroot replaced; hoist docroot --remove-old removes it"))
 	}
 	if !o.Prune && len(rs.Releases) > t.Keep() {
 		plan.Notes = append(plan.Notes, muted(fmt.Sprintf("%d releases on the server, keep_releases = %d; --prune removes the oldest", len(rs.Releases), t.Keep())))
@@ -327,7 +317,7 @@ func (a *App) cleanReleases(ctx context.Context, s *Session, o CleanOptions, sav
 		if err != nil {
 			return Failure(err)
 		}
-		sp.Options.Prune, sp.Options.OldDocroot = o.Prune, o.OldDocroot
+		sp.Options.Prune = o.Prune
 		return f.store(sp)
 	}
 	what := func(d int) string {
@@ -362,9 +352,10 @@ func (a *App) cleanReleases(ctx context.Context, s *Session, o CleanOptions, sav
 }
 
 // releaseExtras are leftovers outside the release layout: OPcache scripts
-// in the web root and, with oldDocroot, docroot folders set aside; without
-// it those are returned as kept.
-func (a *App) releaseExtras(ctx context.Context, c remote.Client, t *config.Target, oldDocroot bool) (out, kept []remote.Entry, err error) {
+// in the web root and what a failed hoist docroot --remove-old left. The
+// docroot folders set aside are kept: only hoist docroot --remove-old
+// removes them (ADR 041).
+func (a *App) releaseExtras(ctx context.Context, c remote.Client, t *config.Target) (out, kept []remote.Entry, err error) {
 	if es, err := c.List(ctx, t.WebRoot()); err == nil {
 		for _, e := range es {
 			if !e.IsDir && meta.IsOpcacheScript(e.Name) {
@@ -376,13 +367,14 @@ func (a *App) releaseExtras(ctx context.Context, c remote.Client, t *config.Targ
 		d := t.DocrootPath()
 		if es, err := c.List(ctx, path.Dir(d)); err == nil {
 			for _, e := range es {
-				if e.IsDir && !e.IsLink && meta.IsDocrootAside(path.Base(d), e.Name) {
+				switch {
+				case e.IsLink:
+				case e.IsDir && meta.IsDocrootAside(path.Base(d), e.Name):
 					e.Path = remote.Join(path.Dir(d), e.Name)
-					if oldDocroot {
-						out = append(out, e)
-					} else {
-						kept = append(kept, e)
-					}
+					kept = append(kept, e)
+				case meta.IsLeftover(e.Name) && strings.HasPrefix(e.Name, "."+path.Base(d)+".hoist-old-"):
+					e.Path = remote.Join(path.Dir(d), e.Name)
+					out = append(out, e)
 				}
 			}
 		}

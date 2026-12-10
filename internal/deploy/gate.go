@@ -390,8 +390,10 @@ type Request struct {
 
 // Errors of the gate. The command maps them to exit codes.
 var (
-	ErrUnconfirmed  = errors.New("the run was not confirmed")                   // exit 2
-	ErrYesOnLive    = errors.New("--yes only confirms staging and dev targets") // exit 2
+	ErrUnconfirmed = errors.New("the run was not confirmed")                   // exit 2
+	ErrYesOnLive   = errors.New("--yes only confirms staging and dev targets") // exit 2
+	// ErrPersonOnly: the run cannot be undone, so only a person confirms it (exit 2).
+	ErrPersonOnly   = errors.New("only a person in a terminal can confirm this run")
 	ErrNotApproved  = errors.New("deploy: Execute needs an approval from Authorize")
 	ErrApprovalUsed = errors.New("deploy: this run was already executed")
 )
@@ -635,6 +637,9 @@ func Authorize(p *Prepared, req Request) (Approval, error) {
 	}
 	if err := CanConfirm(p.spec.Live, req.Confirm); err != nil {
 		return Approval{}, err
+	}
+	if d := p.spec.Docroot; d != nil && d.Remove && req.Confirm != ConfirmInteractive {
+		return Approval{}, ErrPersonOnly
 	}
 	return Approval{s: &sealed{prep: p, ch: ch, confirm: req.Confirm}}, nil
 }

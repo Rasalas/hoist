@@ -59,6 +59,8 @@ func (a *App) Rollback(ctx context.Context, o RollbackOptions) error {
 	if o.Backup != "" && !meta.IsReleaseID(o.Backup) {
 		if m, err := backups.Load(o.Backup); err == nil && m.Kind == deploy.KindDocroot {
 			return a.rollbackDocroot(ctx, p, m, o, saved)
+		} else if err == nil && m.Kind == deploy.KindDocrootRemoval {
+			return Usagef("backup %s records that hoist docroot --remove-old deleted the old web folder; that cannot be rolled back", m.ID)
 		}
 	}
 	if t := a.releaseTarget(p, o, saved, backups); t != nil {

@@ -51,7 +51,7 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | `hoist mark [commit] [--yes] [--plan \| --apply ID] [--force] [--json]` | Write the deploy marker for a commit once every file of it matches the server. |
 | `hoist backup [paths...] [--exclude PATTERN]... [--full] [--jobs N] [--archive] [--to DIR] [--with-release] [--list] [--prune --keep N] [--json]` | Copy the server into a local snapshot. |
 | `hoist restore [snapshot-id] [paths...] [--delete] [--exclude PATTERN]... [--fast] [-n] [--yes] [--plan \| --apply ID] [--from DIR] [--json]` | Put the server back to a snapshot. |
-| `hoist clean [remote-dir] [-n] [--yes] [--prune] [--old-docroot] [--plan \| --apply ID]` | Remove temp files that interrupted runs left on the server; `--prune` old releases, `--old-docroot` the folder `hoist docroot` set aside. |
+| `hoist clean [remote-dir] [-n] [--yes] [--prune] [--plan \| --apply ID]` | Remove temp files that interrupted runs left on the server; `--prune` old releases. |
 | `hoist unlock [--yes]` | Show who holds the deploy lock and remove it. |
 | `hoist doctor [--json]` | Check over HTTP(S) that the site does not serve `.hoist/` or risky files on the server. Needs `url`. |
 | `hoist ls [remote-path]` | List a remote directory (paths are relative to the remote root unless they start with `/`). |
@@ -59,6 +59,7 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | `hoist browse [remote-path]` | Navigate the server: `g` downloads, `e` edits, `n` creates a folder. |
 | `hoist task run <task> [--yes] [--plan \| --apply ID] [--json]` | Run one task on an `ssh` target outside a deploy. |
 | `hoist docroot [--yes] [--plan \| --apply ID]` | Replace a fixed web folder (`docroot`) by a link to the live release, once. |
+| `hoist docroot --remove-old [name] [--force]` | Delete the folder `hoist docroot` set aside, for good; a person types its name. |
 | `hoist init [--from-vscode]` | Create `.hoist/config.toml` (asking for the server and letting you pick the remote folder) and add the private files to `.gitignore`. |
 
 Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that connect over SFTP also take `--trust-host-key`.
@@ -390,11 +391,17 @@ Task output shows as a spinner with the last lines; plain output prints `==> [1/
 
 - `status` shows the live release, its tasks and the docroot; `verify` checks the live release against the checksums recorded at push time (`sha256sum -c` on the server, no downloads) and skips shared paths; `mark` records the live release in the marker.
 - `edit`, `browse` and `ls` start at the remote root and show where links point; only shared files can be edited. `backup` copies `shared/` and the marker (`--with-release` adds the live release); `restore` writes only below `shared/`.
-- `clean` removes staging folders, temp links and leftovers; `--prune` also removes releases beyond `keep_releases`, `--old-docroot` the folder `hoist docroot` set aside (listed as kept otherwise). `doctor` checks the live web root.
+- `clean` removes staging folders, temp links and leftovers; `--prune` also removes releases beyond `keep_releases`. It never removes the folder `hoist docroot` set aside, only lists it as kept. `doctor` checks the live web root.
 
 #### Docroot
 
-Where the hosting panel serves a fixed folder such as `~/public_html`, set `docroot` and run `hoist docroot` once after the first release is live. The plan shows what the folder holds that the release does not (uploads belong in `shared`). hoist creates a link to `current/<public_dir>` under a temp name, renames the folder to `public_html.hoist-old-<id>` and renames the link into place; for an instant between the two renames the folder is missing. The old folder stays on the server: `hoist rollback <backup id>` puts it back, `hoist clean --old-docroot` removes it when you no longer need it; plain `hoist clean` lists it as kept.
+Where the hosting panel serves a fixed folder such as `~/public_html`, set `docroot` and run `hoist docroot` once after the first release is live. The plan shows what the folder holds that the release does not (uploads belong in `shared`). hoist creates a link to `current/<public_dir>` under a temp name, renames the folder to `public_html.hoist-old-<id>` and renames the link into place; for an instant between the two renames the folder is missing. The old folder stays on the server: `hoist rollback <backup id>` puts it back.
+
+Once you no longer need it, `hoist docroot --remove-old` deletes it. After that the docroot change can no longer be rolled back, so hoist asks more than usual:
+
+- It first compares the folder with the live release (by checksum on the server) and with `shared/`, and lists the files found nowhere else, per top folder with a few examples: typically years of uploads never moved to `shared/`. If there are any, it stops with exit 3; copy what you need to `shared/`, or pass `--force` to remove them too.
+- You confirm by typing the folder's name. There is no `--yes`, `--plan` or `--apply`, and without a terminal it exits 2.
+- The removal goes through the gate like every change and leaves a backup manifest that records it; `hoist rollback` of that manifest explains that it cannot be undone. With several folders set aside, name the one to remove: `hoist docroot --remove-old public_html.hoist-old-3f9c2a1b`.
 
 #### Running a task
 

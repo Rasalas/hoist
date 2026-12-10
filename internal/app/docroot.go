@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/rasalas/hoist/internal/config"
@@ -22,11 +25,24 @@ type DocrootOptions struct {
 	Plan      bool
 	Apply     string
 	Changed   []string
+	// RemoveOld deletes the folder set aside, named by Name when there are several.
+	RemoveOld bool
+	Name      string
+	// Force removes it although it holds files found nowhere else.
+	Force bool
 }
 
 // Docroot replaces the target's fixed web folder by a link to the live
 // release, once (ADR 041). The old folder is kept next to it.
 func (a *App) Docroot(ctx context.Context, o DocrootOptions) error {
+	switch {
+	case o.RemoveOld:
+		return a.removeOldDocroot(ctx, o)
+	case o.Name != "":
+		return Usagef("hoist docroot takes a folder name only with --remove-old")
+	case o.Force:
+		return Usagef("--force belongs to --remove-old")
+	}
 	p, err := a.LoadProject()
 	if err != nil {
 		return err
@@ -192,7 +208,7 @@ func (a *App) docrootExecute(ctx context.Context, op *op, appr deploy.Approval, 
 			return a.done(rep, nil)
 		}
 		if d.Aside != "" {
-			notes = append(notes, muted("the old folder is kept as "+d.Aside+"; hoist clean removes it once you no longer need it"))
+			notes = append(notes, muted("the old folder is kept as "+d.Aside+"; hoist docroot --remove-old removes it once you no longer need it"))
 		}
 		notes = append(notes, muted("backup "+id, "undo with hoist rollback "+id))
 		a.emit(Message{Kind: MessageOK, Title: []string{"Docroot " + t.Docroot + " serves the live release", "in " + format.Duration(out.Took)}, Notes: append([]Note{okNote(t.Docroot + " → " + d.Link)}, notes...)})
@@ -411,4 +427,243 @@ func (a *App) rollbackDocroot(ctx context.Context, p *config.Project, m *deploy.
 		return a.done(rep, err)
 	}
 	return a.docrootExecute(ctx, op, appr, rep, mark)
+}
+
+// removeOldDocroot deletes the folder hoist docroot set aside, for good:
+// only a person confirms it by typing its name, after a check that it holds
+// no file the live release or shared/ lacks (ADR 041).
+func (a *App) removeOldDocroot(ctx context.Context, o DocrootOptions) error {
+	switch {
+	case o.Yes || o.Plan || o.Apply != "":
+		return Usagef("--remove-old cannot be undone, so a person confirms it in a terminal by typing the folder's name; it takes no --yes, --plan or --apply")
+	case !a.asks():
+		a.emit(Fail{Text: "refusing to remove the old docroot folder without a terminal.",
+			Lines: []string{"It cannot be undone: run hoist docroot --remove-old in a terminal and type the folder's name."}})
+		return Silent(ExitUsage)
+	}
+	s, err := a.LoadSession()
+	if err != nil {
+		return err
+	}
+	t := s.Target
+	switch {
+	case !t.IsReleases():
+		return Usagef("hoist docroot links a web folder to the live release; target %s deploys in place", t.Name)
+	case t.Docroot == "":
+		return Usagef("target %s has no docroot", t.Name)
+	}
+	rep := a.newRunReport("docroot", s)
+	a.header("docroot", s, "remove old folder")
+	defer a.emit(Idle{})
+	c, err := a.connect(ctx, t, o.TrustHost)
+	if err != nil {
+		return a.fail(rep, Failure(err))
+	}
+	defer c.Close()
+	release, err := a.lockRun(ctx, s, c, "docroot")
+	if err != nil {
+		a.emit(Idle{})
+		a.targetCard(s, c.status())
+		return a.lockedOut(rep, err)
+	}
+	defer release()
+	rs, err := needLive(ctx, c, t, "docroot --remove-old")
+	if err != nil {
+		return a.fail(rep, err)
+	}
+	a.targetCard(s, append(append(c.status(), releaseStatus(rs)...), docrootNotes(ctx, c, t)...))
+	d := &deploy.DocrootChange{Path: t.DocrootPath(), Link: docrootLink(t, c), Remove: true}
+	asides, _ := docrootAsides(ctx, c, t)
+	switch {
+	case o.Name != "":
+		for _, e := range asides {
+			if e.Name == o.Name {
+				d.Aside = e.Path
+			}
+		}
+		if d.Aside == "" {
+			return a.fail(rep, Usagef("%s is not a folder hoist docroot set aside next to %s", o.Name, t.Docroot))
+		}
+	case len(asides) == 0:
+		a.emit(Message{Kind: MessageOK, Title: []string{"No old docroot folder next to " + t.Docroot}})
+		rep.Result = "nothing"
+		return a.done(rep, nil)
+	case len(asides) > 1:
+		var names []string
+		for _, e := range asides {
+			names = append(names, e.Name)
+		}
+		return a.fail(rep, Usagef("%d folders were set aside next to %s (%s); name the one to remove: hoist docroot --remove-old <name>", len(asides), t.Docroot, strings.Join(names, ", ")))
+	default:
+		d.Aside = asides[0].Path
+	}
+	name := path.Base(d.Aside)
+	op := a.newOp(s, c, deploy.KindDocrootRemoval)
+	op.spec.Docroot = d
+	if op.prep, err = deploy.PrepareDocroot(ctx, c, op.spec); err != nil {
+		var de *deploy.DocrootError
+		if errors.As(err, &de) {
+			return a.fail(rep, Usagef("%v; hoist changed nothing", err))
+		}
+		return a.fail(rep, Failure(err))
+	}
+	defer op.discard()
+	a.emit(Busy{Text: "Comparing " + name + " with release " + rs.Current + " and shared/"})
+	loss, err := deploy.CheckAside(ctx, c, t.MetaRoot(), rs.Current, t.PublicDir, d.Aside)
+	a.emit(Idle{})
+	if err != nil {
+		return a.fail(rep, Failure(fmt.Errorf("compare %s: %w", name, err)))
+	}
+	a.emit(PlanCard{Plan: a.removalPlan(s, d, rs.Current, loss, o.Force)})
+	if loss.Lost() > 0 && !o.Force {
+		rep.Result = "drift"
+		a.emit(Message{Kind: MessageFail, Title: []string{fmt.Sprintf("%d %s in %s exist nowhere else", loss.Lost(), plural(loss.Lost(), "file"), name)},
+			Notes: []Note{muted("nothing was removed; copy what you need to shared/ (and add it to shared), or pass --force to remove them too")}})
+		return a.done(rep, Silent(ExitDrift))
+	}
+	answer, err := a.Ask.Ask(ctx, "Type "+name+" to remove it for good: ")
+	switch {
+	case errors.Is(err, ErrNoPerson):
+		return a.done(rep, a.refuseUnconfirmed("docroot", t.IsLive(), false))
+	case err != nil:
+		return a.done(rep, Cancelled(err))
+	case strings.TrimSpace(answer) == "":
+		return a.done(rep, ErrCancelled)
+	case strings.TrimSpace(answer) != name:
+		a.emit(Fail{Text: "the name did not match; nothing was removed.", Lines: []string{"Type " + name + " exactly to remove it."}})
+		return a.done(rep, Silent(ExitUsage))
+	}
+	appr, err := deploy.Authorize(op.prep, deploy.Request{Armed: true, Confirm: deploy.ConfirmInteractive})
+	if err != nil {
+		return a.done(rep, Failure(err))
+	}
+	a.emit(Busy{Text: "Removing " + name})
+	out := deploy.Execute(ctx, appr, nil)
+	a.emit(Idle{})
+	rep.Result = string(out.State)
+	rep.Warnings = append(rep.Warnings, out.Warnings...)
+	if out.State != deploy.Complete {
+		rep.Error = out.Err.Error()
+		a.emit(Message{Kind: MessageFail, Title: []string{name + " was not removed"}, Notes: []Note{badNote(out.Err.Error()), muted("hoist changed nothing")}})
+		return a.done(rep, Failure(out.Err))
+	}
+	notes := []Note{muted("backup "+op.prep.BackupID(), "records what was removed; it cannot be rolled back")}
+	for _, w := range out.Warnings {
+		notes = append(notes, warnNote(w))
+	}
+	a.emit(Message{Kind: MessageOK, Title: []string{"Removed " + d.Aside, format.Size(loss.Bytes)}, Notes: notes})
+	if len(out.Warnings) > 0 {
+		return a.done(rep, Silent(ExitFailure))
+	}
+	return a.done(rep, nil)
+}
+
+// removalPlan describes what --remove-old deletes and what the check found.
+func (a *App) removalPlan(s *Session, d *deploy.DocrootChange, current string, loss deploy.AsideLoss, force bool) Plan {
+	pl := Plan{Title: "Remove old docroot", Meta: []string{d.Aside, fmt.Sprintf("%d %s, %s", loss.Files, plural(loss.Files, "file"), format.Size(loss.Bytes))}, Flat: true}
+	pl.Notes = append(pl.Notes, textNote("removes "+d.Aside+" and everything in it, for good"))
+	undo := "hoist rollback of the docroot change"
+	if ids := docrootBackups(a, s, d.Aside); len(ids) > 0 {
+		undo = "hoist rollback " + strings.Join(ids, ", ")
+	}
+	pl.Notes = append(pl.Notes, warnNote(undo+" can no longer put the old folder back: "+s.Target.Docroot+" stays a link"))
+	how := "by size"
+	if loss.ByContent {
+		how = "by checksum on the server"
+	}
+	if loss.Lost() == 0 {
+		pl.Notes = append(pl.Notes, okNote("every file is in release "+current+" or below shared/", "compared "+how))
+		return pl
+	}
+	tone := badNote
+	if force {
+		tone = warnNote
+	}
+	if n := len(loss.Only); n > 0 {
+		pl.Notes = append(pl.Notes, tone(fmt.Sprintf("%d %s in neither release %s nor shared/", n, plural(n, "file"), current), topFolders(loss.Only, 4)))
+		pl.Notes = append(pl.Notes, examples(loss.Only, 3)...)
+	}
+	if n := len(loss.Differ); n > 0 {
+		pl.Notes = append(pl.Notes, tone(fmt.Sprintf("%d %s with other content than there", n, plural(n, "file")), "compared "+how))
+		pl.Notes = append(pl.Notes, examples(loss.Differ, 3)...)
+	}
+	if force {
+		pl.Notes = append(pl.Notes, warnNote("--force: they are removed too"))
+	}
+	return pl
+}
+
+// docrootAsides are the folders hoist docroot set aside next to the docroot.
+func docrootAsides(ctx context.Context, c remote.Client, t *config.Target) ([]remote.Entry, error) {
+	d := t.DocrootPath()
+	es, err := c.List(ctx, path.Dir(d))
+	if err != nil {
+		return nil, err
+	}
+	var out []remote.Entry
+	for _, e := range es {
+		if e.IsDir && !e.IsLink && meta.IsDocrootAside(path.Base(d), e.Name) {
+			e.Path = remote.Join(path.Dir(d), e.Name)
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// docrootBackups are the local backups of the docroot change that set aside folder.
+func docrootBackups(a *App, s *Session, aside string) []string {
+	ms, err := deploy.Backups{Dir: filepath.Join(s.Project.Root, config.BackupsDir)}.List(s.Target.Name)
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, m := range ms {
+		if m.Kind == deploy.KindDocroot && m.Docroot != nil && m.Docroot.Aside == aside && m.RolledBackBy == "" {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
+}
+
+// topFolders counts paths per top folder, the largest first: "uploads/ 120, cache/ 3".
+func topFolders(paths []string, n int) string {
+	count := map[string]int{}
+	for _, p := range paths {
+		top, _, ok := strings.Cut(p, "/")
+		if ok {
+			top += "/"
+		} else {
+			top = "(top level)"
+		}
+		count[top]++
+	}
+	keys := slices.Collect(maps.Keys(count))
+	sort.Slice(keys, func(i, j int) bool {
+		if count[keys[i]] != count[keys[j]] {
+			return count[keys[i]] > count[keys[j]]
+		}
+		return keys[i] < keys[j]
+	})
+	var parts []string
+	for i, k := range keys {
+		if i == n {
+			parts = append(parts, fmt.Sprintf("%d more %s", len(keys)-n, plural(len(keys)-n, "folder")))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s %d", k, count[k]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// examples are the first n paths as muted notes.
+func examples(paths []string, n int) []Note {
+	var out []Note
+	for i, p := range paths {
+		if i == n {
+			out = append(out, muted(fmt.Sprintf("and %d more", len(paths)-n)))
+			break
+		}
+		out = append(out, muted("  "+p))
+	}
+	return out
 }

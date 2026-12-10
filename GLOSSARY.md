@@ -158,7 +158,7 @@ A file or folder kept in `shared/` on a release target and linked into every rel
 _Avoid_: persistent file, linked file
 
 **Docroot**:
-A fixed web folder outside the remote root (`~/public_html`) that `hoist docroot` replaces once with a link to the web root of the live release; the old folder is kept next to it as `<docroot>.hoist-old-<id>` (ADR 041).
+A fixed web folder outside the remote root (`~/public_html`) that `hoist docroot` replaces once with a link to the web root of the live release; the old folder is kept next to it as `<docroot>.hoist-old-<id>` until `hoist docroot --remove-old` deletes it (ADR 041).
 _Avoid_: web root (that is inside the release)
 
 **Task run**:

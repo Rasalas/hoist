@@ -23,9 +23,8 @@ On a release target hoist clean also finds staging folders
 (releases/<id>.hoist-staging) with their records, temp current links, temp
 files in shared/ and .hoist/. --prune also removes the oldest releases beyond
 keep_releases, never the live one; they cannot be switched back to afterwards.
-The folder hoist docroot set aside stays and is listed as kept; --old-docroot
-removes it too, after which hoist rollback of the docroot change cannot put
-it back.
+The folder hoist docroot set aside stays and is listed as kept; only hoist
+docroot --remove-old removes it.
 
 Removing is confirmed like a push: on a terminal in the action row; without
 one, staging and dev targets accept --yes and LIVE targets need --plan and
@@ -34,8 +33,7 @@ one, staging and dev targets accept --yes and LIVE targets need --plan and
   hoist clean -t staging --yes
   hoist clean --plan && hoist clean --apply 3f9c2a1b
   hoist clean wp-content/themes
-  hoist clean --prune
-  hoist clean --old-docroot`,
+  hoist clean --prune`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error { return c.runClean(cmd, args, o) },
 	}
@@ -44,7 +42,6 @@ one, staging and dev targets accept --yes and LIVE targets need --plan and
 	f.BoolVarP(&o.DryRun, "dry-run", "n", false, "only list the files")
 	f.BoolVar(&o.TrustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
 	f.BoolVar(&o.Prune, "prune", false, "release targets: also remove releases beyond keep_releases")
-	f.BoolVar(&o.OldDocroot, "old-docroot", false, "release targets: also remove the web folder hoist docroot set aside")
 	addPlanApplyFlags(cmd, &o.Plan, &o.Apply)
 	return cmd
 }

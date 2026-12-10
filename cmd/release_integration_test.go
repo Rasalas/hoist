@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -235,5 +236,31 @@ func TestReleaseCommandsOnSSH(t *testing.T) {
 	must(0, "rollback", backup[1], "--yes")
 	if _, err := sc.ReadLink(ctx, docroot); err == nil || get(docroot+"/index.html") != "old site" {
 		t.Errorf("docroot not restored")
+	}
+
+	// docroot --remove-old: index.php matches the release by checksum, index.html is found nowhere else.
+	if err := c.Upload(ctx, strings.NewReader("v1"), docroot+"/index.php"); err != nil {
+		t.Fatal(err)
+	}
+	must(0, "docroot", "--yes")
+	aside := ""
+	es, _ := c.List(ctx, path.Dir(docroot))
+	for _, e := range es {
+		if strings.HasPrefix(e.Name, path.Base(docroot)+".hoist-old-") {
+			aside = e.Name
+		}
+	}
+	must(2, "docroot", "--remove-old")
+	typing(t)
+	if out := must(3, "docroot", "--remove-old"); !strings.Contains(out, "1 file in neither release") || !strings.Contains(out, "index.html") || strings.Contains(out, "index.php") {
+		t.Errorf("loss check:\n%s", out)
+	}
+	typing(t, aside)
+	must(0, "docroot", "--remove-old", "--force")
+	if _, err := c.Stat(ctx, path.Dir(docroot)+"/"+aside); err == nil {
+		t.Errorf("%s still there", aside)
+	}
+	if l, err := sc.ReadLink(ctx, docroot); err != nil || l != root+"/current" {
+		t.Errorf("docroot link %q %v", l, err)
 	}
 }

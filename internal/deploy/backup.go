@@ -30,6 +30,8 @@ const (
 	KindMkdir    = "mkdir"   // a folder created from the remote picker
 	KindMark     = "mark"    // hoist mark wrote the deploy marker
 	KindDocroot  = "docroot" // hoist docroot replaced the web folder by a link
+	// KindDocrootRemoval: hoist docroot --remove-old deleted the folder set aside.
+	KindDocrootRemoval = "docroot-removal"
 )
 
 // Manifest states.
@@ -192,7 +194,7 @@ func (b Backups) Latest(target string) (*Manifest, error) {
 	}
 	for i := len(all) - 1; i >= 0; i-- {
 		m := all[i]
-		if m.Kind != KindRollback && m.State == StateDeployed && m.RolledBackBy == "" {
+		if m.Kind != KindRollback && m.Kind != KindDocrootRemoval && m.State == StateDeployed && m.RolledBackBy == "" {
 			return m, nil
 		}
 	}

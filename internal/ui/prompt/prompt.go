@@ -27,29 +27,39 @@ var (
 	ErrInterrupted = errors.New("interrupted")
 )
 
-func tty() (*os.File, error) {
-	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return nil, ErrNoTTY
+// terminal is where questions go: one file on Unix, two on Windows.
+type terminal struct{ in, out *os.File }
+
+func (t terminal) Close() {
+	t.in.Close()
+	if t.out != t.in {
+		t.out.Close()
 	}
-	return f, nil
+}
+
+func tty() (terminal, error) {
+	t, err := openTerminal()
+	if err != nil {
+		return terminal{}, ErrNoTTY
+	}
+	return t, nil
 }
 
 // ask prints question and reads one line from the terminal in raw mode.
 func ask(question string, echo bool) (string, error) {
-	f, err := tty()
+	t, err := tty()
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	fmt.Fprint(f, question)
-	fd := int(f.Fd())
+	defer t.Close()
+	fmt.Fprint(t.out, question)
+	fd := int(t.in.Fd())
 	if st, err := term.MakeRaw(fd); err == nil {
 		defer term.Restore(fd, st) //nolint:errcheck // best effort on the way out
 	}
-	in, stop := hangups(f)
+	in, stop := hangups(t.in)
 	defer stop()
-	return ReadLine(in, f, echo)
+	return ReadLine(in, t.out, echo)
 }
 
 // hangups makes a read from f end when SIGHUP or SIGTERM arrives; a
@@ -176,19 +186,20 @@ func YesNo(question string, def bool) (bool, error) {
 	}
 }
 
-// Terminal implements secret.Prompter and host key confirmation on /dev/tty.
+// Terminal implements secret.Prompter and host key confirmation on the
+// terminal (/dev/tty, the console on Windows).
 type Terminal struct{}
 
 // PromptSecret reads a password without echo.
 func (Terminal) PromptSecret(req secret.Request, checked []secret.Check, canStore bool) (string, bool, error) {
-	f, err := tty()
+	t, err := tty()
 	if err != nil {
 		return "", false, err
 	}
 	for _, c := range checked {
-		fmt.Fprintf(f, "  %s: %s\n", c.Source, c.Status)
+		fmt.Fprintf(t.out, "  %s: %s\n", c.Source, c.Status)
 	}
-	f.Close()
+	t.Close()
 	pw, err := ask("  "+req.Label+": ", false)
 	if err != nil {
 		return "", false, err

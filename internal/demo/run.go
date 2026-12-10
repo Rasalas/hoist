@@ -181,8 +181,13 @@ func (s *Session) shell(hup context.Context, rt *app.Runtime, norc bool) (*exec.
 	}
 	c := exec.CommandContext(hup, sh, args...)
 	c.Dir, c.Env = s.Project(), env
-	// The shell passes the hangup on to the command it runs.
-	c.Cancel = func() error { return c.Process.Signal(syscall.SIGHUP) }
+	// The shell passes the hangup on to the command it runs; Windows can only kill.
+	c.Cancel = func() error {
+		if runtime.GOOS == "windows" {
+			return c.Process.Kill()
+		}
+		return c.Process.Signal(syscall.SIGHUP)
+	}
 	c.WaitDelay = 10 * time.Second
 	return c, nil
 }

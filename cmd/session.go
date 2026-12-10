@@ -128,7 +128,7 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 	hk.TrustNew = c.trustNew
 	hk.Confirm = c.confirmHK
 	opts := remote.Options{
-		Target: t,
+		Endpoint: t.Endpoint(),
 		Password: c.secretFunc(secret.Request{
 			Key: pwKey, Label: "Password for " + t.Protocol + "://" + id,
 			Ref: t.Password, Plain: t.PlainPassword, StoreRef: config.DefaultKeychainRef(t),

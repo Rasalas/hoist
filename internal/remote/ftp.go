@@ -7,15 +7,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/textproto"
 	"path"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/ftp"
 )
 
@@ -41,9 +38,9 @@ const (
 )
 
 func dialFTP(ctx context.Context, o Options) (Client, error) {
-	t := o.Target
-	addr := net.JoinHostPort(t.Host, strconv.Itoa(t.EffectivePort()))
-	verify := t.VerifyTLS()
+	t := o.Endpoint
+	addr := t.Addr()
+	verify := t.VerifyTLS
 
 	var (
 		conn     *ftp.ServerConn
@@ -52,10 +49,10 @@ func dialFTP(ctx context.Context, o Options) (Client, error) {
 		plain    bool
 	)
 	switch t.Protocol {
-	case config.FTPSImplicit:
+	case FTPSImplicit:
 		conn, err = ftpConnect(ctx, addr, o, tlsImplicit, verify)
 		security = tlsLabel("implicit TLS", verify)
-	case config.FTPS:
+	case FTPS:
 		conn, err = ftpConnect(ctx, addr, o, tlsExplicit, verify)
 		security = tlsLabel("explicit TLS", verify)
 	default:
@@ -113,7 +110,7 @@ func ftpConnect(ctx context.Context, addr string, o Options, mode tlsMode, verif
 	opts := []ftp.DialOption{ftp.DialWithContext(ctx), ftp.DialWithTimeout(o.Timeout)}
 	if mode != tlsNone {
 		cfg := &tls.Config{
-			ServerName:         serverName(o.Target),
+			ServerName:         serverName(o.Endpoint),
 			InsecureSkipVerify: !verify, //nolint:gosec // only when the user disabled verification or after a warning
 			MinVersion:         tls.VersionTLS12,
 			// Many servers (ProFTPD, vsftpd) require the data channel to resume the control session.
@@ -150,7 +147,7 @@ func isCertError(err error) bool {
 // serverName is the name the certificate must be issued for: tls_server_name
 // when set (connecting by IP to a host whose certificate names the provider),
 // otherwise the host.
-func serverName(t *config.Target) string {
+func serverName(t Endpoint) string {
 	if t.TLSServerName != "" {
 		return t.TLSServerName
 	}
@@ -159,7 +156,7 @@ func serverName(t *config.Target) string {
 
 // certProblem explains a failed certificate check. When the certificate is
 // issued for other names it lists them and points at tls_server_name.
-func certProblem(t *config.Target, err error) string {
+func certProblem(t Endpoint, err error) string {
 	var cv *tls.CertificateVerificationError
 	if !errors.As(err, &cv) || len(cv.UnverifiedCertificates) == 0 {
 		return t.Host + ": TLS certificate not valid (" + err.Error() + ")"

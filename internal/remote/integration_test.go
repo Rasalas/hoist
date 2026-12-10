@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rasalas/hoist/internal/config"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -65,8 +64,8 @@ func waitBanner(addr string) error {
 	return fmt.Errorf("server %s did not come up", addr)
 }
 
-func target(proto string, port int) *config.Target {
-	return &config.Target{Name: "test", Protocol: proto, Host: "localhost", Port: port, User: "hoist", RemoteRoot: "www"}
+func target(proto string, port int) Endpoint {
+	return Endpoint{Protocol: proto, Host: "localhost", Port: port, User: "hoist", VerifyTLS: true}
 }
 
 func password(pw string) (SecretFunc, *int) {
@@ -221,7 +220,7 @@ func exercise(t *testing.T, c Client) {
 
 func TestSFTPPassword(t *testing.T) {
 	pw, asked := password("hoistpw")
-	c, err := Dial(context.Background(), Options{Target: target(config.SFTP, 2222), Password: pw, HostKeys: trustAll(t)})
+	c, err := Dial(context.Background(), Options{Endpoint: target(SFTP, 2222), Password: pw, HostKeys: trustAll(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +233,7 @@ func TestSFTPPassword(t *testing.T) {
 
 func TestSFTPWrongPassword(t *testing.T) {
 	pw, _ := password("wrong")
-	_, err := Dial(context.Background(), Options{Target: target(config.SFTP, 2222), Password: pw, HostKeys: trustAll(t)})
+	_, err := Dial(context.Background(), Options{Endpoint: target(SFTP, 2222), Password: pw, HostKeys: trustAll(t)})
 	var ae *AuthError
 	if !errors.As(err, &ae) {
 		t.Fatalf("expected AuthError, got %v", err)
@@ -244,16 +243,16 @@ func TestSFTPWrongPassword(t *testing.T) {
 func TestSFTPHostKeys(t *testing.T) {
 	kh := filepath.Join(t.TempDir(), "known_hosts")
 	pw, _ := password("hoistpw")
-	tg := target(config.SFTP, 2222)
+	tg := target(SFTP, 2222)
 
 	// Unknown key without a way to ask is rejected.
-	if _, err := Dial(context.Background(), Options{Target: tg, Password: pw, HostKeys: &HostKeys{SaveTo: kh}}); err == nil || !strings.Contains(err.Error(), "unknown host key") {
+	if _, err := Dial(context.Background(), Options{Endpoint: tg, Password: pw, HostKeys: &HostKeys{SaveTo: kh}}); err == nil || !strings.Contains(err.Error(), "unknown host key") {
 		t.Fatalf("expected unknown host key error, got %v", err)
 	}
 	// Confirming saves it.
 	var seen HostKeyQuestion
 	hk := &HostKeys{SaveTo: kh, Confirm: func(q HostKeyQuestion) (bool, error) { seen = q; return true, nil }}
-	c, err := Dial(context.Background(), Options{Target: tg, Password: pw, HostKeys: hk})
+	c, err := Dial(context.Background(), Options{Endpoint: tg, Password: pw, HostKeys: hk})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +262,7 @@ func TestSFTPHostKeys(t *testing.T) {
 	}
 	// Known now: no question.
 	hk.Confirm = func(HostKeyQuestion) (bool, error) { t.Fatal("asked again"); return false, nil }
-	c, err = Dial(context.Background(), Options{Target: tg, Password: pw, HostKeys: hk})
+	c, err = Dial(context.Background(), Options{Endpoint: tg, Password: pw, HostKeys: hk})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +274,7 @@ func TestSFTPHostKeys(t *testing.T) {
 	if err := os.WriteFile(kh, []byte(line+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err = Dial(context.Background(), Options{Target: tg, Password: pw, HostKeys: &HostKeys{SaveTo: kh, TrustNew: true}})
+	_, err = Dial(context.Background(), Options{Endpoint: tg, Password: pw, HostKeys: &HostKeys{SaveTo: kh, TrustNew: true}})
 	var changed *HostKeyChangedError
 	if !errors.As(err, &changed) {
 		t.Fatalf("expected HostKeyChangedError, got %v", err)
@@ -300,11 +299,11 @@ func TestSFTPEncryptedKeyDoesNotAskPassword(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("install key: %v %s", err, out)
 	}
-	tg := target(config.SFTP, 2222)
+	tg := target(SFTP, 2222)
 	tg.PrivateKey = keyFile
 	pw, asked := password("never-used")
 	phrase, phraseAsked := password("phrase")
-	c, err := Dial(context.Background(), Options{Target: tg, Password: pw, Passphrase: phrase, HostKeys: trustAll(t)})
+	c, err := Dial(context.Background(), Options{Endpoint: tg, Password: pw, Passphrase: phrase, HostKeys: trustAll(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +319,7 @@ func TestFTPSVerified(t *testing.T) {
 		t.Run(srv.service, func(t *testing.T) {
 			pw, _ := password("hoistpw")
 			var warns []string
-			c, err := Dial(context.Background(), Options{Target: target(config.FTPS, srv.port), Password: pw, RootCAs: serviceCert(t, srv.service), Warn: func(s string) { warns = append(warns, s) }})
+			c, err := Dial(context.Background(), Options{Endpoint: target(FTPS, srv.port), Password: pw, RootCAs: serviceCert(t, srv.service), Warn: func(s string) { warns = append(warns, s) }})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -340,9 +339,9 @@ func TestTLSServerNameAgainstContainers(t *testing.T) {
 	for _, srv := range ftpsServers {
 		t.Run(srv.service, func(t *testing.T) {
 			pw, _ := password("hoistpw")
-			tg := target(config.FTPS, srv.port)
+			tg := target(FTPS, srv.port)
 			tg.Host, tg.TLSServerName = "127.0.0.1", "localhost"
-			c, err := Dial(context.Background(), Options{Target: tg, Password: pw, RootCAs: serviceCert(t, srv.service)})
+			c, err := Dial(context.Background(), Options{Endpoint: tg, Password: pw, RootCAs: serviceCert(t, srv.service)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -357,7 +356,7 @@ func TestTLSServerNameAgainstContainers(t *testing.T) {
 
 func TestFTPSRejectsUntrustedCert(t *testing.T) {
 	pw, asked := password("hoistpw")
-	_, err := Dial(context.Background(), Options{Target: target(config.FTPS, 2121), Password: pw})
+	_, err := Dial(context.Background(), Options{Endpoint: target(FTPS, 2121), Password: pw})
 	if err == nil || !isCertError(err) {
 		t.Fatalf("expected certificate error, got %v", err)
 	}
@@ -368,7 +367,7 @@ func TestFTPSRejectsUntrustedCert(t *testing.T) {
 
 func TestFTPSRequiredFailsOnPlainServer(t *testing.T) {
 	pw, _ := password("hoistpw")
-	if _, err := Dial(context.Background(), Options{Target: target(config.FTPS, 2122), Password: pw}); err == nil {
+	if _, err := Dial(context.Background(), Options{Endpoint: target(FTPS, 2122), Password: pw}); err == nil {
 		t.Fatal("expected failure: ftps must not fall back to plaintext")
 	}
 }
@@ -376,7 +375,7 @@ func TestFTPSRequiredFailsOnPlainServer(t *testing.T) {
 func TestFTPPrefersTLS(t *testing.T) {
 	pw, _ := password("hoistpw")
 	var warns []string
-	c, err := Dial(context.Background(), Options{Target: target(config.FTP, 2121), Password: pw, Warn: func(s string) { warns = append(warns, s) }})
+	c, err := Dial(context.Background(), Options{Endpoint: target(FTP, 2121), Password: pw, Warn: func(s string) { warns = append(warns, s) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +392,7 @@ func TestFTPPrefersTLS(t *testing.T) {
 func TestFTPFallsBackToPlaintextWithWarning(t *testing.T) {
 	pw, _ := password("hoistpw")
 	var warns []string
-	c, err := Dial(context.Background(), Options{Target: target(config.FTP, 2122), Password: pw, Warn: func(s string) { warns = append(warns, s) }})
+	c, err := Dial(context.Background(), Options{Endpoint: target(FTP, 2122), Password: pw, Warn: func(s string) { warns = append(warns, s) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +405,7 @@ func TestFTPFallsBackToPlaintextWithWarning(t *testing.T) {
 
 func TestFTPWrongPassword(t *testing.T) {
 	pw, _ := password("wrong")
-	_, err := Dial(context.Background(), Options{Target: target(config.FTPS, 2121), Password: pw, RootCAs: containerCert(t)})
+	_, err := Dial(context.Background(), Options{Endpoint: target(FTPS, 2121), Password: pw, RootCAs: containerCert(t)})
 	var ae *AuthError
 	if !errors.As(err, &ae) {
 		t.Fatalf("expected AuthError, got %v", err)
@@ -422,7 +421,7 @@ func TestFTPReconnectsAfterServerDropsSession(t *testing.T) {
 	}{{"ftp", 2122}, {"ftps", 2121}, {"proftpd", 2123}, {"vsftpd", 2124}} {
 		t.Run(svc.name, func(t *testing.T) {
 			pw, _ := password("hoistpw")
-			opts := Options{Target: target(config.FTP, svc.port), Password: pw, Warn: func(string) {}}
+			opts := Options{Endpoint: target(FTP, svc.port), Password: pw, Warn: func(string) {}}
 			c, err := Dial(context.Background(), opts)
 			if err != nil {
 				t.Fatal(err)

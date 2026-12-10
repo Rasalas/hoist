@@ -34,11 +34,11 @@ type Server struct {
 // All lists pure-ftpd with TLS required (ftps) and without TLS (ftp),
 // ProFTPD and vsftpd with TLS required, and an SFTP-only OpenSSH.
 var All = []Server{
-	{"ftps", config.FTPS, 2121},
-	{"ftp", config.FTP, 2122},
-	{"proftpd", config.FTPS, 2123},
-	{"vsftpd", config.FTPS, 2124},
-	{"sftp", config.SFTP, 2222},
+	{"ftps", remote.FTPS, 2121},
+	{"ftp", remote.FTP, 2122},
+	{"proftpd", remote.FTPS, 2123},
+	{"vsftpd", remote.FTPS, 2124},
+	{"sftp", remote.SFTP, 2222},
 }
 
 // ComposeFile is the absolute path of testdata/servers/compose.yml.
@@ -94,12 +94,12 @@ func (s Server) Target(root string) *config.Target {
 func (s Server) Options(t *testing.T, root string) remote.Options {
 	t.Helper()
 	o := remote.Options{
-		Target:   s.Target(root),
+		Endpoint: s.Target(root).Endpoint(),
 		Password: func() (string, error) { return Password, nil },
 		HostKeys: &remote.HostKeys{SaveTo: filepath.Join(t.TempDir(), "known_hosts"), TrustNew: true},
 		Warn:     func(string) {},
 	}
-	if s.Protocol == config.FTPS {
+	if s.Protocol == remote.FTPS {
 		o.RootCAs = CertPool(t, s.Name)
 	}
 	return o

@@ -15,8 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/rasalas/hoist/internal/config"
 )
 
 // selfSigned returns a certificate for names and a pool that trusts it.
@@ -101,9 +99,9 @@ func serveFTP(c net.Conn, cert tls.Certificate) {
 
 func dialFake(t *testing.T, proto, serverName string, port int, pool *x509.CertPool) (Client, []string, error) {
 	var warns []string
-	tg := &config.Target{Protocol: proto, Host: "127.0.0.1", Port: port, User: "u", TLSServerName: serverName}
+	tg := Endpoint{Protocol: proto, Host: "127.0.0.1", Port: port, User: "u", TLSServerName: serverName, VerifyTLS: true}
 	c, err := Dial(context.Background(), Options{
-		Target: tg, RootCAs: pool, Timeout: 5 * time.Second,
+		Endpoint: tg, RootCAs: pool, Timeout: 5 * time.Second,
 		Password: func() (string, error) { return "pw", nil },
 		Warn:     func(s string) { warns = append(warns, s) },
 	})
@@ -114,13 +112,13 @@ func TestTLSServerNameVerifiesCertificateForAnotherName(t *testing.T) {
 	cert, pool := selfSigned(t, "ftp.provider.invalid", "www.provider.invalid")
 	port := fakeFTPS(t, cert)
 
-	_, _, err := dialFake(t, config.FTPS, "", port, pool)
+	_, _, err := dialFake(t, FTPS, "", port, pool)
 	if err == nil || !strings.Contains(err.Error(), "issued for ftp.provider.invalid, www.provider.invalid, not for 127.0.0.1") ||
 		!strings.Contains(err.Error(), `tls_server_name = "ftp.provider.invalid"`) {
 		t.Fatalf("ftps by IP should fail and name the certificate's names, got %v", err)
 	}
 
-	c, warns, err := dialFake(t, config.FTPS, "ftp.provider.invalid", port, pool)
+	c, warns, err := dialFake(t, FTPS, "ftp.provider.invalid", port, pool)
 	if err != nil {
 		t.Fatalf("with tls_server_name: %v", err)
 	}
@@ -133,7 +131,7 @@ func TestTLSServerNameVerifiesCertificateForAnotherName(t *testing.T) {
 func TestPlainFTPWarningNamesTheCertificate(t *testing.T) {
 	cert, pool := selfSigned(t, "ftp.provider.invalid")
 	port := fakeFTPS(t, cert)
-	c, warns, err := dialFake(t, config.FTP, "", port, pool)
+	c, warns, err := dialFake(t, FTP, "", port, pool)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/rasalas/hoist/internal/remote"
 )
 
 // Dir holds hoist's project files. It is never uploaded.
@@ -119,6 +121,12 @@ func (t *Target) TempFile() bool { return t.UseTempFile == nil || *t.UseTempFile
 
 // VerifyTLS reports whether FTPS certificates are verified.
 func (t *Target) VerifyTLS() bool { return t.TLSVerify == nil || *t.TLSVerify }
+
+// Endpoint is what the transport needs to log in.
+func (t *Target) Endpoint() remote.Endpoint {
+	return remote.Endpoint{Protocol: t.Protocol, Host: t.Host, Port: t.EffectivePort(), User: t.User,
+		PrivateKey: t.PrivateKey, TLSServerName: t.TLSServerName, VerifyTLS: t.VerifyTLS()}
+}
 
 // URL renders the target without credentials.
 func (t *Target) URL() string {

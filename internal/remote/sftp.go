@@ -10,7 +10,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -25,8 +24,8 @@ type sftpClient struct {
 }
 
 func dialSFTP(ctx context.Context, o Options) (Client, error) {
-	t := o.Target
-	addr := net.JoinHostPort(t.Host, strconv.Itoa(t.EffectivePort()))
+	t := o.Endpoint
+	addr := t.Addr()
 
 	var auths []ssh.AuthMethod
 	if t.PrivateKey != "" {

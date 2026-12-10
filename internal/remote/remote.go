@@ -10,12 +10,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
-
-	"github.com/rasalas/hoist/internal/config"
 )
 
 // Entry is one item in a remote directory listing.
@@ -52,12 +52,35 @@ type Client interface {
 	Plaintext() bool
 }
 
+// Protocols an Endpoint can use.
+const (
+	FTP          = "ftp"           // explicit TLS attempted first, plaintext fallback
+	FTPS         = "ftps"          // explicit TLS required
+	FTPSImplicit = "ftps-implicit" // implicit TLS
+	SFTP         = "sftp"
+)
+
+// Endpoint is where and as whom to log in. Port is the effective port.
+type Endpoint struct {
+	Protocol   string
+	Host       string
+	Port       int
+	User       string
+	PrivateKey string // SFTP key file; may start with ~/
+	// TLSServerName is the name the FTPS certificate must be issued for when it is not Host.
+	TLSServerName string
+	VerifyTLS     bool
+}
+
+// Addr is host:port.
+func (e Endpoint) Addr() string { return net.JoinHostPort(e.Host, strconv.Itoa(e.Port)) }
+
 // SecretFunc returns a secret on demand, so nothing is asked unless the server needs it.
 type SecretFunc func() (string, error)
 
 // Options configure Dial.
 type Options struct {
-	Target     *config.Target
+	Endpoint   Endpoint
 	Password   SecretFunc
 	Passphrase SecretFunc
 	HostKeys   *HostKeys // SFTP only
@@ -75,13 +98,13 @@ func Dial(ctx context.Context, o Options) (Client, error) {
 	if o.Warn == nil {
 		o.Warn = func(string) {}
 	}
-	switch o.Target.Protocol {
-	case config.SFTP:
+	switch o.Endpoint.Protocol {
+	case SFTP:
 		return dialSFTP(ctx, o)
-	case config.FTP, config.FTPS, config.FTPSImplicit:
+	case FTP, FTPS, FTPSImplicit:
 		return dialFTP(ctx, o)
 	default:
-		return nil, fmt.Errorf("unsupported protocol %q", o.Target.Protocol)
+		return nil, fmt.Errorf("unsupported protocol %q", o.Endpoint.Protocol)
 	}
 }
 

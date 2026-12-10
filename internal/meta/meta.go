@@ -165,8 +165,18 @@ func AsideName(remotePath, runID string) string { return TempName(remotePath, ru
 
 var leftoverRE = regexp.MustCompile(`^\..+\.hoist-[0-9a-f]+\.tmp(\.bak)?$`)
 
-// IsLeftover reports whether name is a temp or set-aside file of an interrupted run.
-func IsLeftover(name string) bool { return leftoverRE.MatchString(name) }
+// IsLeftover reports whether name is a temp or set-aside file of an
+// interrupted run, or an OPcache reset script one left behind.
+func IsLeftover(name string) bool { return leftoverRE.MatchString(name) || IsOpcacheScript(name) }
+
+var opcacheRE = regexp.MustCompile(`^hoist-opcache-[0-9a-f]{32}\.php$`)
+
+// OpcacheScript is the single-use script that resets OPcache through the
+// site (ADR 042); id is 32 random hex digits. It must end in .php to run.
+func OpcacheScript(dir, id string) string { return remote.Join(dir, "hoist-opcache-"+id+".php") }
+
+// IsOpcacheScript reports whether name is such a script.
+func IsOpcacheScript(name string) bool { return opcacheRE.MatchString(name) }
 
 // IsReserved reports whether a slash-separated path belongs to hoist: it
 // lies in a .hoist folder or a staging release folder, or is a leftover

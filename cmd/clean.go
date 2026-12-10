@@ -16,6 +16,14 @@ func newCleanCmd(c *cli) *cobra.Command {
 below the remote root, or below remote-dir (relative to the remote root).
 They are left behind when a connection drops mid-upload. Directories that are
 never deployed (ignored, e.g. uploads or cache) are not searched unless named.
+Single-use OPcache scripts (hoist-opcache-<id>.php) an interrupted run left in
+the web root are leftovers too.
+
+On a release target hoist clean also finds staging folders
+(releases/<id>.hoist-staging) with their records, temp current links, temp
+files in shared/ and .hoist/, and a docroot folder set aside by hoist docroot.
+--prune also removes the oldest releases beyond keep_releases, never the live
+one; they cannot be switched back to afterwards.
 
 Removing is confirmed like a push: on a terminal in the action row; without
 one, staging and dev targets accept --yes and LIVE targets need --plan and
@@ -23,7 +31,8 @@ one, staging and dev targets accept --yes and LIVE targets need --plan and
 		Example: `  hoist clean --dry-run
   hoist clean -t staging --yes
   hoist clean --plan && hoist clean --apply 3f9c2a1b
-  hoist clean wp-content/themes`,
+  hoist clean wp-content/themes
+  hoist clean --prune`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error { return c.runClean(cmd, args, o) },
 	}
@@ -31,6 +40,7 @@ one, staging and dev targets accept --yes and LIVE targets need --plan and
 	f.BoolVarP(&o.Yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
 	f.BoolVarP(&o.DryRun, "dry-run", "n", false, "only list the files")
 	f.BoolVar(&o.TrustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
+	f.BoolVar(&o.Prune, "prune", false, "release targets: also remove releases beyond keep_releases")
 	addPlanApplyFlags(cmd, &o.Plan, &o.Apply)
 	return cmd
 }

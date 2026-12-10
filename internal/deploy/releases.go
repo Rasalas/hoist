@@ -528,6 +528,9 @@ func (Releases) Execute(ctx context.Context, c remote.Client, job *Job, on func(
 	}
 	start := time.Now()
 	sc, err := shell(c)
+	if err == nil && job.Release == nil && job.Inspection.Release != nil && len(job.Leftovers) > 0 {
+		return cleanReleases(ctx, sc, job, on)
+	}
 	if err != nil || job.Release == nil || job.Inspection.Release == nil {
 		if err == nil {
 			err = errors.New("deploy: a release job needs a release plan")

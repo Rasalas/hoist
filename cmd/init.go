@@ -23,12 +23,19 @@ for the connection details, connects, and lets you choose the remote folder in
 the remote picker, starting at / (or the login folder when / cannot be listed);
 n creates a missing folder, backed up so hoist rollback removes it again.
 
+With protocol ssh, user may stay empty (~/.ssh/config, then your login name),
+host may be a Host alias from ~/.ssh/config, and hoist asks for a password
+only when key or agent logins fail. The target deploys release folders; hoist
+suggests shared paths and public_dir for Laravel (artisan) and WordPress
+(wp-config.php, wp-content).
+
 With --from-vscode, convert .vscode/sftp.json. Plaintext passwords are not
 copied: the target gets password = "keychain:hoist/<user>@<host>" and, when run
 in a terminal on macOS, hoist offers to move the password into the Keychain.`,
 		Example: `  hoist init --from-vscode
   hoist init --protocol sftp --host example.com --user deploy --remote-root /var/www/html
-  hoist init --name staging --env staging --protocol ftps --host stage.example.com --user web`,
+  hoist init --name staging --env staging --protocol ftps --host stage.example.com --user web
+  hoist init --protocol ssh --host myserver --remote-root apps/shop`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error { return c.runInit(cmd, args, o) },
 	}
@@ -37,7 +44,7 @@ in a terminal on macOS, hoist offers to move the password into the Keychain.`,
 	f.BoolVar(&o.Force, "force", false, "overwrite an existing .hoist/config.toml")
 	f.StringVar(&o.Name, "name", "production", "target name")
 	f.StringVar(&o.Env, "env", "", "live (default), staging or dev")
-	f.StringVar(&o.Protocol, "protocol", "sftp", "ftp, ftps, ftps-implicit or sftp")
+	f.StringVar(&o.Protocol, "protocol", "sftp", "ftp, ftps, ftps-implicit, sftp or ssh")
 	f.StringVar(&o.Host, "host", "", "server host name")
 	f.IntVar(&o.Port, "port", 0, "port (default: 22 for sftp, 21 for ftp/ftps)")
 	f.StringVar(&o.User, "user", "", "login name")

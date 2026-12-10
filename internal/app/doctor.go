@@ -50,9 +50,6 @@ const maxProbes = 50
 // the server and fetches only URLs below the target's url, without
 // following redirects.
 func (a *App) Doctor(ctx context.Context, o DoctorOptions) error {
-	if err := a.notOnReleases("doctor"); err != nil {
-		return err
-	}
 	s, err := a.LoadSession()
 	if err != nil {
 		return err
@@ -89,6 +86,12 @@ func (a *App) Doctor(ctx context.Context, o DoctorOptions) error {
 	}
 	a.emit(Idle{})
 	a.targetCard(s, c.status())
+	if t.IsReleases() {
+		// The web root lies in the live release.
+		if _, err := needLive(ctx, c, t, "doctor"); err != nil {
+			return fail(err)
+		}
+	}
 
 	checks, unchecked, answered, n, err := a.doctorChecks(ctx, s, c, m, base, st)
 	if err != nil {

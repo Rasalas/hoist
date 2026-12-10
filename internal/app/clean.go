@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -21,13 +23,12 @@ type CleanOptions struct {
 	Plan      bool
 	Apply     string
 	Changed   []string // flags given besides --apply
+	// Prune also removes releases beyond keep_releases (release targets).
+	Prune bool
 }
 
 // Clean removes temp files that interrupted runs left on the server (hoist clean).
 func (a *App) Clean(ctx context.Context, o CleanOptions) error {
-	if err := a.notOnReleases("clean"); err != nil {
-		return err
-	}
 	p, err := a.LoadProject()
 	if err != nil {
 		return err
@@ -52,6 +53,7 @@ func (a *App) Clean(ctx context.Context, o CleanOptions) error {
 		if name == "" {
 			name = saved.Target.Name
 		}
+		o.Prune = saved.Options.Prune
 	}
 	s, err := a.session(p, name)
 	if err != nil {
@@ -62,6 +64,15 @@ func (a *App) Clean(ctx context.Context, o CleanOptions) error {
 		if err := saved.checkTarget(t); err != nil {
 			return err
 		}
+	}
+	if t.IsReleases() {
+		if o.Dir != "" {
+			return Usagef("on a release target hoist clean looks at the whole layout (staging folders, temp links, shared/, .hoist/); it takes no folder")
+		}
+		return a.cleanReleases(ctx, s, o, saved)
+	}
+	if o.Prune {
+		return Usagef("--prune removes old releases; target %s deploys in place", t.Name)
 	}
 	m, err := deploy.NewMapper(s.Project.Root, t)
 	if err != nil {
@@ -207,3 +218,162 @@ type noReport struct{}
 
 func (noReport) Forced([]deploy.State) {}
 func (noReport) LeftoversKept(int)     {}
+
+// cleanReleases removes what interrupted runs left on a release target and,
+// with --prune, the releases beyond keep_releases.
+func (a *App) cleanReleases(ctx context.Context, s *Session, o CleanOptions, saved *SavedPlan) error {
+	t := s.Target
+	yes := o.Yes && !t.IsLive()
+	a.header("clean", s)
+	defer a.emit(Idle{})
+	c, err := a.connect(ctx, t, o.TrustHost)
+	if err != nil {
+		return Failure(err)
+	}
+	defer c.Close()
+	if !o.Plan && !o.DryRun {
+		release, err := a.lockRun(ctx, s, c, "clean")
+		if err != nil {
+			a.emit(Idle{})
+			a.targetCard(s, c.status())
+			return a.lockedOut(nil, err)
+		}
+		defer release()
+	}
+	a.emit(Busy{Text: "Looking for leftovers"})
+	extra, err := a.releaseExtras(ctx, c, t)
+	if err != nil {
+		a.emit(Idle{})
+		return releaseErr(t, err)
+	}
+	run := a.newOp(s, c, "")
+	run.prep, err = deploy.PrepareReleaseLeftovers(ctx, c, run.spec, o.Prune, t.Keep(), extra)
+	a.emit(Idle{})
+	if err != nil {
+		a.targetCard(s, c.status())
+		return releaseErr(t, err)
+	}
+	rs := run.prep.Release()
+	a.targetCard(s, append(c.status(), releaseStatus(rs)...))
+	found := run.prep.LeftoverEntries()
+	plan := Plan{Title: "Leftovers", Meta: []string{"below " + t.RemoteRoot}, Flat: true, Empty: "No leftovers below " + t.RemoteRoot + "."}
+	releases := 0
+	for _, e := range found {
+		f := File{Path: run.relDir(e.Path), Change: Removed, Size: e.Size}
+		if _, ok := deploy.IsReleaseFolder(t.RemoteRoot, e.Path); ok && !meta.IsStaging(e.Name) {
+			f.Path += "/"
+			releases++
+		} else if e.IsDir && !e.IsLink {
+			f.Path += "/"
+		}
+		plan.Deletes = append(plan.Deletes, f)
+	}
+	if n := len(found) - releases; n > 0 {
+		plan.Meta = append(plan.Meta, fmt.Sprintf("%d %s", n, plural(n, "leftover")))
+	}
+	if releases > 0 {
+		plan.Meta = append(plan.Meta, fmt.Sprintf("%d old %s beyond keep_releases = %d", releases, plural(releases, "release"), t.Keep()))
+	}
+	if !o.Prune && len(rs.Releases) > t.Keep() {
+		plan.Notes = append(plan.Notes, muted(fmt.Sprintf("%d releases on the server, keep_releases = %d; --prune removes the oldest", len(rs.Releases), t.Keep())))
+	}
+	req := deploy.Request{Armed: true, Clean: true}
+	finish := func(appr deploy.Approval, n int) error {
+		out := deploy.Execute(ctx, appr, nil)
+		return a.releaseCleanResult(out, n)
+	}
+	if saved != nil {
+		req.Confirm, req.Plan = deploy.ConfirmPlan, saved.Gate()
+		appr, err := deploy.Authorize(run.prep, req)
+		var drift *deploy.PlanDriftError
+		if errors.As(err, &drift) {
+			return a.planDrifted(a.newRunReport("clean", s), saved, drift.Reason)
+		}
+		if err != nil {
+			return Failure(err)
+		}
+		a.emit(PlanCard{Plan: plan})
+		err = finish(appr, len(found))
+		if run.prep.Executed() {
+			a.RT.Plans(s.Project.Root).Remove(saved)
+		}
+		return err
+	}
+	a.emit(PlanCard{Plan: plan})
+	if len(found) == 0 {
+		return nil
+	}
+	if o.DryRun {
+		a.emit(Line{Text: "Dry run: nothing was removed."})
+		return nil
+	}
+	if o.Plan {
+		f := &flow{a: a, command: "clean", o: run, rep: a.newRunReport("clean", s), armed: true}
+		sp, err := f.newSavedPlan()
+		if err != nil {
+			return Failure(err)
+		}
+		sp.Options.Prune = o.Prune
+		return f.store(sp)
+	}
+	what := func(d int) string {
+		if releases == 0 {
+			return fmt.Sprintf("%d %s", d, plural(d, "leftover"))
+		}
+		return fmt.Sprintf("%d %s", d, plural(d, "leftover or old release", "leftovers and old releases"))
+	}
+	review := Review{Verb: "Remove", Target: t.Name, Env: EnvLabel(t), Plan: plan, Armed: true,
+		Ask:  func(_, d int, _ int64) string { return "Remove " + what(d) + " on " + t.Name + "?" },
+		Diff: func(bool, int) string { return "" }}
+	pick := func(sel Selection) deploy.Request {
+		r := req
+		r.Leftovers = []string{}
+		for i, on := range sel.Deletes {
+			if on {
+				r.Leftovers = append(r.Leftovers, found[i].Path)
+			}
+		}
+		return r
+	}
+	appr, err := Confirm(ctx, run.prep, req, yes, a.Ask, review, pick, noReport{}, "Remove them?")
+	switch {
+	case errors.Is(err, ErrDeclined):
+		return Silent(ExitAbort)
+	case errors.Is(err, deploy.ErrUnconfirmed) || errors.Is(err, deploy.ErrYesOnLive):
+		return a.refuseUnconfirmed("clean", t.IsLive(), yes)
+	case err != nil:
+		return Failure(err)
+	}
+	return finish(appr, len(appr.Leftovers()))
+}
+
+// releaseExtras are leftovers outside the release layout: OPcache scripts
+// in the web root and old docroot folders set aside.
+func (a *App) releaseExtras(ctx context.Context, c remote.Client, t *config.Target) ([]remote.Entry, error) {
+	var out []remote.Entry
+	if es, err := c.List(ctx, t.WebRoot()); err == nil {
+		for _, e := range es {
+			if !e.IsDir && meta.IsOpcacheScript(e.Name) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out, nil
+}
+
+// releaseCleanResult reports what hoist clean removed on a release target.
+func (a *App) releaseCleanResult(out deploy.Outcome, n int) error {
+	if out.Err != nil && len(out.Cleaned) == 0 {
+		return Failure(out.Err)
+	}
+	var bad []Note
+	for _, w := range out.Warnings {
+		bad = append(bad, badNote(w))
+	}
+	if len(bad) > 0 {
+		a.emit(Message{Kind: MessageFail, Title: []string{fmt.Sprintf("%d of %d could not be removed", len(bad), n)}, Notes: bad})
+		return Silent(ExitFailure)
+	}
+	a.emit(Message{Kind: MessageOK, Title: []string{fmt.Sprintf("Removed %d", len(out.Cleaned))}})
+	return nil
+}

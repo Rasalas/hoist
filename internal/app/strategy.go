@@ -30,25 +30,3 @@ func StrategyFor(t *config.Target) (deploy.Strategy, error) {
 func RollbackStrategy(m *deploy.Manifest) (deploy.Strategy, error) {
 	return deploy.StrategyOf(m)
 }
-
-// refuseReleases stops commands that do not handle release targets yet (exit 2).
-func refuseReleases(t *config.Target, command string) error {
-	if !t.IsReleases() {
-		return nil
-	}
-	return Usagef("hoist %s does not handle release targets yet (target %s deploys release folders); hoist push and hoist rollback do", command, t.Name)
-}
-
-// notOnReleases refuses command on the selected target when it deploys
-// releases; other errors surface later in the command itself.
-func (a *App) notOnReleases(command string) error {
-	p, err := a.LoadProject()
-	if err != nil {
-		return nil
-	}
-	t, err := p.Target(a.TargetName)
-	if err != nil {
-		return nil
-	}
-	return refuseReleases(t, command)
-}

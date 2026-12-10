@@ -2,10 +2,13 @@ package cmd
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
@@ -294,5 +297,115 @@ func TestReleaseBackupAndRestoreShared(t *testing.T) {
 	out, _, code = run(t, dir, "restore", doc.Snapshot.ID, "--dry-run")
 	if code != 0 || !strings.Contains(out, "hoist rollback "+id) {
 		t.Errorf("dry run %d\n%s", code, out)
+	}
+}
+
+func TestReleaseCleanAndPrune(t *testing.T) {
+	t.Parallel()
+	dir, mem, _, first := liveReleaseProject(t, "shared = [\".env\"]\nkeep_releases = 2\n", map[string]string{"/www/shared/.env": "K=v\n"})
+	ids := []string{first}
+	for i, body := range []string{"v3", "v4"} {
+		commitChange(t, dir, "index.php", body)
+		// Release ids have one-second resolution.
+		time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+		if _, errOut, code := run(t, dir, "push", "--yes"); code != 0 {
+			t.Fatalf("push %d: %d\n%s", i, code, errOut)
+		}
+		ids = append(ids, currentRelease(t, mem))
+	}
+	// The push pruned the first release already; lower keep_releases to make --prune remove one more.
+	write(t, dir, ".hoist/config.toml", strings.Replace(readFile(t, dir, ".hoist/config.toml"), "keep_releases = 2", "keep_releases = 1", 1))
+	staging := "/www/releases/20200101T000000Z-abcdef1.hoist-staging"
+	mem.Put(staging+"/index.php", "half")
+	mem.Put("/www/.hoist/releases/20200101T000000Z-abcdef1.json", "{}")
+	if err := mem.Symlink(t.Context(), "releases/"+ids[2], "/www/.current.hoist-0badc0de.tmp"); err != nil {
+		t.Fatal(err)
+	}
+	mem.Put("/www/shared/..env.hoist-1234abcd.tmp", "x")
+	mem.Put("/www/current/hoist-opcache-0123456789abcdef0123456789abcdef.php", "<?php")
+	out, errOut, code := run(t, dir, "clean", "--dry-run")
+	if code != 0 {
+		t.Fatalf("dry run %d\n%s\n%s", code, out, errOut)
+	}
+	for _, want := range []string{"releases/20200101T000000Z-abcdef1.hoist-staging/", ".current.hoist-0badc0de.tmp", "shared/..env.hoist-1234abcd.tmp",
+		"hoist-opcache-", "--prune removes the oldest"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dry run lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "releases/"+ids[1]) {
+		t.Errorf("without --prune an old release is listed:\n%s", out)
+	}
+	out, errOut, code = run(t, dir, "clean", "--prune", "--yes")
+	if code != 0 {
+		t.Fatalf("clean %d\n%s\n%s", code, out, errOut)
+	}
+	for _, p := range mem.Paths() {
+		if strings.Contains(p, "hoist-staging") || strings.Contains(p, ".hoist-") && !strings.HasPrefix(p, "/www/.hoist/") || strings.Contains(p, "hoist-opcache") ||
+			strings.Contains(p, "20200101T000000Z") || strings.Contains(p, ids[1]) {
+			t.Errorf("left: %s", p)
+		}
+	}
+	if _, ok := mem.Link("/www/.current.hoist-0badc0de.tmp"); ok {
+		t.Error("temp current link left")
+	}
+	if currentRelease(t, mem) != ids[2] || mustGet(t, mem.Mem, "/www/current/index.php") != "v4" {
+		t.Errorf("live release touched: %s", currentRelease(t, mem))
+	}
+	if _, ok := mem.Get("/www/.hoist/releases/" + ids[2] + ".json"); !ok {
+		t.Error("the live release's record was removed")
+	}
+}
+
+func TestCleanPruneNeedsAReleaseTarget(t *testing.T) {
+	t.Parallel()
+	dir := project(t, "staging")
+	fakeServer(t, atBase())
+	if _, errOut, code := run(t, dir, "clean", "--prune", "--yes"); code != exitUsage || !strings.Contains(errOut, "deploys in place") {
+		t.Errorf("code %d %s", code, errOut)
+	}
+}
+
+func TestReleaseDoctorWalksTheLiveWebRoot(t *testing.T) {
+	t.Parallel()
+	dir, mem, _, _ := liveReleaseProject(t, "public_dir = \"public\"\n", nil)
+	mem.Put("/www/current/public/dump.sql", "CREATE TABLE")
+	var fetched []string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetched = append(fetched, r.URL.Path)
+		if body, ok := mem.Get("/www/current/public" + r.URL.Path); ok {
+			_, _ = w.Write([]byte(body))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	testRuntime(t).HTTP = srv.Client()
+	write(t, dir, ".hoist/config.toml", strings.Replace(readFile(t, dir, ".hoist/config.toml"), "[targets.web]\n", "[targets.web]\nurl = \""+srv.URL+"/\"\n", 1))
+	doc, code, out := doctorJSON(t, dir)
+	if code != 3 || len(doc.Checks) != 1 || doc.Checks[0].Path != "dump.sql" || doc.Checks[0].Result != "exposed" {
+		t.Fatalf("code %d %+v\n%s", code, doc, out)
+	}
+	if strings.Join(fetched, ",") != "/dump.sql" {
+		t.Errorf("fetched %v", fetched)
+	}
+}
+
+func TestInitSSHWithoutUserSuggestsLaravelLayout(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, dir, "artisan", "#!/usr/bin/env php")
+	out, errOut, code := run(t, dir, "init", "--protocol", "ssh", "--host", "myserver", "--remote-root", "apps/shop")
+	if code != 0 {
+		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
+	}
+	cfg := readFile(t, dir, ".hoist/config.toml")
+	for _, want := range []string{`protocol = "ssh"`, `host = "myserver"`, `public_dir = "public"`, `shared = [".env", "storage/"]`} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("config lacks %s:\n%s", want, cfg)
+		}
+	}
+	if strings.Contains(cfg, "password") {
+		t.Errorf("ssh init wrote a password reference:\n%s", cfg)
 	}
 }

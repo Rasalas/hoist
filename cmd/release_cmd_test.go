@@ -400,20 +400,10 @@ func TestReleaseBuildRedactsSecrets(t *testing.T) {
 	}
 }
 
-func TestReleaseTargetsRefuseOtherCommands(t *testing.T) {
+func TestReleasePushDryRunPointsAtPlan(t *testing.T) {
 	t.Parallel()
 	dir := sshProject(t, "")
-	dialed := false
-	testRuntime(t).Dial = func(context.Context, remote.Options) (remote.Client, error) {
-		dialed = true
-		return nil, fmt.Errorf("no")
-	}
-	for _, args := range [][]string{{"clean"}, {"doctor"}} {
-		_, errOut, code := run(t, dir, args...)
-		if code != 2 || !strings.Contains(errOut, "does not handle release targets yet") || dialed {
-			t.Errorf("%v: code %d dialed %v\n%s", args, code, dialed, errOut)
-		}
-	}
+	testRuntime(t).Dial = func(context.Context, remote.Options) (remote.Client, error) { return nil, fmt.Errorf("no") }
 	if _, errOut, code := run(t, dir, "push", "--dry-run"); code != 2 || !strings.Contains(errOut, "--plan") {
 		t.Errorf("dry run: code %d\n%s", code, errOut)
 	}

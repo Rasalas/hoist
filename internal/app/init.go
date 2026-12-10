@@ -53,7 +53,8 @@ func (a *App) initConfig(ctx context.Context, cwd, dest string, o InitOptions) e
 	if a.Interactive && (o.Host == "" || o.User == "" || o.RemoteRoot == "") {
 		return a.initInteractive(ctx, cwd, dest, o)
 	}
-	if o.Host == "" || o.User == "" {
+	ssh := strings.EqualFold(o.Protocol, config.SSH)
+	if o.Host == "" || (o.User == "" && !ssh) {
 		if err := os.WriteFile(dest, []byte(initTemplate), 0o644); err != nil {
 			return err
 		}
@@ -65,13 +66,29 @@ func (a *App) initConfig(ctx context.Context, cwd, dest string, o InitOptions) e
 		Host: o.Host, Port: o.Port, User: o.User,
 		RemoteRoot: o.RemoteRoot, Password: o.Password,
 	}
-	if t.Password == "" {
+	if t.Password == "" && !ssh {
 		t.Password = config.DefaultKeychainRef(t)
+	}
+	if ssh {
+		t.Shared, t.PublicDir = suggestLayout(cwd)
 	}
 	if err := t.Validate(); err != nil {
 		return Usage(err)
 	}
 	return a.writeConfig(dest, &config.File{Targets: map[string]*config.Target{t.Name: t}})
+}
+
+// suggestLayout proposes shared paths and public_dir for a release target
+// from the project's framework: Laravel, WordPress, or nothing.
+func suggestLayout(dir string) (shared []string, public string) {
+	has := func(p string) bool { _, err := os.Stat(filepath.Join(dir, p)); return err == nil }
+	switch {
+	case has("artisan"):
+		return []string{".env", "storage/"}, "public"
+	case has("wp-config.php") || has("wp-content"):
+		return []string{"wp-config.php", "wp-content/uploads/"}, ""
+	}
+	return nil, ""
 }
 
 // ask asks one question with a default.
@@ -98,8 +115,9 @@ func (a *App) initInteractive(ctx context.Context, cwd, dest string, o InitOptio
 	questions := []struct {
 		label string
 		v     *string
-	}{{"Target name", &t.Name}, {"Environment: live, staging or dev", &t.Env}, {"Protocol: sftp, ftp, ftps or ftps-implicit", &t.Protocol}, {"Host", &t.Host}, {"User", &t.User}}
-	if t.Host != "" && t.User != "" {
+	}{{"Target name", &t.Name}, {"Environment: live, staging or dev", &t.Env}, {"Protocol: ssh, sftp, ftp, ftps or ftps-implicit", &t.Protocol},
+		{"Host (or a Host alias from ~/.ssh/config)", &t.Host}, {"User", &t.User}}
+	if t.Host != "" && (t.User != "" || t.Protocol == config.SSH) {
 		questions = nil // given as flags: only the remote folder is missing
 	}
 	for _, q := range questions {
@@ -107,22 +125,32 @@ func (a *App) initInteractive(ctx context.Context, cwd, dest string, o InitOptio
 		if q.v == &t.Env && def == "" {
 			def = config.EnvLive
 		}
+		label := q.label
+		optional := q.v == &t.User && strings.EqualFold(t.Protocol, config.SSH)
+		if optional {
+			label = "User (empty: from ~/.ssh/config, else your login name)"
+		}
 		for {
-			if *q.v, err = a.ask(ctx, q.label, def); err != nil {
+			if *q.v, err = a.ask(ctx, label, def); err != nil {
 				return err
 			}
-			if *q.v != "" {
+			if *q.v != "" || optional {
 				break
 			}
+		}
+		if q.v == &t.Protocol {
+			t.Protocol = strings.ToLower(t.Protocol)
 		}
 	}
 	if t.Env == config.EnvLive {
 		t.Env = ""
 	}
-	if t.Password == "" {
+	// Key and agent logins over SSH need no password; hoist asks only when the server wants one.
+	keyLogin := t.Protocol == config.SSH || t.Protocol == config.SFTP
+	if t.Password == "" && !keyLogin {
 		t.Password = config.DefaultKeychainRef(t)
 	}
-	if questions != nil {
+	if questions != nil && !keyLogin {
 		if t.Password, err = a.ask(ctx, "Password reference (keychain:..., pass://..., env:VAR)", t.Password); err != nil {
 			return err
 		}
@@ -141,6 +169,12 @@ func (a *App) initInteractive(ctx context.Context, cwd, dest string, o InitOptio
 	defer c.Close()
 	a.emit(Idle{})
 	a.targetCard(s, c.status())
+	if keyLogin && t.Password == "" && len(c.dialer.sources) > 0 {
+		// The server asked for a password: record where hoist finds it next time.
+		if t.Password, err = a.ask(ctx, "Password reference (keychain:..., pass://..., env:VAR)", config.DefaultKeychainRef(t)); err != nil {
+			return err
+		}
+	}
 	start := "/"
 	if _, err := c.List(ctx, "/"); err != nil {
 		start = remote.Home(c)
@@ -153,7 +187,36 @@ func (a *App) initInteractive(ctx context.Context, cwd, dest string, o InitOptio
 		return err
 	}
 	t.RemoteRoot = root
+	if t.IsReleases() {
+		if err := a.askLayout(ctx, cwd, t); err != nil {
+			return err
+		}
+	}
 	return a.writeConfig(dest, &config.File{Targets: map[string]*config.Target{t.Name: t}})
+}
+
+// askLayout asks for the shared paths and the web folder of a release target.
+func (a *App) askLayout(ctx context.Context, cwd string, t *config.Target) error {
+	shared, public := suggestLayout(cwd)
+	a.emit(Info{Text: "Each push builds a release in " + t.RemoteRoot + "/releases and points " + t.RemoteRoot + "/current at it. " +
+		"Shared paths live in " + t.RemoteRoot + "/shared and are linked into every release; end folders with /.", Now: true})
+	ans, err := a.ask(ctx, "Shared paths, comma-separated (empty: none)", strings.Join(shared, ", "))
+	if err != nil {
+		return err
+	}
+	t.Shared = nil
+	for _, p := range strings.Split(ans, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			t.Shared = append(t.Shared, p)
+		}
+	}
+	if t.PublicDir, err = a.ask(ctx, "Web folder inside the project, served by the web server (public_dir; empty: the project root)", public); err != nil {
+		return err
+	}
+	if err := t.Validate(); err != nil {
+		return Usage(err)
+	}
+	return nil
 }
 
 func (a *App) initFromVSCode(ctx context.Context, cwd, dest string) error {
@@ -273,7 +336,7 @@ const initTemplate = `# hoist deploy targets. See https://github.com/rasalas/hoi
 
 [targets.production]
 # env = "live"                # live (default), staging or dev; LIVE needs --plan/--apply without a terminal
-protocol = "sftp"             # ftp (tries TLS first), ftps, ftps-implicit or sftp
+protocol = "sftp"             # ftp (tries TLS first), ftps, ftps-implicit, sftp or ssh (release folders, tasks)
 host = ""
 # port = 22
 user = ""

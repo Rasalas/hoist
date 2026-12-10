@@ -72,7 +72,12 @@ type MarkerInput struct {
 	Planned   []Item // every upload of the prepared run
 	Identical []Item // uploads the server already had
 	LeftOut   []Item // risky uploads the gate left out on LIVE
-	BackupID  string
+	Deletes   []Item // selected deletes
+	// PlannedDeletes are every delete candidate of the prepared run.
+	PlannedDeletes []Item
+	// Confirm says how the run was confirmed.
+	Confirm  ConfirmKind
+	BackupID string
 }
 
 // Prepared is an inspected run. Only Prepare, PrepareDirs and
@@ -395,6 +400,9 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 	if !req.Armed {
 		dels = casePairs(dels) // deletes of case-only renames need no arming
 	}
+	if req.Confirm != ConfirmInteractive {
+		dels = withoutOverlay(dels) // only a person deletes what hoist recorded as uploaded uncommitted
+	}
 	if ch.Deletes, err = p.subset("delete", dels, p.deletes); err != nil {
 		return Checked{}, err
 	}
@@ -423,6 +431,17 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 	}
 	ch.PruneDirs = p.insp.EmptiedDirs(p.spec.RemoteRoot, ch.Uploads, ch.Deletes, ch.Leftovers, p.spec.Mkdirs)
 	return ch, nil
+}
+
+// withoutOverlay drops the deletes a push added from the recorded overlay.
+func withoutOverlay(items []Item) []Item {
+	var out []Item
+	for _, it := range items {
+		if !(it.Op == Delete && it.Overlay) {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 // splitRisky separates risky uploads from the rest.
@@ -465,8 +484,17 @@ type Approval struct{ s *sealed }
 type sealed struct {
 	prep     *Prepared
 	ch       Checked
+	confirm  ConfirmKind
 	used     bool
 	metaOnly bool // only hoist's own files in .hoist/ change
+}
+
+// Confirmed says how the run was confirmed.
+func (a Approval) Confirmed() ConfirmKind {
+	if a.s == nil {
+		return ConfirmNone
+	}
+	return a.s.confirm
 }
 
 // Leftovers are the approved temp files hoist clean removes.
@@ -523,7 +551,7 @@ func Authorize(p *Prepared, req Request) (Approval, error) {
 	if err := CanConfirm(p.spec.Live, req.Confirm); err != nil {
 		return Approval{}, err
 	}
-	return Approval{s: &sealed{prep: p, ch: ch}}, nil
+	return Approval{s: &sealed{prep: p, ch: ch, confirm: req.Confirm}}, nil
 }
 
 // IncludesPending reports whether the inspection found include files the
@@ -594,7 +622,8 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 		}
 	}
 	if s.Marker != nil {
-		j.Marker, j.RemoveMarker = s.Marker(MarkerInput{Uploads: ch.Uploads, Planned: p.uploads, Identical: p.identical, LeftOut: ch.RiskyLeftOut, BackupID: p.backupID})
+		j.Marker, j.RemoveMarker = s.Marker(MarkerInput{Uploads: ch.Uploads, Planned: p.uploads, Identical: p.identical, LeftOut: ch.RiskyLeftOut,
+			Deletes: ch.Deletes, PlannedDeletes: p.deletes, Confirm: a.s.confirm, BackupID: p.backupID})
 	}
 	out := p.strategy.Execute(ctx, p.c, j, on)
 	out.Marker = j.Marker

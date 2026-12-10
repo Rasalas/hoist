@@ -154,3 +154,25 @@ func TestCleanLeftoversOnlyTouchesTempNames(t *testing.T) {
 		t.Error("a site file was removed")
 	}
 }
+
+func TestMarkerOverlay(t *testing.T) {
+	sum := strings.Repeat("ab", 32)
+	m := &Marker{Schema: 1, Commit: strings.Repeat("a", 40)}
+	m.SetOverlay(map[string]OverlayFile{"b.php": {SHA256: sum, Size: 3}, "a.php": {}})
+	if !m.Uncommitted || strings.Join(m.Overlay, ",") != "a.php,b.php" || len(m.OverlayFiles) != 1 {
+		t.Fatalf("SetOverlay: %+v", m)
+	}
+	got, err := ParseMarker(m.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got.Overlay = append(got.Overlay, "../etc/passwd", ".hoist/deployed.json", "/abs")
+	e := got.OverlayEntries()
+	if len(e) != 2 || e["b.php"].SHA256 != sum || e["a.php"] != (OverlayFile{}) {
+		t.Errorf("OverlayEntries: %v", e)
+	}
+	m.SetOverlay(nil)
+	if m.Uncommitted || m.Overlay != nil || m.OverlayFiles != nil {
+		t.Errorf("empty overlay: %+v", m)
+	}
+}

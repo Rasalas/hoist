@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -67,8 +68,59 @@ type Marker struct {
 	Mark string `json:"mark,omitempty"`
 	// Release is the release current points at, on release targets (ADR 035).
 	Release string `json:"release,omitempty"`
-	// Overlay lists the working-tree paths an uncommitted release carries.
+	// Overlay lists the paths below the remote root whose content was
+	// uploaded uncommitted (ADR 036), or that an uncommitted release carries.
 	Overlay []string `json:"overlay,omitempty"`
+	// OverlayFiles is what hoist uploaded to each Overlay path, for the drift check.
+	OverlayFiles map[string]OverlayFile `json:"overlay_files,omitempty"`
+}
+
+// OverlayFile is the content of an Overlay path as uploaded.
+type OverlayFile struct {
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+// OverlayEntries returns the recorded overlay by path; entries without a
+// recorded file are zero. Paths that do not name a file below the root are skipped.
+func (m *Marker) OverlayEntries() map[string]OverlayFile {
+	out := map[string]OverlayFile{}
+	if m == nil {
+		return out
+	}
+	for _, p := range m.Overlay {
+		if !ValidRel(p) {
+			continue
+		}
+		e := m.OverlayFiles[p]
+		if len(e.SHA256) != 64 {
+			e = OverlayFile{}
+		}
+		out[p] = e
+	}
+	return out
+}
+
+// SetOverlay records the overlay; Uncommitted follows it.
+func (m *Marker) SetOverlay(entries map[string]OverlayFile) {
+	m.Overlay, m.OverlayFiles = nil, nil
+	for p, e := range entries {
+		m.Overlay = append(m.Overlay, p)
+		if e.SHA256 != "" {
+			if m.OverlayFiles == nil {
+				m.OverlayFiles = map[string]OverlayFile{}
+			}
+			m.OverlayFiles[p] = e
+		}
+	}
+	sort.Strings(m.Overlay)
+	m.Uncommitted = len(m.Overlay) > 0
+}
+
+// ValidRel reports whether p is a clean slash path below the remote root
+// that is not hoist's own.
+func ValidRel(p string) bool {
+	return p != "" && p != "." && p != ".." && !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "../") && path.Clean(p) == p && !IsReserved(p)
 }
 
 var commitRE = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)

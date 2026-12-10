@@ -99,7 +99,7 @@ func ParseIncludes(data []byte) (*Includes, error) {
 	}
 	sums := make(map[string]string, len(m.Files))
 	for p, e := range m.Files {
-		if p == "" || p == "." || p == ".." || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "../") || path.Clean(p) != p || IsReserved(p) {
+		if !ValidRel(p) {
 			return nil, fmt.Errorf("invalid include manifest: bad path %q", p)
 		}
 		if _, err := hex.DecodeString(e.SHA256); err != nil || len(e.SHA256) != 64 {

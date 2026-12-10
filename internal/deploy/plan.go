@@ -47,6 +47,10 @@ type Item struct {
 	CaseOf string
 	// Risky is the pattern that makes an upload risky (ADR 033), or "".
 	Risky string
+	// Overlay marks an item a push adds because the deploy marker records the
+	// path as uploaded uncommitted (ADR 036). Such a delete runs only when a
+	// person selects it in the review.
+	Overlay bool
 }
 
 // Skip is a change that will not be deployed.

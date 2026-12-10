@@ -34,6 +34,8 @@ type PlanReport struct {
 	Skipped        []deploy.Skip
 	Includes       []deploy.Item
 	IncludeChanges int
+	// IncludeCheck says how include files were compared; nil when they were not.
+	IncludeCheck *IncludeCheck
 }
 
 // StatusReport is the result of hoist status.
@@ -59,18 +61,20 @@ type RunReport struct {
 	Snapshot      string
 	MarkerWritten bool
 	Written       *meta.Marker
-	Drift         []Drift
-	Identical     []string
-	Files         []deploy.Result
-	Leftovers     []string
-	Cleaned       []string
-	Error         string
-	RestoreErrors []string
-	Warnings      []string
-	Saved         *SavedRef // --plan
-	PlanID        string    // --apply
-	Commit        string    // hoist mark
-	Verify        *VerifyReport
+	// IncludesWritten is set when the run wrote the include manifest.
+	IncludesWritten bool
+	Drift           []Drift
+	Identical       []string
+	Files           []deploy.Result
+	Leftovers       []string
+	Cleaned         []string
+	Error           string
+	RestoreErrors   []string
+	Warnings        []string
+	Saved           *SavedRef // --plan
+	PlanID          string    // --apply
+	Commit          string    // hoist mark
+	Verify          *VerifyReport
 }
 
 // VerifyReport is the result of hoist verify (and the check of hoist mark).

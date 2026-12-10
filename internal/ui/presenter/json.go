@@ -112,6 +112,16 @@ type jsonFile struct {
 	Kind    string `json:"kind"` // A, M, R, D
 	OldPath string `json:"old_path,omitempty"`
 	Size    int64  `json:"size"`
+	Include bool   `json:"include,omitempty"` // deployed through an include pattern
+}
+
+// jsonIncludeCheck says how a range push compared include files (ADR 029).
+type jsonIncludeCheck struct {
+	Mode      string   `json:"mode"` // manifest, compare, off
+	Unchanged int      `json:"unchanged"`
+	Listed    int      `json:"folders_listed"`
+	Tampered  []string `json:"tampered"`
+	Ignored   string   `json:"manifest_error,omitempty"`
 }
 
 type jsonSkip struct {
@@ -134,6 +144,8 @@ type jsonPlan struct {
 	Includes []jsonFile `json:"includes"`
 	// IncludeChanges counts include files whose size differs from the server.
 	IncludeChanges int `json:"include_changes,omitempty"`
+	// IncludeCheck says how include files were compared; absent when they were not.
+	IncludeCheck *jsonIncludeCheck `json:"include_check,omitempty"`
 }
 
 func planJSON(p app.PlanReport) jsonPlan {
@@ -142,13 +154,16 @@ func planJSON(p app.PlanReport) jsonPlan {
 	for _, s := range p.Skipped {
 		out.Skipped = append(out.Skipped, jsonSkip{s.Path, s.Reason})
 	}
+	if ic := p.IncludeCheck; ic != nil {
+		out.IncludeCheck = &jsonIncludeCheck{Mode: ic.Mode, Unchanged: ic.Unchanged, Listed: ic.Listed, Tampered: orEmpty(ic.Tampered), Ignored: ic.Damaged}
+	}
 	return out
 }
 
 func filesJSON(items []deploy.Item) []jsonFile {
 	out := []jsonFile{}
 	for _, it := range items {
-		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size}
+		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size, Include: it.Include}
 		if it.Kind == gitdiff.Renamed {
 			f.OldPath = it.OldRel
 		}
@@ -175,10 +190,11 @@ type jsonRun struct {
 	RestoreErr []string      `json:"restore_errors,omitempty"`
 	Warnings   []string      `json:"warnings"`
 	Written    *meta.Marker  `json:"written_marker,omitempty"`
-	Plan       *jsonPlanRef  `json:"plan,omitempty"`    // --plan: the saved plan
-	PlanID     string        `json:"plan_id,omitempty"` // --apply: the plan that ran
-	Commit     string        `json:"commit,omitempty"`  // hoist mark: the commit recorded
-	Verify     *jsonVerify   `json:"verify,omitempty"`  // hoist mark: the comparison before writing
+	IncludesW  bool          `json:"includes_written,omitempty"` // the run wrote the include manifest
+	Plan       *jsonPlanRef  `json:"plan,omitempty"`             // --plan: the saved plan
+	PlanID     string        `json:"plan_id,omitempty"`          // --apply: the plan that ran
+	Commit     string        `json:"commit,omitempty"`           // hoist mark: the commit recorded
+	Verify     *jsonVerify   `json:"verify,omitempty"`           // hoist mark: the comparison before writing
 }
 
 // jsonPlanRef is the plan block of --plan and --apply output.
@@ -205,7 +221,7 @@ func runJSON(r *app.RunReport) jsonRun {
 	out := jsonRun{jsonPlan: planJSON(r.PlanReport), Result: r.Result, ExitCode: r.ExitCode, Backup: r.Backup, RollsBack: r.RollsBack,
 		Snapshot: r.Snapshot, MarkerSet: r.MarkerWritten, Drift: []jsonDrift{}, Identical: orEmpty(r.Identical), Files: outcomeJSON(r.Files),
 		Leftovers: orEmpty(r.Leftovers), Cleaned: orEmpty(r.Cleaned), Error: r.Error, RestoreErr: r.RestoreErrors, Warnings: orEmpty(r.Warnings),
-		Written: r.Written, PlanID: r.PlanID, Commit: r.Commit}
+		Written: r.Written, PlanID: r.PlanID, Commit: r.Commit, IncludesW: r.IncludesWritten}
 	for _, d := range r.Drift {
 		out.Drift = append(out.Drift, jsonDrift{d.Path, d.Reason})
 	}

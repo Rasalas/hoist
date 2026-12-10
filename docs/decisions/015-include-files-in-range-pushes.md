@@ -1,6 +1,6 @@
 # 015. Include files in range pushes
 
-**Status:** Accepted
+**Status:** Partly superseded by [029](029-include-manifest.md): include files are checked on every range push against a manifest on the server, `--with-includes` is a no-op, and recorded include files are drift-checked. The backup rules and the marker rule below still hold.
 
 ## Context
 

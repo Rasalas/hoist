@@ -15,8 +15,8 @@ func newInitCmd(c *cli) *cobra.Command {
 		Use:   "init",
 		Short: "Create .hoist/config.toml in the current directory",
 		Long: `Create .hoist/config.toml in the current directory and add
-.hoist/config.local.toml, .hoist/backups/, .hoist/snapshots/ and .hoist/plans/
-to .gitignore.
+.hoist/config.local.toml, .hoist/backups/, .hoist/snapshots/, .hoist/plans/ and
+.hoist/cache/ to .gitignore.
 
 On a terminal without --host and --user (or without --remote-root), hoist asks
 for the connection details, connects, and lets you choose the remote folder in

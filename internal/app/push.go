@@ -13,16 +13,18 @@ import (
 
 // PushOptions are the flags of hoist push.
 type PushOptions struct {
-	Range        Range
-	Paths        []string
-	Delete       bool
-	DryRun       bool
-	Yes          bool
-	TrustHost    bool
-	Force        bool
-	ShowDiff     bool
-	Clean        bool
+	Range     Range
+	Paths     []string
+	Delete    bool
+	DryRun    bool
+	Yes       bool
+	TrustHost bool
+	Force     bool
+	ShowDiff  bool
+	Clean     bool
+	// WithIncludes is accepted for old scripts: include files are checked by default (ADR 029).
 	WithIncludes bool
+	NoIncludes   bool
 	Fast         bool
 	Plan         bool
 	Apply        string
@@ -42,7 +44,10 @@ func (a *App) Push(ctx context.Context, o PushOptions) error {
 	if err != nil {
 		return err
 	}
-	pl.withIncludes, pl.fast = o.WithIncludes, o.Fast
+	if o.WithIncludes && o.NoIncludes {
+		return Usagef("--with-includes and --no-includes contradict each other")
+	}
+	pl.noIncludes, pl.fast = o.NoIncludes, o.Fast
 	if o.DryRun {
 		return a.dryRun(pl, o)
 	}
@@ -71,18 +76,13 @@ func (a *App) dryRun(pl *planned, o PushOptions) error {
 	a.header("push", pl.sess, "dry run")
 	a.targetCard(pl.sess, offlineStatus(pl))
 	notes := planNotes(pl, nil)
-	if withIncludes(pl) && pl.rng != nil && len(pl.sess.Target.Include) > 0 {
+	if !pl.noIncludes && pl.rng != nil && len(pl.sess.Target.Include) > 0 {
 		notes = append(notes, muted("include files are compared with the server only when hoist connects; the dry run leaves them out"))
 	}
 	a.emit(PlanCard{Plan: offlinePlan(pl, o.Delete, notes)})
 	a.emit(Remark{Text: "Dry run: nothing was uploaded or deleted."})
 	a.emit(Report{Doc: rep})
 	return nil
-}
-
-// withIncludes reports whether a range push also deploys include files.
-func withIncludes(pl *planned) bool {
-	return pl.withIncludes || pl.sess.Target.IncludeWithRanges
 }
 
 // pushOp prepares a push: read the marker, plan, inspect.
@@ -93,13 +93,14 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 	if err := pl.build(); err != nil {
 		return nil, err
 	}
-	if err := pl.checkIncludes(ctx, c, withIncludes(pl), pl.fast); err != nil {
+	if err := pl.checkIncludes(ctx, c); err != nil {
 		return nil, Failure(err)
 	}
 	o := newOp(pl.sess, c, deploy.KindDeploy)
 	o.spec.Uploads = append(append([]deploy.Item{}, pl.plan.Uploads...), pl.includes...)
-	o.spec.Deletes = pl.plan.Deletes
+	o.spec.Deletes = append(append([]deploy.Item{}, pl.plan.Deletes...), pl.includeDeletes...)
 	o.spec.PrevMarker = pl.markerRaw
+	o.spec.Includes, o.spec.IncludesRaw, o.spec.IncludesKnown = pl.state.Includes, pl.state.IncludesRaw, pl.markerRead
 	if pl.rng != nil || pl.mode == modeAll {
 		o.spec.Commit = pl.head()
 	}
@@ -137,6 +138,26 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 	return o, nil
 }
 
+// recordIncludes writes the include manifest when the server already has
+// every include file but the manifest does not record them yet (ADR 029).
+func (a *App) recordIncludes(ctx context.Context, o *op, rep *RunReport) {
+	appr, err := deploy.AuthorizeMeta(o.prep)
+	if err != nil {
+		rep.Warnings = append(rep.Warnings, err.Error())
+		return
+	}
+	out := o.execute(ctx, appr, nil)
+	for _, w := range out.Warnings {
+		rep.Warnings = append(rep.Warnings, w)
+		a.emit(Warn{Text: w, Now: true})
+	}
+	if out.Includes != nil {
+		rep.IncludesWritten = true
+		n := len(out.Includes.Files)
+		a.emit(Remark{Text: fmt.Sprintf("Recorded %d include %s in the server's include manifest.", n, plural(n, "file")), Gap: true})
+	}
+}
+
 // checkProgress is the Busy line while Inspect backs up server files.
 func (a *App) checkProgress(done, total int) {
 	a.emit(Busy{Text: fmt.Sprintf("Backing up and checking server files  %d of %d", done, total)})
@@ -161,6 +182,10 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 	if saved != nil && pl.markerRead && deploy.MarkerSum(pl.markerRaw) != saved.Marker {
 		// A new marker moves the base, so check it before the plan is compared.
 		return a.planDrifted(rep, saved, "the deploy marker changed")
+	}
+	if saved != nil && pl.markerRead && deploy.MarkerSum(pl.state.IncludesRaw) != saved.Includes {
+		// The include manifest decides which include files are candidates.
+		return a.planDrifted(rep, saved, "the include manifest changed")
 	}
 	if err != nil {
 		return a.fail(rep, err)
@@ -193,6 +218,9 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 		f.plan.Empty = "Nothing to hoist: the server already has every planned file. The deploy marker was not changed."
 		f.printPlan()
 		rep.Result = "nothing"
+		if !po.Plan && o.prep.IncludesPending() {
+			a.recordIncludes(ctx, o, rep)
+		}
 		return a.done(rep, nil)
 	}
 	if po.Plan {
@@ -205,6 +233,9 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 	if ups, dels := appr.Selection(); len(ups)+len(dels) == 0 {
 		a.emit(Remark{Text: "Nothing selected; nothing changed. Pass --delete to delete the files listed above.", Gap: true})
 		rep.Result = "nothing"
+		if o.prep.IncludesPending() {
+			a.recordIncludes(ctx, o, rep)
+		}
 		return a.done(rep, nil)
 	}
 	return f.execute(ctx, appr)
@@ -252,7 +283,7 @@ func (a *App) applyPush(ctx context.Context, po PushOptions) error {
 	if err != nil {
 		return err
 	}
-	pl.withIncludes, pl.fast = o.WithIncludes, o.Fast
+	pl.noIncludes, pl.fast = o.NoIncludes, o.Fast
 	if err := sp.checkTarget(pl.sess.Target); err != nil {
 		return err
 	}
@@ -298,9 +329,7 @@ func planNotes(pl *planned, o *op) []Note {
 	if pl.dirtyPlanned > 0 {
 		notes = append(notes, muted(fmt.Sprintf("%d planned %s uncommitted edits; the working-tree version is uploaded", pl.dirtyPlanned, plural(pl.dirtyPlanned, "file has", "files have"))))
 	}
-	if pl.includeChanges > 0 && !withIncludes(pl) {
-		notes = append(notes, infoNote(includeHint(pl)))
-	}
+	notes = append(notes, includeNotes(pl)...)
 	sk := pl.plan.Skipped
 	for i, s := range sk {
 		if i == 5 {
@@ -308,6 +337,30 @@ func planNotes(pl *planned, o *op) []Note {
 			break
 		}
 		notes = append(notes, muted("skipped "+s.Path+" ("+s.Reason+")"))
+	}
+	return notes
+}
+
+// includeNotes say how include files were compared.
+func includeNotes(pl *planned) []Note {
+	var notes []Note
+	ic := pl.incl
+	if ic.Damaged != "" {
+		notes = append(notes, warnNote("ignoring the include manifest: "+ic.Damaged))
+	}
+	switch ic.Mode {
+	case includesManifest:
+		if ic.Unchanged > 0 {
+			notes = append(notes, muted(fmt.Sprintf("%d include %s unchanged since hoist uploaded them", ic.Unchanged, plural(ic.Unchanged, "file"))))
+		}
+		if n := len(ic.Tampered); n > 0 {
+			notes = append(notes, warnNote(fmt.Sprintf("%d include %s changed size or time on the server since hoist uploaded them; compared by content", n, plural(n, "file"))))
+		}
+	case includesCompare:
+		notes = append(notes, infoNote("no include manifest on the server yet: include files were compared with the server's files; hoist records them with this push"))
+	}
+	if n := len(pl.includeDeletes); n > 0 {
+		notes = append(notes, muted(fmt.Sprintf("%d include %s that hoist uploaded %s gone locally", n, plural(n, "file"), plural(n, "is", "are"))))
 	}
 	return notes
 }
@@ -394,7 +447,12 @@ func rangeLabel(pl *planned) string {
 // report describes the plan for the result document.
 func (pl *planned) report(command string) PlanReport {
 	r := PlanReport{Command: command, Target: pl.sess.Target, MarkerChecked: pl.markerRead, Marker: pl.marker,
-		Uploads: pl.plan.Uploads, Deletes: pl.plan.Deletes, Skipped: pl.plan.Skipped, Includes: pl.includes, IncludeChanges: pl.includeChanges}
+		Uploads: pl.plan.Uploads, Deletes: append(append([]deploy.Item{}, pl.plan.Deletes...), pl.includeDeletes...), Skipped: pl.plan.Skipped,
+		Includes: pl.includes}
+	if pl.incl.Mode != "" {
+		ic := pl.incl
+		r.IncludeCheck = &ic
+	}
 	r.Base = &Base{Mode: pl.mode}
 	if rg := pl.rng; rg != nil {
 		r.Base.Ref, r.Base.Commit, r.Base.Head, r.Base.Commits, r.Base.Exact = rg.BaseRef, rg.Base, rg.Head, rg.Commits, rg.Exact

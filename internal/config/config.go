@@ -26,6 +26,7 @@ var (
 	BackupsDir    = filepath.Join(Dir, "backups")           // gitignored deploy backups
 	SnapshotsDir  = filepath.Join(Dir, "snapshots")         // gitignored copies of the server (hoist backup)
 	PlansDir      = filepath.Join(Dir, "plans")             // gitignored plans saved by --plan
+	CacheDir      = filepath.Join(Dir, "cache")             // gitignored local hash cache
 )
 
 // VSCodeFile is the VS Code SFTP extension config, relative to the project root.
@@ -64,7 +65,7 @@ type Target struct {
 	LocalRoot  string   `toml:"local_root,omitempty"`
 	Ignore     []string `toml:"ignore,omitempty"`
 	Include    []string `toml:"include,omitempty"` // deployed even when the ignore file excludes them
-	// IncludeWithRanges compares include files with the server on every range push.
+	// IncludeWithRanges is accepted for old configs; range pushes check include files by default (ADR 029).
 	IncludeWithRanges bool   `toml:"include_with_ranges,omitempty"`
 	IgnoreFile        string `toml:"ignore_file,omitempty"`
 	UseTempFile       *bool  `toml:"use_temp_file,omitempty"`

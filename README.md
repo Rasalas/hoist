@@ -44,7 +44,7 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | Command | What it does |
 | --- | --- |
 | `hoist status [--since REF \| --since-date DATE] [-u] [--offline] [--porcelain] [--json] [paths...]` | List added (A), modified (M), deleted (D) and renamed (R) files after ignore rules. |
-| `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [--with-includes [--fast]] [-n] [--yes] [--plan \| --apply ID] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
+| `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [--no-includes] [--fast] [-n] [--yes] [--plan \| --apply ID] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
 | `hoist verify [--since REF \| --since-date DATE] [--ref REF] [--extra] [--fast] [--json] [paths...]` | Compare the server with the files of HEAD. |
 | `hoist rollback [backup-id] [--list] [-n] [--yes] [--plan \| --apply ID] [--force] [--json]` | Restore the server from a backup. |
 | `hoist mark [commit] [--yes] [--plan \| --apply ID] [--force] [--json]` | Write the deploy marker for a commit once every file of it matches the server. |
@@ -73,14 +73,18 @@ Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that c
 - **`--all`** uploads every deployable file below the local root. Files that are already identical on the server are skipped.
 - **Ignore rules**, gitignore syntax: `.git`, `.vscode` and `.hoist` always; the ignore file (`.gitignore` by default, `ignore_file`/`ignoreFile` to change it); the target's `ignore` patterns, relative to its local root.
 - **Include patterns** (`include = ["/vendor/", "/dist/", "/config.production.php"]`) deploy files the ignore file excludes, such as Composer dependencies or built assets. They apply to explicit paths, `--all` and `verify`. A range only contains files git tracks, so after a rebuild a plain `push` would leave a stale `dist/` on the server:
-  - `push --with-includes` (or `include_with_ranges = true` in the target) compares every include file with the server and uploads the missing and changed ones, shown as a separate group. Sizes decide first; files of equal size are compared by content (the download doubles as their backup), or skipped with `--fast`. They are backed up like everything else but never drift-checked, and leaving them out does not make a push partial.
-  - Without it, `push` compares sizes from the directory listings and prints a one-line hint when include files differ.
+  - Every range push compares include files with the **include manifest** hoist keeps on the server (`.hoist/includes.json`: the SHA-256, size and server time of every include file it uploaded, and a hash per folder). Local hashes are cached in `.hoist/cache/`, so unchanged files are not read again. Folders whose hash matches the manifest are skipped without listing them; changed and new files are uploaded.
+  - A file the manifest records is trusted only if its folder's listing (taken when something else in the folder changed) still shows the recorded size and time; otherwise its content is compared. If the server copy differs from what hoist uploaded, the push stops with drift (exit 3) like any other file.
+  - Include files hoist uploaded that are gone locally become delete candidates (removed with `--delete`). Server files hoist did not upload are never proposed for deletion.
+  - The first push without a manifest compares include files with the server's files once (sizes, then content; `--fast`: sizes only) and writes the manifest. If the server already has them all, hoist only writes the manifest.
+  - `--no-includes` leaves include files out. `--with-includes` and `include_with_ranges` from earlier versions are accepted and change nothing.
+  - Include files are backed up like everything else, and leaving them out does not make a push partial.
   - The target's own `ignore` patterns still win over `include`.
 - **Renames** upload the new path; the old path becomes a remote delete candidate.
 
 ### The deploy marker
 
-After a complete push hoist writes `.hoist/deployed.json` below the remote root, with the commit, branch, time (UTC), user, hoist version, target and backup id, plus `.hoist/.htaccess` denying web access to the folder. The marker is the last thing a push writes.
+After a complete push hoist writes `.hoist/deployed.json` below the remote root, with the commit, branch, time (UTC), user, hoist version, target and backup id, plus `.hoist/.htaccess` denying web access to the folder. The marker is the last thing a push writes. Runs that upload include files also write `.hoist/includes.json` (see include patterns above).
 
 A push is complete when it deploys a whole range without path restrictions and nothing was deselected, or with `--all`. Pushes of explicit paths never move the marker, because the server would then claim a commit it only partly has.
 
@@ -97,7 +101,7 @@ Before anything changes, hoist downloads every server file the push will overwri
 - Files whose server copy differs (drift) stop the push with exit 3. In a terminal the plan marks them and Upload stays disabled until you deselect them (↑ into the list, `space`); `enter` on a row shows its diff. Plain output lists them; `--show-diff` adds unified diffs.
 - `--force` uploads anyway.
 - Files that already have the new content are left out of the run.
-- With explicit paths and no usable marker, or for files deployed through `include`, there is no base to compare with. hoist says so and only takes the backup.
+- With explicit paths and no usable marker there is no base to compare with. hoist says so and only takes the backup. Files deployed through `include` are compared with the include manifest instead; those it does not record are only backed up.
 
 ### Backups and rollback
 
@@ -203,6 +207,7 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
   backups/             gitignored
   snapshots/           gitignored (hoist backup)
   plans/               gitignored (--plan), readable by you only
+  cache/               gitignored local hash cache for include files, readable by you only
 ```
 
 `.hoist/config.local.toml` holds personal overrides, such as another password reference or your own staging folder. Tables merge key by key; arrays and values replace. `hoist init` adds the private paths to `.gitignore`.
@@ -243,7 +248,7 @@ ignore = ["/tests", "*.md"]
 | `passphrase` | — | Reference for an encrypted key. |
 | `ignore` | — | gitignore-style patterns relative to `local_root`. |
 | `include` | — | gitignore-style patterns for files to deploy although the ignore file excludes them. |
-| `include_with_ranges` | `false` | Compare include files with the server on every range push and upload the changed ones, as with `--with-includes`. |
+| `include_with_ranges` | — | Accepted for older configs; range pushes check include files by default. |
 | `ignore_file` | `.gitignore` | Ignore file relative to the project root. |
 | `use_temp_file` | `true` | Upload everything to temp names first, then rename (two-phase upload). |
 | `strategy` | `auto` | How runs reach the server. `auto` picks it from the protocol; today every protocol uses `filephase` (the two-phase file upload), the only strategy so far. |
@@ -295,7 +300,7 @@ Target names: the slugged `name` (or `default`), `config-N` for unnamed array en
 - Piped, `TERM=dumb` or `--plain`: plain lines without escape codes, ASCII symbols; prompts fall back to the terminal (`/dev/tty`) when one exists.
 - `NO_COLOR` (even empty) removes colors but keeps bold/reverse. `HOIST_COLOR_SCHEME=light|dark` overrides detection. `HOIST_ASCII=1` forces ASCII symbols.
 - `hoist status --porcelain` prints `KIND<TAB>PATH` (renames: `R<TAB>OLD<TAB>NEW`).
-- `--json` on `status`, `push`, `verify`, `rollback`, `backup` and `restore` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; `files` entries for them carry `"include": true`) and `include_changes` (include files that differ by size, present when non-zero); verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`. New fields may appear; existing ones keep their names and meaning within a schema version.
+- `--json` on `status`, `push`, `verify`, `rollback`, `backup` and `restore` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; their entries and those in `files` and `deletes` carry `"include": true`), `include_check` (`mode`: `manifest`, `compare` or `off`, `unchanged`, `folders_listed`, `tampered`) and `includes_written`; verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`. New fields may appear; existing ones keep their names and meaning within a schema version.
 
 ## CI
 

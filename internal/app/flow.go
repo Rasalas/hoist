@@ -250,6 +250,7 @@ func (f *flow) outcome(out deploy.Outcome) {
 	if out.Err != nil {
 		r.Error = out.Err.Error()
 	}
+	r.IncludesWritten = out.Includes != nil
 	if out.Marker != nil && out.State == deploy.Complete {
 		r.MarkerWritten = true
 		r.Written, _ = meta.ParseMarker(out.Marker)

@@ -2,12 +2,16 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"os/user"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
@@ -35,28 +39,31 @@ const (
 // planned is a plan plus the context needed to describe, check and run it.
 type planned struct {
 	rf Range
-	// withIncludes and fast are push's --with-includes and --fast.
-	withIncludes, fast bool
-	app                *App
-	sess               *Session
-	mapper             *deploy.Mapper
-	repo               *gitdiff.Repo // nil outside a git repository (explicit paths only)
-	plan               deploy.Plan
-	paths              []string
-	mode               string
-	rng                *gitdiff.Range // nil for explicit paths and --all
+	// noIncludes and fast are push's --no-includes and --fast.
+	noIncludes, fast bool
+	app              *App
+	sess             *Session
+	mapper           *deploy.Mapper
+	repo             *gitdiff.Repo // nil outside a git repository (explicit paths only)
+	plan             deploy.Plan
+	paths            []string
+	mode             string
+	rng              *gitdiff.Range // nil for explicit paths and --all
 
 	marker     *meta.Marker
 	markerRaw  []byte
 	markerRead bool // the server was asked for its marker
+	// state is the server's .hoist/ folder as read with the marker.
+	state meta.State
 
 	dirty        []string // uncommitted paths that are not part of the plan
 	dirtyPlanned int      // planned uploads whose working-tree copy differs from HEAD
 
-	// includes are include-pattern files that join a range push; includeChanges
-	// counts those that differ from the server by size.
+	// includes are include-pattern files that join a range push and
+	// includeDeletes recorded ones that are gone locally (ADR 029).
 	includes       []deploy.Item
-	includeChanges int
+	includeDeletes []deploy.Item
+	incl           IncludeCheck
 }
 
 func (a *App) newPlanned(rf Range, paths []string) (*planned, error) {
@@ -107,13 +114,17 @@ func (pl *planned) wantsMarker() bool {
 	return pl.rf.Since == "" && pl.rf.SinceDate == "" && !pl.pathsOnly() && !pl.rf.All
 }
 
-// readMarker fetches .hoist/deployed.json from the server.
+// readMarker reads the server's .hoist/ folder: the deploy marker and the include manifest.
 func (pl *planned) readMarker(ctx context.Context, c remote.Client) error {
-	m, raw, err := meta.Store{C: c, Root: pl.sess.Target.RemoteRoot}.ReadMarker(ctx)
+	st, err := meta.Store{C: c, Root: pl.sess.Target.RemoteRoot}.ReadState(ctx)
 	if err != nil {
 		return err
 	}
-	pl.marker, pl.markerRaw, pl.markerRead = m, raw, true
+	if st.MarkerErr != nil {
+		return st.MarkerErr
+	}
+	pl.state = st
+	pl.marker, pl.markerRaw, pl.markerRead = st.Marker, st.MarkerRaw, true
 	return nil
 }
 
@@ -191,15 +202,39 @@ func (pl *planned) build() error {
 }
 
 // empty reports whether there is nothing to upload or delete, include files counted.
-func (pl *planned) empty() bool { return pl.plan.Empty() && len(pl.includes) == 0 }
+func (pl *planned) empty() bool {
+	return pl.plan.Empty() && len(pl.includes) == 0 && len(pl.includeDeletes) == 0
+}
 
-// checkIncludes compares include files with the server on range pushes, which
-// otherwise leave them out. With upload set, missing and changed files join
-// the run; files of equal size join too unless fast, and the inspection drops
-// those the server already has. Without upload only the count is kept, for a hint.
-func (pl *planned) checkIncludes(ctx context.Context, c remote.Client, upload, fast bool) error {
-	pl.includes, pl.includeChanges = nil, 0
+// Include check modes, as shown in JSON.
+const (
+	includesOff      = "off"      // --no-includes
+	includesManifest = "manifest" // compared with the server's include manifest
+	includesCompare  = "compare"  // no manifest yet: compared with the server's files
+)
+
+// IncludeCheck says how a range push compared include files with the server.
+type IncludeCheck struct {
+	Mode      string // "" when the push has no include files to check
+	Unchanged int    // match the manifest
+	Listed    int    // folders listed
+	Tampered  []string
+	Damaged   string // why the manifest was not used
+}
+
+// checkIncludes compares include files with the server on range pushes,
+// which git alone would leave out (ADR 029). With the server's include
+// manifest the comparison is local: unchanged folders are skipped, changed
+// files join the run, and recorded files gone locally become delete
+// candidates. Without one, every include file is compared with the server
+// once (sizes, then content unless fast) and the run records the manifest.
+func (pl *planned) checkIncludes(ctx context.Context, c remote.Client) error {
+	pl.includes, pl.includeDeletes, pl.incl = nil, nil, IncludeCheck{}
 	if pl.rng == nil || len(pl.sess.Target.Include) == 0 {
+		return nil
+	}
+	if pl.noIncludes {
+		pl.incl.Mode = includesOff
 		return nil
 	}
 	files, err := pl.mapper.Includes(pl.localPaths())
@@ -210,6 +245,82 @@ func (pl *planned) checkIncludes(ctx context.Context, c remote.Client, upload, f
 	for _, it := range append(append([]deploy.Item{}, pl.plan.Uploads...), pl.plan.Deletes...) {
 		inPlan[it.Rel] = true
 	}
+	man := pl.state.Includes
+	if pl.state.IncludesErr != nil {
+		pl.incl.Damaged = pl.state.IncludesErr.Error()
+	}
+	if man == nil {
+		pl.incl.Mode = includesCompare
+		return pl.compareIncludes(ctx, c, files, inPlan)
+	}
+	pl.incl.Mode = includesManifest
+	cache := meta.OpenHashCache(filepath.Join(pl.sess.Project.Root, config.CacheDir))
+	var local []deploy.LocalInclude
+	for _, it := range files {
+		key, err := filepath.Rel(pl.sess.Project.Root, it.Local)
+		if err != nil {
+			key = it.Local
+		}
+		size, sum, err := cache.Sum(filepath.ToSlash(key), it.Local)
+		if err != nil {
+			return fmt.Errorf("hash %s: %w", it.Rel, err)
+		}
+		it.Size = size
+		local = append(local, deploy.LocalInclude{Item: it, Sum: sum})
+	}
+	if err := cache.Save(); err != nil {
+		pl.app.emit(Warn{Text: "could not save the hash cache: " + err.Error()})
+	}
+	scoped, err := pl.scopedIncludes(man)
+	if err != nil {
+		return err
+	}
+	gone := func(rel string) bool {
+		_, err := os.Lstat(filepath.Join(pl.mapper.LocalDir, filepath.FromSlash(rel)))
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	chk, err := deploy.CompareIncludes(ctx, c, pl.sess.Target.RemoteRoot, local, scoped, gone)
+	if err != nil {
+		return fmt.Errorf("compare include files: %w", err)
+	}
+	pl.incl.Unchanged, pl.incl.Listed, pl.incl.Tampered = chk.Unchanged, chk.Listed, chk.Tampered
+	for _, it := range chk.Uploads {
+		if !inPlan[it.Rel] {
+			pl.includes = append(pl.includes, it)
+		}
+	}
+	for _, it := range chk.Deletes {
+		if !inPlan[it.Rel] {
+			pl.includeDeletes = append(pl.includeDeletes, it)
+		}
+	}
+	return nil
+}
+
+// scopedIncludes limits the manifest to the push's path arguments.
+func (pl *planned) scopedIncludes(man *meta.Includes) (*meta.Includes, error) {
+	if len(pl.paths) == 0 {
+		return man, nil
+	}
+	var items []deploy.Item
+	for rel := range man.Files {
+		items = append(items, deploy.Item{Rel: rel})
+	}
+	kept, err := pl.mapper.Restrict(deploy.Plan{Uploads: items}, pl.localPaths())
+	if err != nil {
+		return nil, err
+	}
+	out := meta.NewIncludes()
+	for _, it := range kept.Uploads {
+		out.Files[it.Rel] = man.Files[it.Rel]
+	}
+	return out, nil
+}
+
+// compareIncludes is the check without a manifest: one listing per folder
+// gives the sizes; missing and changed files join the run, and files of
+// equal size join too unless fast, so the inspection compares their content.
+func (pl *planned) compareIncludes(ctx context.Context, c remote.Client, files []deploy.Item, inPlan map[string]bool) error {
 	var cand []deploy.Item
 	var wants []deploy.Want
 	for _, it := range files {
@@ -229,24 +340,13 @@ func (pl *planned) checkIncludes(ctx context.Context, c remote.Client, upload, f
 		case deploy.VerifyMissing:
 			it.Kind = gitdiff.Added
 		case deploy.VerifyOK:
-			if upload && !fast {
-				pl.includes = append(pl.includes, it)
+			if pl.fast {
+				continue
 			}
-			continue
 		}
-		pl.includeChanges++
-		if upload {
-			pl.includes = append(pl.includes, it)
-		}
+		pl.includes = append(pl.includes, it)
 	}
 	return nil
-}
-
-// includeHint suggests --with-includes when include files differ by size.
-func includeHint(pl *planned) string {
-	n := pl.includeChanges
-	return fmt.Sprintf("%d include %s (%s) %s from the server by size; push --with-includes uploads them",
-		n, plural(n, "file"), strings.Join(pl.sess.Target.Include, ", "), plural(n, "differs", "differ"))
 }
 
 // countDirty sorts uncommitted files into planned ones and deployable ones
@@ -304,14 +404,14 @@ func (pl *planned) baseCommit() string {
 func (pl *planned) baseFunc(blobs *gitdiff.Blobs) (deploy.BaseFunc, string) {
 	commit := pl.baseCommit()
 	if commit == "" || blobs == nil {
-		return func(deploy.Item) (deploy.Expect, error) { return deploy.Expect{}, nil },
+		return func(it deploy.Item) (deploy.Expect, error) { return pl.includeExpect(it), nil },
 			"no base commit known, so changes made on the server are not detected (pass --since, or deploy once to create a marker)"
 	}
 	m, root := pl.mapper, pl.repo.Root
 	return func(it deploy.Item) (deploy.Expect, error) {
 		abs := filepath.Join(m.LocalDir, filepath.FromSlash(it.Rel))
-		if m.Included(abs) {
-			return deploy.Expect{}, nil
+		if it.Include || m.Included(abs) {
+			return pl.includeExpect(it), nil
 		}
 		rel, err := filepath.Rel(root, abs)
 		if err != nil {
@@ -326,6 +426,18 @@ func (pl *planned) baseFunc(blobs *gitdiff.Blobs) (deploy.BaseFunc, string) {
 		}
 		return deploy.ExpectContent(data), nil
 	}, ""
+}
+
+// includeExpect is what the include manifest recorded for an include file;
+// files it does not record are not drift-checked.
+func (pl *planned) includeExpect(it deploy.Item) deploy.Expect {
+	if !it.Include {
+		return deploy.Expect{}
+	}
+	if e, ok := pl.state.Includes.Lookup(it.Rel); ok {
+		return deploy.ExpectRecorded(e)
+	}
+	return deploy.Expect{}
 }
 
 // newMarker describes HEAD as deployed. ok is false when there is no commit.

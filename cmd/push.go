@@ -39,12 +39,13 @@ plan: --plan prints and stores it with a plan id, --apply <id> runs exactly
 that plan and refuses if anything changed since. Remote deletes only happen
 when armed (d in the list, or --delete).
 
-Files deployed through include patterns (vendor/, dist/) are not in git, so a
-range push leaves them out. --with-includes (or include_with_ranges = true in
-the target) compares them with the server and uploads the missing and changed
-ones: sizes first, then the content of equal-sized files unless --fast. They
-are backed up but never drift-checked. Without it, push mentions include files
-whose size differs from the server.`,
+Files deployed through include patterns (vendor/, dist/) are not in git. A
+range push compares them with the include manifest that hoist keeps on the
+server (.hoist/includes.json): unchanged folders are skipped without listing
+them, changed files join the run, and files hoist uploaded that are gone
+locally become delete candidates. Without a manifest yet, push compares them
+with the server's files once (sizes, then content unless --fast) and records
+the manifest. --no-includes leaves include files out.`,
 		Example: `  hoist push
   hoist push --dry-run
   hoist push wp-content/themes/acme/style.css
@@ -65,8 +66,10 @@ whose size differs from the server.`,
 	f.BoolVar(&o.ShowDiff, "show-diff", false, "print a unified diff for files changed on the server")
 	f.BoolVar(&o.Clean, "clean", false, "remove temp files of interrupted runs found next to the uploads")
 	f.BoolVar(&o.json, "json", false, "print the result as JSON (no prompts, no TUI)")
-	f.BoolVar(&o.WithIncludes, "with-includes", false, "also upload include-pattern files that differ from the server (range pushes)")
-	f.BoolVar(&o.Fast, "fast", false, "with --with-includes: compare include files by size only")
+	f.BoolVar(&o.NoIncludes, "no-includes", false, "leave include-pattern files out of range pushes")
+	f.BoolVar(&o.WithIncludes, "with-includes", false, "accepted for old scripts; include files are checked by default")
+	_ = f.MarkHidden("with-includes")
+	f.BoolVar(&o.Fast, "fast", false, "without an include manifest: compare include files by size only")
 	addPlanApplyFlags(cmd, &o.Plan, &o.Apply)
 	return cmd
 }

@@ -49,12 +49,22 @@ What lets one checked run change the server, once: a person confirming in a term
 _Avoid_: confirmation token, permission
 
 **Include pattern**:
-A target pattern that deploys files the ignore file excludes, such as built assets or `vendor/`; git has no history for them, so ranges leave them out unless the push compares them with the server (`--with-includes`).
+A target pattern that deploys files the ignore file excludes, such as built assets or `vendor/`; git has no history for them, so range pushes compare them with the include manifest instead.
 _Avoid_: whitelist, force-add
 
 **Include file**:
-A file deployed only because of an include pattern. Backed up like any other file, never drift-checked.
+A file deployed only because of an include pattern. Backed up like any other file; drift-checked only against the include manifest.
 _Avoid_: vendored file, build artifact
+
+**Include manifest**:
+`.hoist/includes.json` on the server: the hash, size and server time of every include file hoist left there, and a tree hash per folder. Range pushes compare include files with it instead of with the server's files.
+_Avoid_: index, lock file
+
+**Tree hash**:
+The hash of a folder in the include manifest, over its children's names and hashes; equal tree hashes let a push skip the folder without listing it.
+
+**Hash cache**:
+`.hoist/cache/` in the project: local file hashes keyed by path, size and modification time, so unchanged files are not hashed again.
 
 **Delete candidate**:
 A remote file whose local counterpart was deleted or renamed away; removed only when deletes are armed.

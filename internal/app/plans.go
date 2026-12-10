@@ -37,7 +37,8 @@ type SavedPlan struct {
 	Deletes   []deploy.PlanItem `json:"deletes"`
 	Identical []deploy.PlanItem `json:"identical"`
 	Armed     bool              `json:"armed"`
-	Marker    string            `json:"marker"` // sha256 of the deploy marker, "" when there is none
+	Marker    string            `json:"marker"`             // sha256 of the deploy marker, "" when there is none
+	Includes  string            `json:"includes,omitempty"` // sha256 of the include manifest, "" when there is none
 	RollsBack string            `json:"rolls_back,omitempty"`
 	Snapshot  string            `json:"snapshot,omitempty"`
 	Commit    string            `json:"commit,omitempty"` // hoist mark
@@ -67,7 +68,8 @@ type PlanOptions struct {
 	SinceDate    string   `json:"since_date,omitempty"`
 	Uncommitted  bool     `json:"uncommitted,omitempty"`
 	All          bool     `json:"all,omitempty"`
-	WithIncludes bool     `json:"with_includes,omitempty"`
+	WithIncludes bool     `json:"with_includes,omitempty"` // read from old plans; ignored
+	NoIncludes   bool     `json:"no_includes,omitempty"`
 	Fast         bool     `json:"fast,omitempty"`
 	Force        bool     `json:"force,omitempty"`
 	Clean        bool     `json:"clean,omitempty"`
@@ -84,7 +86,7 @@ func planErr(f string, a ...any) error { return &PlanError{Msg: fmt.Sprintf(f, a
 
 // Gate is what the gate re-validates at --apply.
 func (p *SavedPlan) Gate() *deploy.SavedPlan {
-	return &deploy.SavedPlan{ID: p.ID, Uploads: p.Uploads, Deletes: p.Deletes, Identical: p.Identical, Armed: p.Armed, Marker: p.Marker}
+	return &deploy.SavedPlan{ID: p.ID, Uploads: p.Uploads, Deletes: p.Deletes, Identical: p.Identical, Armed: p.Armed, Marker: p.Marker, Includes: p.Includes}
 }
 
 // CheckTarget refuses a plan made for another target or server.
@@ -120,7 +122,7 @@ func (s PlanStore) New(command string, t *config.Target, p *deploy.Prepared, arm
 	now := s.Now().UTC().Truncate(time.Second)
 	spec := p.Spec()
 	return &SavedPlan{Schema: 1, ID: hex.EncodeToString(id), Command: command, CreatedAt: now, ExpiresAt: now.Add(PlanTTL),
-		Target: PlanTargetOf(t), Armed: armed, Marker: snap.Marker, RollsBack: spec.RollsBack, Snapshot: spec.Snapshot,
+		Target: PlanTargetOf(t), Armed: armed, Marker: snap.Marker, Includes: snap.Includes, RollsBack: spec.RollsBack, Snapshot: spec.Snapshot,
 		Uploads: snap.Uploads, Deletes: snap.Deletes, Identical: snap.Identical}, nil
 }
 

@@ -130,5 +130,5 @@ func (a *App) targetFlag(s *Session) string {
 // options are the flags that shaped a push plan.
 func (pl *planned) options() PlanOptions {
 	return PlanOptions{Paths: pl.paths, Since: pl.rf.Since, SinceDate: pl.rf.SinceDate, Uncommitted: pl.rf.Uncommitted, All: pl.rf.All,
-		WithIncludes: pl.withIncludes, Fast: pl.fast}
+		NoIncludes: pl.noIncludes, Fast: pl.fast}
 }

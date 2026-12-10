@@ -67,7 +67,8 @@ func TestLiveCommands(t *testing.T) {
 			t.Errorf("status:\n%s", out)
 		}
 
-		// A change with a delete and an include-only file, pushed as JSON.
+		// A change with a delete and an include-only file, pushed as JSON: the
+		// range push compares include files and records the manifest (ADR 029).
 		write(t, dir, "index.php", "v2")
 		write(t, dir, "vendor/lib.php", "lib")
 		git(t, dir, "rm", "-q", "old.php")
@@ -79,20 +80,15 @@ func TestLiveCommands(t *testing.T) {
 			MarkerSet bool   `json:"marker_written"`
 			Files     []struct{ Path, Status string }
 		}
-		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Result != "complete" || !doc.MarkerSet || len(doc.Files) != 2 {
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Result != "complete" || !doc.MarkerSet || len(doc.Files) != 3 {
 			t.Fatalf("json: %v\n%s", err, out)
 		}
 
-		// The range left vendor/ out: push says so, --with-includes uploads it.
+		// The manifest now covers vendor/: the next push skips it unlisted.
 		out, errOut, code = run(t, dir, "push", "--yes", h)
 		expect(code, 0, out, errOut)
-		if !strings.Contains(out, "1 include file (/vendor/) differs") {
-			t.Errorf("include hint missing:\n%s", out)
-		}
-		out, errOut, code = run(t, dir, "push", "--yes", h, "--with-includes")
-		expect(code, 0, out, errOut)
-		if !strings.Contains(out, "vendor/lib.php  3 B") {
-			t.Errorf("include group missing:\n%s", out)
+		if !strings.Contains(out, "Nothing to hoist") || !strings.Contains(out, "1 include file unchanged since hoist uploaded") {
+			t.Errorf("second push:\n%s", out)
 		}
 		write(t, dir, "vendor/extra.php", "extra")
 		out, errOut, code = run(t, dir, "push", "--yes", h, "vendor/extra.php")
@@ -131,7 +127,7 @@ func TestLiveCommands(t *testing.T) {
 		}
 		out, errOut, code = run(t, dir, "rollback", "--list")
 		expect(code, 0, out, errOut)
-		if strings.Count(out, "\n") != 7 || strings.Count(out, " - ") != 1 { // header, 5 pushes (one of explicit paths), 1 rollback
+		if strings.Count(out, "\n") != 6 || strings.Count(out, " - ") != 1 { // header, 4 pushes (one of explicit paths), 1 rollback
 			t.Errorf("backups:\n%s", out)
 		}
 		out, errOut, code = run(t, dir, "clean", "--yes", h)

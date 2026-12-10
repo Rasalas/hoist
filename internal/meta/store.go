@@ -118,16 +118,31 @@ func (s Store) ReadIncludes(ctx context.Context) (*Includes, []byte, error) {
 	return m, raw, err
 }
 
+// readFile downloads a file that may be missing. FTP servers answer a
+// missing file's RETR with a bare 550, so Stat decides, before and after.
+func (s Store) readFile(ctx context.Context, p string, limit int64) ([]byte, error) {
+	if _, err := s.C.Stat(ctx, p); err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := s.C.Download(ctx, p, &buf, limit); err != nil {
+		if _, serr := s.C.Stat(ctx, p); errors.Is(serr, fs.ErrNotExist) {
+			return nil, serr // removed in between
+		}
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func (s Store) readIncludes(ctx context.Context) (*Includes, []byte, error) {
 	p := IncludesPath(s.Root)
-	var buf bytes.Buffer
-	if err := s.C.Download(ctx, p, &buf, maxIncludesSize); err != nil {
+	raw, err := s.readFile(ctx, p, maxIncludesSize)
+	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil, err
 		}
 		return nil, nil, fmt.Errorf("read %s: %w", p, err)
 	}
-	raw := buf.Bytes()
 	m, err := ParseIncludes(raw)
 	if err != nil {
 		return nil, raw, fmt.Errorf("%s: %w", p, err)

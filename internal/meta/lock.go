@@ -90,15 +90,14 @@ var ErrLockLost = errors.New("the deploy lock was taken over or removed by anoth
 
 // ReadLock fetches the lock; nil without one. A damaged lock returns an error.
 func (s Store) ReadLock(ctx context.Context) (*Lock, error) {
-	var buf bytes.Buffer
-	err := s.C.Download(ctx, LockPath(s.Root), &buf, maxLockSize)
+	raw, err := s.readFile(ctx, LockPath(s.Root), maxLockSize)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", LockPath(s.Root), err)
 	}
-	return ParseLock(buf.Bytes())
+	return ParseLock(raw)
 }
 
 // Acquired is what AcquireLock found.

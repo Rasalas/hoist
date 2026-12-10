@@ -24,4 +24,4 @@
 
 ## Consequences
 
-The server never differs from the marker's commit without the marker saying where. A push after `-u` takes more than the range: it restores committed versions and asks about files not in git, once. CI runs keep listing such files until someone reviews a push in a terminal. `hoist verify` still compares against the commit and reports overlay files as mismatches; it does not read the overlay yet. Old hoist versions ignore `overlay_files` and rewrite the marker without the overlay.
+The server never differs from the marker's commit without the marker saying where. A push after `-u` takes more than the range: it restores committed versions and asks about files not in git, once. CI runs keep listing such files until someone reviews a push in a terminal. `hoist verify` reads the marker too: a file that differs from the commit but holds what `overlay_files` records is listed as "uploaded uncommitted, recorded" (JSON `overlay`, status `overlay`) and is not a mismatch; content that matches neither stays a mismatch. Old hoist versions ignore `overlay_files` and rewrite the marker without the overlay.

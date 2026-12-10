@@ -43,7 +43,8 @@ $ hoist verify --extra --json
       "remote_size": 1
     }
   ],
-  "extra_checked": true
+  "extra_checked": true,
+  "overlay": []
 }
 --- stderr
 exit 3

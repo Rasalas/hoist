@@ -245,3 +245,29 @@ func TestSelectedOverlayDeleteRuns(t *testing.T) {
 		t.Errorf("marker: %+v", m)
 	}
 }
+
+func TestVerifyExpectsRecordedOverlayFiles(t *testing.T) {
+	t.Parallel()
+	dir, mem := uncommittedPush(t)
+	git(t, dir, "checkout", "index.php")
+
+	out, errOut, code := run(t, dir, "verify", "--extra")
+	if code != 0 || !strings.Contains(out, "uploaded uncommitted, recorded  index.php") || !strings.Contains(out, "uploaded uncommitted, recorded  test.php") ||
+		!strings.Contains(out, "2 uploaded uncommitted as recorded") {
+		t.Fatalf("verify: code %d\n%s\n%s", code, out, errOut)
+	}
+	out, _, _ = run(t, dir, "verify", "--extra", "--json")
+	var v struct {
+		Result  string
+		Overlay []struct{ Path, Status string }
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil || v.Result != "match" || len(v.Overlay) != 2 || v.Overlay[0].Status != "overlay" {
+		t.Fatalf("verify --json: %+v %v\n%s", v, err, out)
+	}
+
+	// Content that matches neither the commit nor the overlay stays a mismatch.
+	mem.Files["/www/index.php"] = []byte("hot edit")
+	if out, errOut, code := run(t, dir, "verify"); code != exitDrift || !strings.Contains(out, "different  index.php") {
+		t.Fatalf("verify after a hot edit: code %d\n%s\n%s", code, out, errOut)
+	}
+}

@@ -311,12 +311,17 @@ type jsonVerify struct {
 	Problems  []deploy.Check `json:"problems"`
 	Extra     []deploy.Check `json:"extra"`
 	ExtraDone bool           `json:"extra_checked"`
-	Error     string         `json:"error,omitempty"`
+	// Overlay are files holding what the marker records as uploaded uncommitted.
+	Overlay []deploy.Check `json:"overlay"`
+	Error   string         `json:"error,omitempty"`
 }
 
 func verifyJSON(v *app.VerifyReport) jsonVerify {
 	out := jsonVerify{Schema: Schema, Command: "verify", Target: targetJSON(v.Target), Ref: v.Ref, Commit: v.Commit, Scope: v.Scope, Base: baseJSON(v.Base),
-		Fast: v.Fast, Checked: v.Checked, Result: v.Result, ExitCode: v.ExitCode, Problems: v.Problems, Extra: v.Extra, ExtraDone: v.ExtraDone, Error: v.Error}
+		Fast: v.Fast, Checked: v.Checked, Result: v.Result, ExitCode: v.ExitCode, Problems: v.Problems, Extra: v.Extra, ExtraDone: v.ExtraDone, Error: v.Error, Overlay: v.Overlay}
+	if out.Overlay == nil {
+		out.Overlay = []deploy.Check{}
+	}
 	if out.Problems == nil {
 		out.Problems = []deploy.Check{}
 	}

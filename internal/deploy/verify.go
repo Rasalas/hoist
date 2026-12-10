@@ -32,6 +32,8 @@ const (
 	VerifyDiffers    = "differs"
 	VerifyUnexpected = "unexpected" // should have been deleted
 	VerifyExtra      = "extra"      // only on the server
+	// VerifyOverlay: the server holds what the marker records as uploaded uncommitted (ADR 036).
+	VerifyOverlay = "overlay"
 )
 
 // Check is the verdict for one file.
@@ -145,4 +147,20 @@ func Extra(ctx context.Context, c remote.Client, root, dir string, known map[str
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Rel < out[j].Rel })
 	return out, err
+}
+
+// MatchesRecorded reports whether the server file holds what e records.
+func MatchesRecorded(ctx context.Context, c remote.Client, remotePath string, e meta.OverlayFile) (bool, error) {
+	if len(e.SHA256) != 64 {
+		return false, nil
+	}
+	h := sha256.New()
+	n := &countWriter{w: h}
+	if err := c.Download(ctx, remotePath, n, e.Size+1); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return n.n == e.Size && hexSum([32]byte(h.Sum(nil))) == e.SHA256, nil
 }

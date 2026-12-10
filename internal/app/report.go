@@ -90,17 +90,20 @@ type RunReport struct {
 
 // VerifyReport is the result of hoist verify (and the check of hoist mark).
 type VerifyReport struct {
-	Target    *config.Target
-	Ref       string
-	Commit    string
-	Scope     string // all, range, paths
-	Base      *Base
-	Fast      bool
-	Checked   int
-	Result    string // match, mismatch, error
-	ExitCode  int
-	Problems  []deploy.Check
-	Extra     []deploy.Check
+	Target   *config.Target
+	Ref      string
+	Commit   string
+	Scope    string // all, range, paths
+	Base     *Base
+	Fast     bool
+	Checked  int
+	Result   string // match, mismatch, error
+	ExitCode int
+	Problems []deploy.Check
+	Extra    []deploy.Check
+	// Overlay are files that differ from the commit but hold what the
+	// marker records as uploaded uncommitted (ADR 036); they are not mismatches.
+	Overlay   []deploy.Check
 	ExtraDone bool
 	Error     string
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/ui/format"
 )
@@ -67,10 +68,11 @@ func (a *App) Verify(ctx context.Context, o VerifyOptions) error {
 	defer c.Close()
 	a.emit(Idle{})
 	a.targetCard(pl.sess, c.status())
-	if pl.rf.Since == "remote" {
-		if err := pl.readMarker(ctx, c); err != nil {
+	if err := pl.readMarker(ctx, c); err != nil {
+		if pl.rf.Since == "remote" {
 			return fail(Failure(err))
 		}
+		a.emit(Warn{Text: "could not read the deploy marker, so files uploaded uncommitted count as mismatches: " + err.Error(), Now: true})
 	}
 	if err := a.compare(ctx, c, pl, o, rep); err != nil {
 		return fail(err)
@@ -108,10 +110,18 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 		return Failure(err)
 	}
 	rep.Checked = len(checks)
+	rec := pl.marker.OverlayEntries()
 	for _, ch := range checks {
-		if ch.Status != deploy.VerifyOK {
-			rep.Problems = append(rep.Problems, ch)
+		if ch.Status == deploy.VerifyOK {
+			continue
 		}
+		if ok, err := recordedOverlay(ctx, c, rec, &ch); err != nil {
+			return Failure(err)
+		} else if ok {
+			rep.Overlay = append(rep.Overlay, ch)
+			continue
+		}
+		rep.Problems = append(rep.Problems, ch)
 	}
 	if o.Extra {
 		known := map[string]bool{}
@@ -132,7 +142,15 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 			if err != nil {
 				return Failure(err)
 			}
-			rep.Extra = append(rep.Extra, ex...)
+			for _, ch := range ex {
+				if ok, err := recordedOverlay(ctx, c, rec, &ch); err != nil {
+					return Failure(err)
+				} else if ok {
+					rep.Overlay = append(rep.Overlay, ch)
+					continue
+				}
+				rep.Extra = append(rep.Extra, ch)
+			}
 		}
 		rep.ExtraDone = true
 	}
@@ -141,6 +159,21 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 		rep.Result, rep.ExitCode = "mismatch", ExitDrift
 	}
 	return nil
+}
+
+// recordedOverlay reports whether a file that differs from the commit holds
+// what the marker records as uploaded uncommitted (ADR 036), and marks it so.
+func recordedOverlay(ctx context.Context, c remote.Client, rec map[string]meta.OverlayFile, ch *deploy.Check) (bool, error) {
+	e, ok := rec[ch.Rel]
+	if !ok || e.SHA256 == "" || ch.Status == deploy.VerifyMissing {
+		return false, nil
+	}
+	same, err := deploy.MatchesRecorded(ctx, c, ch.Remote, e)
+	if err != nil || !same {
+		return false, err
+	}
+	ch.Status, ch.RemoteSize = deploy.VerifyOverlay, e.Size
+	return true, nil
 }
 
 // verifyWants lists what the server should have for the chosen scope.
@@ -299,13 +332,17 @@ func verifyMessage(pl *planned, rep *VerifyReport, more ...Note) Message {
 	for _, ch := range rep.Extra {
 		add(warnNote("only on the server  " + ch.Rel + "  (" + format.Size(ch.RemoteSize) + ")"))
 	}
+	for _, ch := range rep.Overlay {
+		add(muted("uploaded uncommitted, recorded  " + ch.Rel))
+	}
 	if shown > 200 {
 		notes = append(notes, muted(fmt.Sprintf("and %d more (--json lists all)", shown-200)))
 	}
 	notes = append(notes, more...)
 	if rep.Result == "match" {
-		msg := fmt.Sprintf("All %d files match", rep.Checked)
-		if rep.Checked == 1 {
+		n := rep.Checked - len(rep.Overlay)
+		msg := fmt.Sprintf("All %d files match", n)
+		if n == 1 {
 			msg = "The 1 file matches"
 		}
 		if rep.Fast {
@@ -313,6 +350,9 @@ func verifyMessage(pl *planned, rep *VerifyReport, more ...Note) Message {
 		}
 		if rep.ExtraDone {
 			msg += "; no extra files on the server"
+		}
+		if k := len(rep.Overlay); k > 0 {
+			msg += fmt.Sprintf("; %d uploaded uncommitted as recorded", k)
 		}
 		return Message{Kind: MessageOK, Title: []string{msg}, Notes: notes}
 	}

@@ -293,6 +293,17 @@ func TestVerifyReportsMissingDifferentAndExtraFiles(t *testing.T) {
 	}
 }
 
+func TestVerifyRefComparesThatCommit(t *testing.T) {
+	dir := project(t, "staging")
+	fakeServer(t, atBase())
+	if out, errOut, code := run(t, dir, "verify", "--ref", "origin/main"); code != 0 {
+		t.Fatalf("the server holds origin/main: code %d\n%s\n%s", code, out, errOut)
+	}
+	if _, _, code := run(t, dir, "verify"); code != exitDrift {
+		t.Errorf("HEAD differs from the server, code %d", code)
+	}
+}
+
 func TestVerifySinceChecksDeletesAreGone(t *testing.T) {
 	dir := project(t, "staging")
 	fakeServer(t, map[string]string{"/www/index.php": "v2", "/www/old.php": "x"})

@@ -120,7 +120,7 @@ func runVerify(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return fail(usageErr(err))
 		}
-		commit = rg.Head
+		commit = rg.Base // ResolveExact names the ref Base; Head is always HEAD
 	} else if len(args) == 0 || verifyFlags.ref != "" {
 		return fail(usagef("not a git repository; pass the paths to verify"))
 	}

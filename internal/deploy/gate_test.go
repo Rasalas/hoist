@@ -176,6 +176,55 @@ func TestLiveConfirmation(t *testing.T) {
 	}
 }
 
+// Two server files that differ only in letter case must not share a backup
+// copy on a case-insensitive disk (ADR 025).
+func TestCaseCollidingBackupsRollBack(t *testing.T) {
+	f := newFixture(t, map[string]string{"one.php": "new upper", "two.php": "new lower"},
+		map[string]string{"www/Foo.php": "old upper", "www/foo.php": "old lower"})
+	upper, lower := f.up("one.php", gitdiff.Modified), f.up("two.php", gitdiff.Modified)
+	upper.Rel, upper.Remote = "Foo.php", "www/Foo.php"
+	lower.Rel, lower.Remote = "foo.php", "www/foo.php"
+	backups := Backups{Dir: t.TempDir()}
+	p, err := Prepare(context.Background(), f.srv, Spec{Kind: KindDeploy, Target: "t", RemoteRoot: "www", Temp: true, Backups: backups,
+		Uploads: []Item{upper, lower}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := p.State(upper).Saved, p.State(lower).Saved; a != "files/Foo.php" || !strings.HasPrefix(b, "case/") {
+		t.Fatalf("saved as %q and %q", a, b)
+	}
+	a, err := Authorize(p, all(p, ConfirmYes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := Execute(context.Background(), a, nil); out.State != Complete {
+		t.Fatalf("deploy: %+v", out)
+	}
+	m, err := backups.Load(p.BackupID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp, err := PlanRollback(m, backups.Path(m.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rb, err := Prepare(context.Background(), f.srv, Spec{Kind: KindRollback, Target: "t", RemoteRoot: "www", Temp: true, Backups: backups,
+		Uploads: rp.Uploads, Base: func(it Item) (Expect, error) { return rp.Expect[it.Remote], nil }}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ra, err := Authorize(rb, all(rb, ConfirmYes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := Execute(context.Background(), ra, nil); out.State != Complete {
+		t.Fatalf("rollback: %+v", out)
+	}
+	if u, l := mustGet(t, f, "www/Foo.php"), mustGet(t, f, "www/foo.php"); u != "old upper" || l != "old lower" {
+		t.Errorf("after rollback Foo.php=%q foo.php=%q", u, l)
+	}
+}
+
 func mustGet(t *testing.T, f *fixture, p string) string {
 	t.Helper()
 	s, ok := f.srv.Get(p)

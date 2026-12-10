@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,9 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strings"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
@@ -92,12 +96,13 @@ func Inspect(ctx context.Context, c remote.Client, root string, items []Item, ba
 	}
 	in := &Inspection{byRemote: map[string]int{}}
 	dirs := map[string]bool{}
+	saved := savedNames(items)
 	for i, it := range items {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		progress(i, len(items))
-		st, err := inspectOne(ctx, c, it, base, dir)
+		st, err := inspectOne(ctx, c, it, base, dir, saved[i])
 		if err != nil {
 			return nil, err
 		}
@@ -135,7 +140,7 @@ func Inspect(ctx context.Context, c remote.Client, root string, items []Item, ba
 	return in, nil
 }
 
-func inspectOne(ctx context.Context, c remote.Client, it Item, base BaseFunc, dir string) (State, error) {
+func inspectOne(ctx context.Context, c remote.Client, it Item, base BaseFunc, dir, saved string) (State, error) {
 	st := State{Item: it}
 	var err error
 	if base != nil {
@@ -154,7 +159,7 @@ func inspectOne(ctx context.Context, c remote.Client, it Item, base BaseFunc, di
 		return st, fmt.Errorf("%s is a folder on the server", it.Remote)
 	}
 	st.Exists = true
-	st.Saved = filepath.ToSlash(filepath.Join("files", filepath.FromSlash(it.Rel)))
+	st.Saved = saved
 	if st.Size, st.Sum, err = download(ctx, c, it.Remote, filepath.Join(dir, filepath.FromSlash(st.Saved))); err != nil {
 		return st, fmt.Errorf("back up %s: %w", it.Remote, err)
 	}
@@ -174,6 +179,37 @@ func inspectOne(ctx context.Context, c remote.Client, it Item, base BaseFunc, di
 	}
 	return st, nil
 }
+
+// savedNames picks where each item's server copy goes in the backup folder:
+// files/<rel>, readable, unless the path would land on the same file as an
+// earlier item on a case-insensitive disk (Foo.php and foo.php, or a file
+// and a folder that differ in case). Such an item goes to case/<sha256 of rel>;
+// the manifest records the name, so rollback finds it.
+func savedNames(items []Item) []string {
+	out := make([]string, len(items))
+	files, dirs := map[string]bool{}, map[string]bool{}
+	for i, it := range items {
+		key := foldPath(it.Rel)
+		clash := files[key] || dirs[key]
+		for d := path.Dir(key); d != "." && d != "/" && !clash; d = path.Dir(d) {
+			clash = files[d]
+		}
+		if clash {
+			sum := sha256.Sum256([]byte(it.Rel))
+			out[i] = "case/" + hex.EncodeToString(sum[:])
+			continue
+		}
+		out[i] = "files/" + strings.TrimPrefix(path.Clean("/"+it.Rel), "/")
+		files[key] = true
+		for d := path.Dir(key); d != "." && d != "/"; d = path.Dir(d) {
+			dirs[d] = true
+		}
+	}
+	return out
+}
+
+// foldPath is how a case-insensitive, normalization-insensitive disk (APFS, NTFS) sees a path.
+func foldPath(rel string) string { return strings.ToLower(norm.NFC.String(rel)) }
 
 func download(ctx context.Context, c remote.Client, remotePath, dest string) (int64, [32]byte, error) {
 	var sum [32]byte

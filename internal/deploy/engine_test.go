@@ -410,7 +410,7 @@ func TestRollbackRestoresOriginalState(t *testing.T) {
 		map[string]string{"www/a.php": "A1", "www/old.php": "O", "www/keep.php": "K", "www/.hoist/deployed.json": prev})
 	before := f.files()
 	job := f.job(f.srv, []Item{f.up("a.php", gitdiff.Modified), f.up("n/b.php", gitdiff.Added)}, []Item{del("old.php"), del("never-there.php")}, nil)
-	_, raw, _ := ReadMarker(f.srv, "www")
+	_, raw, _ := ReadMarker(context.Background(), f.srv, "www")
 	job.Manifest.HadMarker, job.Manifest.PreviousMarker = raw != nil, raw
 	if out := Execute(context.Background(), f.srv, job, nil); out.State != Complete {
 		t.Fatalf("deploy: %+v", out)
@@ -452,7 +452,7 @@ func TestRollbackRestoresOriginalState(t *testing.T) {
 	job2.BackupDir = t.TempDir()
 	job2.Inspection, _ = Inspect(context.Background(), f.srv, "www", job2.Uploads, nil, job2.BackupDir, nil)
 	Execute(context.Background(), f.srv, job2, nil)
-	_ = f.srv.Upload(strings.NewReader("hotfix"), "www/a.php", false)
+	_ = f.srv.Upload(context.Background(), strings.NewReader("hotfix"), "www/a.php", false)
 	rp, _ = PlanRollback(job2.Manifest, job2.BackupDir)
 	in, _ = Inspect(context.Background(), f.srv, "www", rp.Uploads, func(it Item) (Expect, error) { return rp.Expect[it.Remote], nil }, t.TempDir(), nil)
 	if d := in.Drifted(rp.Uploads); len(d) != 1 {
@@ -479,7 +479,7 @@ func TestBackupsAreOwnerOnly(t *testing.T) {
 	}
 	srv := remotetest.NewMem(map[string]string{"www/App/Config.php": "secret"})
 	dest := filepath.Join(dir, "files", "App", "Config.php")
-	if _, _, err := download(srv, "www/App/Config.php", dest); err != nil {
+	if _, _, err := download(context.Background(), srv, "www/App/Config.php", dest); err != nil {
 		t.Fatal(err)
 	}
 	for p, want := range map[string]fs.FileMode{b.Dir: 0o700, dir: 0o700, filepath.Dir(dest): 0o700, dest: 0o600} {
@@ -495,10 +495,10 @@ func TestBackupsAreOwnerOnly(t *testing.T) {
 
 func TestMkdirIsRecordedAndRolledBackWhileEmpty(t *testing.T) {
 	f := newFixture(t, nil, map[string]string{"www/a.php": "A", "www/file": "F"})
-	if _, err := InspectDirs(f.srv, []string{"www/file/sub"}); err == nil {
+	if _, err := InspectDirs(context.Background(), f.srv, []string{"www/file/sub"}); err == nil {
 		t.Error("a file in the way should be an error")
 	}
-	in, err := InspectDirs(f.srv, []string{"www/new/deep"})
+	in, err := InspectDirs(context.Background(), f.srv, []string{"www/new/deep"})
 	if err != nil || !reflect.DeepEqual(in.NewDirs, []string{"www/new", "www/new/deep"}) {
 		t.Fatalf("new dirs = %v, %v", in, err)
 	}
@@ -512,7 +512,7 @@ func TestMkdirIsRecordedAndRolledBackWhileEmpty(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(rp.RemoveDirs, []string{"www/new/deep", "www/new"}) {
 		t.Fatalf("rollback plan = %+v, %v", rp, err)
 	}
-	_ = f.srv.Upload(strings.NewReader("x"), "www/new/keep.txt", false)
+	_ = f.srv.Upload(context.Background(), strings.NewReader("x"), "www/new/keep.txt", false)
 	out = Execute(context.Background(), f.srv, &Job{RemoteRoot: "www", Inspection: &Inspection{}, BackupDir: t.TempDir(),
 		Manifest: &Manifest{ID: "rb", Kind: KindRollback}, RemoveDirs: rp.RemoveDirs}, nil)
 	if out.State != Complete || f.srv.Dirs["www/new/deep"] || !f.srv.Dirs["www/new"] {

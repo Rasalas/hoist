@@ -106,7 +106,7 @@ func TestLiveCommands(t *testing.T) {
 
 		// Someone edits the server: verify and push notice.
 		edit := liveClient(t, s, root)
-		if err := edit.Upload(strings.NewReader("hotfix"), edit.root+"/index.php", false); err != nil {
+		if err := edit.Upload(context.Background(), strings.NewReader("hotfix"), edit.root+"/index.php", false); err != nil {
 			t.Fatal(err)
 		}
 		out, errOut, code = run(t, dir, "verify", h)
@@ -118,7 +118,7 @@ func TestLiveCommands(t *testing.T) {
 		if !strings.Contains(out+errOut, "index.php") {
 			t.Errorf("drift report:\n%s\n%s", out, errOut)
 		}
-		if err := edit.Upload(strings.NewReader("v2"), edit.root+"/index.php", false); err != nil {
+		if err := edit.Upload(context.Background(), strings.NewReader("v2"), edit.root+"/index.php", false); err != nil {
 			t.Fatal(err)
 		}
 		out, errOut, code = run(t, dir, "push", "--yes", h)
@@ -185,7 +185,7 @@ func TestLiveEdit(t *testing.T) {
 			return &remotetest.Faults{Client: c, OnDownload: func(p string) error {
 				if strings.HasSuffix(p, "/.htaccess") {
 					if downloads++; downloads == 2 {
-						return other.Upload(strings.NewReader("Deny from all\n# theirs\n"), p, false)
+						return other.Upload(context.Background(), strings.NewReader("Deny from all\n# theirs\n"), p, false)
 					}
 				}
 				return nil
@@ -231,7 +231,7 @@ func TestLiveBackupAndRestore(t *testing.T) {
 		out, errOut, code = run(t, dir, "backup", h, "--exclude", "/cache/")
 		expect(code, 0, out, errOut)
 		other := liveClient(t, s, root)
-		if err := other.Upload(strings.NewReader("v1 changed"), root+"/index.php", false); err != nil {
+		if err := other.Upload(context.Background(), strings.NewReader("v1 changed"), root+"/index.php", false); err != nil {
 			t.Fatal(err)
 		}
 		out, errOut, code = run(t, dir, "backup", h, "--jobs", "3", "--exclude", "/cache/")
@@ -264,11 +264,11 @@ func TestLiveBackupAndRestore(t *testing.T) {
 
 		// Break the site, then restore the first snapshot without and with --delete.
 		for p, c := range map[string]string{"index.php": "broken", "sub dir/grüße ä.txt": "kaputt", "shell.php": "evil"} {
-			if err := other.Upload(strings.NewReader(c), root+"/"+p, false); err != nil {
+			if err := other.Upload(context.Background(), strings.NewReader(c), root+"/"+p, false); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if err := other.Remove(root + "/.htaccess"); err != nil {
+		if err := other.Remove(context.Background(), root + "/.htaccess"); err != nil {
 			t.Fatal(err)
 		}
 		out, errOut, code = run(t, dir, "restore", first.ID, "--yes", h)
@@ -280,7 +280,7 @@ func TestLiveBackupAndRestore(t *testing.T) {
 		}
 		out, errOut, code = run(t, dir, "restore", first.ID, "--yes", "--delete", h)
 		expect(code, 0, out, errOut)
-		if _, err := other.Stat(root + "/shell.php"); err == nil {
+		if _, err := other.Stat(context.Background(), root + "/shell.php"); err == nil {
 			t.Error("--delete should remove shell.php")
 		}
 		if got := other.get(t, "cache/x.html"); got != "cached" {
@@ -313,7 +313,7 @@ func liveClient(t *testing.T, s testservers.Server, root string) *liveConn {
 func (c *liveConn) get(t *testing.T, rel string) string {
 	t.Helper()
 	var b strings.Builder
-	if err := c.Download(c.root+"/"+rel, &b, 0); err != nil {
+	if err := c.Download(context.Background(), c.root+"/"+rel, &b, 0); err != nil {
 		t.Fatal(err)
 	}
 	return b.String()

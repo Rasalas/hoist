@@ -191,7 +191,7 @@ func listBackups(b deploy.Backups, target string) error {
 
 // rollbackOp connects the rollback plan to the server and checks it.
 func rollbackOp(ctx context.Context, s *session, c remote.Client, m *deploy.Manifest, rp deploy.RollbackPlan, progress func(done, total int)) (*op, *deploy.Marker, error) {
-	current, raw, err := deploy.ReadMarker(c, s.target.RemoteRoot)
+	current, raw, err := deploy.ReadMarker(ctx, c, s.target.RemoteRoot)
 	if err != nil {
 		return nil, nil, failure(err)
 	}
@@ -284,7 +284,7 @@ func rollbackRun(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, saved *
 	if n := len(o.identical); n > 0 {
 		f.plan.Notes = append(f.plan.Notes, view.Muted(fmt.Sprintf("%d %s already restored on the server", n, plural(n, "file is", "files are"))))
 	}
-	dirs := removableDirs(client, o.removeDirs)
+	dirs := removableDirs(ctx, client, o.removeDirs)
 	for _, d := range o.removeDirs {
 		if dirs[d] {
 			f.plan.Notes = append(f.plan.Notes, view.Muted("removes the folder "+d+" (created by "+m.ID+")"))
@@ -369,10 +369,10 @@ func orDash(s string) string {
 }
 
 // removableDirs reports which of the folders exist and are empty.
-func removableDirs(c remote.Client, dirs []string) map[string]bool {
+func removableDirs(ctx context.Context, c remote.Client, dirs []string) map[string]bool {
 	out := map[string]bool{}
 	for _, d := range dirs {
-		if es, err := c.List(d); err == nil && len(es) == 0 {
+		if es, err := c.List(ctx, d); err == nil && len(es) == 0 {
 			out[d] = true
 		}
 	}

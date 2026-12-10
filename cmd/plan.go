@@ -99,8 +99,8 @@ func (pl *planned) wantsMarker() bool {
 }
 
 // readMarker fetches .hoist/deployed.json from the server.
-func (pl *planned) readMarker(c remote.Client) error {
-	m, raw, err := deploy.ReadMarker(c, pl.sess.target.RemoteRoot)
+func (pl *planned) readMarker(ctx context.Context, c remote.Client) error {
+	m, raw, err := deploy.ReadMarker(ctx, c, pl.sess.target.RemoteRoot)
 	if err != nil {
 		return err
 	}

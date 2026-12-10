@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,16 +76,16 @@ func ParseMarker(data []byte) (*Marker, error) {
 
 // ReadMarker fetches the marker. A missing marker returns nil without error;
 // raw holds the file as stored so a rollback can put it back unchanged.
-func ReadMarker(c remote.Client, root string) (m *Marker, raw []byte, err error) {
+func ReadMarker(ctx context.Context, c remote.Client, root string) (m *Marker, raw []byte, err error) {
 	p := MarkerPath(root)
-	if _, err := c.Stat(p); err != nil {
+	if _, err := c.Stat(ctx, p); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil, nil
 		}
 		return nil, nil, fmt.Errorf("check %s: %w", p, err)
 	}
 	var buf bytes.Buffer
-	if err := c.Download(p, &buf, 1<<20); err != nil {
+	if err := c.Download(ctx, p, &buf, 1<<20); err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", p, err)
 	}
 	m, err = ParseMarker(buf.Bytes())

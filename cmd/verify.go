@@ -138,7 +138,7 @@ func runVerify(cmd *cobra.Command, args []string) error {
 	scr.stop()
 	scr.print(scr.targetCard(pl.sess, connStatus(c, conn)))
 	if planFlags.since == "remote" {
-		if err := pl.readMarker(c); err != nil {
+		if err := pl.readMarker(ctx, c); err != nil {
 			return fail(failure(err))
 		}
 	}
@@ -183,7 +183,7 @@ func runVerify(cmd *cobra.Command, args []string) error {
 		}
 		scr.spin("Looking for files only on the server")
 		for _, dir := range extraDirs(pl, args) {
-			ex, err := deploy.Extra(c, t.RemoteRoot, dir, known, skip)
+			ex, err := deploy.Extra(ctx, c, t.RemoteRoot, dir, known, skip)
 			if err != nil {
 				return fail(failure(err))
 			}

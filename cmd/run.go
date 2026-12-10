@@ -186,9 +186,9 @@ func failedCount(out deploy.Outcome) int {
 
 // mkdirOp prepares creating a folder: a backup folder whose manifest records
 // the new levels, so hoist rollback removes them while they are empty.
-func mkdirOp(s *session, c remote.Client, dir string) (*op, error) {
+func mkdirOp(ctx context.Context, s *session, c remote.Client, dir string) (*op, error) {
 	o := newOp(s, c, deploy.KindMkdir)
-	in, err := deploy.InspectDirs(c, []string{dir})
+	in, err := deploy.InspectDirs(ctx, c, []string{dir})
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +200,7 @@ func mkdirOp(s *session, c remote.Client, dir string) (*op, error) {
 		return nil, fmt.Errorf("create backup folder: %w", err)
 	}
 	o.backupID, o.backupDir, o.insp, o.mkdirs = id, bdir, in, []string{dir}
-	if _, raw, err := deploy.ReadMarker(c, s.target.RemoteRoot); err == nil || raw != nil {
+	if _, raw, err := deploy.ReadMarker(ctx, c, s.target.RemoteRoot); err == nil || raw != nil {
 		o.prevMarker = raw
 	}
 	return o, nil
@@ -208,7 +208,7 @@ func mkdirOp(s *session, c remote.Client, dir string) (*op, error) {
 
 // createFolder creates dir on the server through the deploy engine.
 func createFolder(ctx context.Context, s *session, c remote.Client, dir string) (string, error) {
-	o, err := mkdirOp(s, c, dir)
+	o, err := mkdirOp(ctx, s, c, dir)
 	if err != nil {
 		return "", err
 	}

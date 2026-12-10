@@ -36,10 +36,10 @@ func newLive(t *testing.T, s testservers.Server, local, server map[string]string
 	writeFiles(t, l.local, local)
 	for rel, content := range server {
 		p := remote.Join(l.root, rel)
-		if err := l.c.MkdirAll(filepathDir(p)); err != nil {
+		if err := l.c.MkdirAll(context.Background(), filepathDir(p)); err != nil {
 			t.Fatal(err)
 		}
-		if err := l.c.Upload(strings.NewReader(content), p, false); err != nil {
+		if err := l.c.Upload(context.Background(), strings.NewReader(content), p, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -67,7 +67,7 @@ func (l *live) job(c remote.Client, ups, dels []Item, base BaseFunc) *Job {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	_, raw, err := ReadMarker(c, l.root)
+	_, raw, err := ReadMarker(context.Background(), c, l.root)
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -80,12 +80,12 @@ func (l *live) job(c remote.Client, ups, dels []Item, base BaseFunc) *Job {
 func (l *live) files() map[string]string {
 	l.t.Helper()
 	out := map[string]string{}
-	err := remote.Walk(l.c, l.root, func(e remote.Entry) error {
+	err := remote.Walk(context.Background(), l.c, l.root, func(e remote.Entry) error {
 		if e.IsDir {
 			return nil
 		}
 		var buf bytes.Buffer
-		if err := l.c.Download(e.Path, &buf, 0); err != nil {
+		if err := l.c.Download(context.Background(), e.Path, &buf, 0); err != nil {
 			return err
 		}
 		out[strings.TrimPrefix(e.Path, l.root+"/")] = buf.String()
@@ -98,7 +98,7 @@ func (l *live) files() map[string]string {
 }
 
 func (l *live) dirExists(rel string) bool {
-	_, err := l.c.List(remote.Join(l.root, rel))
+	_, err := l.c.List(context.Background(), remote.Join(l.root, rel))
 	return err == nil
 }
 
@@ -186,7 +186,7 @@ func TestLiveDeployVerifyRollback(t *testing.T) {
 				t.Errorf("temp file left: %s", p)
 			}
 		}
-		m, _, err := ReadMarker(l.c, l.root)
+		m, _, err := ReadMarker(context.Background(), l.c, l.root)
 		if err != nil || m == nil || m.Commit != sha1 {
 			t.Fatalf("marker = %+v, %v", m, err)
 		}
@@ -216,7 +216,7 @@ func TestLiveDeployVerifyRollback(t *testing.T) {
 		for _, w := range wants {
 			known[w.Remote] = true
 		}
-		extra, err := Extra(l.c, l.root, l.root, known, func(string, bool) bool { return false })
+		extra, err := Extra(context.Background(), l.c, l.root, l.root, known, func(string, bool) bool { return false })
 		if err != nil || len(extra) != 1 || extra[0].Rel != "keep.txt" {
 			t.Errorf("extra = %+v, %v", extra, err)
 		}

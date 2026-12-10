@@ -82,7 +82,7 @@ func runClean(cmd *cobra.Command, args []string) error {
 	}
 	defer c.Close()
 	scr.spin("Looking for leftover temp files")
-	found, err := deploy.FindLeftovers(c, t.RemoteRoot, dir, skip)
+	found, err := deploy.FindLeftovers(ctx, c, t.RemoteRoot, dir, skip)
 	scr.stop()
 	scr.print(scr.targetCard(s, connStatus(c, conn)))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -139,7 +139,7 @@ func runClean(cmd *cobra.Command, args []string) error {
 	}
 	var bad []view.Part
 	for _, e := range found {
-		if err := c.Remove(e.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := c.Remove(ctx, e.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			bad = append(bad, view.Bad(term.T, fmt.Sprintf("%s: %v", e.Path, err)))
 		}
 	}

@@ -79,7 +79,7 @@ func Scan(ctx context.Context, c remote.Client, root string, paths []string, ski
 		if ctx.Err() != nil {
 			return
 		}
-		ents, err := c.List(dir)
+		ents, err := c.List(ctx, dir)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("list %s: %w", dir, err))
 			return
@@ -104,7 +104,7 @@ func Scan(ctx context.Context, c remote.Client, root string, paths []string, ski
 	}
 	for _, p := range paths {
 		rp := remote.Join(root, p)
-		e, err := c.Stat(rp)
+		e, err := c.Stat(ctx, rp)
 		switch {
 		case err != nil:
 			errs = append(errs, fmt.Errorf("%s: %w", p, err))
@@ -167,7 +167,7 @@ func Take(ctx context.Context, c remote.Client, dir string, m *Manifest, files [
 			}
 			workers <- w
 			for e := range jobs {
-				results <- fetch(cl, e, dir, opt)
+				results <- fetch(context.WithoutCancel(ctx), cl, e, dir, opt) // a started copy finishes
 			}
 		}(w)
 	}
@@ -212,7 +212,7 @@ func Take(ctx context.Context, c remote.Client, dir string, m *Manifest, files [
 	return Save(dir, m)
 }
 
-func fetch(c remote.Client, e Entry, dir string, opt Options) fetched {
+func fetch(ctx context.Context, c remote.Client, e Entry, dir string, opt Options) fetched {
 	f := File{Path: e.Rel, Size: e.Size}
 	if !e.ModTime.IsZero() {
 		f.ModTime = e.ModTime.UTC()
@@ -232,7 +232,7 @@ func fetch(c remote.Client, e Entry, dir string, opt Options) fetched {
 			}
 		}
 	}
-	size, sum, err := download(c, e.Path, dst)
+	size, sum, err := download(ctx, c, e.Path, dst)
 	if err != nil {
 		return fetched{f: f, err: fmt.Errorf("%s: %w", e.Rel, err)}
 	}
@@ -240,7 +240,7 @@ func fetch(c remote.Client, e Entry, dir string, opt Options) fetched {
 	return fetched{f: f}
 }
 
-func download(c remote.Client, remotePath, dst string) (int64, string, error) {
+func download(ctx context.Context, c remote.Client, remotePath, dst string) (int64, string, error) {
 	tmp := dst + ".part"
 	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -248,7 +248,7 @@ func download(c remote.Client, remotePath, dst string) (int64, string, error) {
 	}
 	h := sha256.New()
 	cw := &counter{h: h, w: out}
-	err = c.Download(remotePath, cw, 0)
+	err = c.Download(ctx, remotePath, cw, 0)
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}

@@ -13,82 +13,114 @@ import (
 	"github.com/pkg/sftp"
 )
 
-// Redial opens a fresh session with the credentials of the first one.
-type Redial func(ctx context.Context) (Client, error)
+// Dialer opens a fresh, logged-in session to the same endpoint.
+type Dialer interface {
+	Dial(ctx context.Context) (Client, error)
+}
+
+// DialFunc adapts a function to Dialer.
+type DialFunc func(ctx context.Context) (Client, error)
+
+// Dial calls f.
+func (f DialFunc) Dial(ctx context.Context) (Client, error) { return f(ctx) }
 
 // Reconnecting wraps c so that read-only calls (List, Stat, Download) redial once
 // when the server dropped an idle session. Writes are never retried.
-func Reconnecting(c Client, redial Redial) Client {
-	return &reconnecting{Client: c, redial: redial}
+func Reconnecting(c Client, d Dialer) Client {
+	return &reconnecting{c: c, d: d}
 }
 
+// reconnecting forwards every call to the current session; mu guards the swap.
 type reconnecting struct {
-	Client
-	mu     sync.Mutex
-	redial Redial
+	mu sync.Mutex
+	c  Client
+	d  Dialer
 }
 
 func (r *reconnecting) current() Client {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.Client
+	return r.c
 }
 
-func (r *reconnecting) reconnect(stale Client) (Client, error) {
+func (r *reconnecting) reconnect(ctx context.Context, stale Client) (Client, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.Client != stale { // another call already reconnected
-		return r.Client, nil
+	if r.c != stale { // another call already reconnected
+		return r.c, nil
 	}
 	_ = stale.Close()
-	nc, err := r.redial(context.Background())
+	nc, err := r.d.Dial(ctx)
 	if err != nil {
 		return nil, err
 	}
-	r.Client = nc
+	r.c = nc
 	return nc, nil
 }
 
-func (r *reconnecting) List(dir string) ([]Entry, error) {
+func (r *reconnecting) List(ctx context.Context, dir string) ([]Entry, error) {
 	c := r.current()
-	es, err := c.List(dir)
-	if err == nil || !IsConnLost(err) {
+	es, err := c.List(ctx, dir)
+	if err == nil || !IsConnLost(err) || ctx.Err() != nil {
 		return es, err
 	}
-	if c, err = r.reconnect(c); err != nil {
+	if c, err = r.reconnect(ctx, c); err != nil {
 		return nil, err
 	}
-	return c.List(dir)
+	return c.List(ctx, dir)
 }
 
-func (r *reconnecting) Stat(p string) (Entry, error) {
+func (r *reconnecting) Stat(ctx context.Context, p string) (Entry, error) {
 	c := r.current()
-	e, err := c.Stat(p)
-	if err == nil || !IsConnLost(err) {
+	e, err := c.Stat(ctx, p)
+	if err == nil || !IsConnLost(err) || ctx.Err() != nil {
 		return e, err
 	}
-	if c, err = r.reconnect(c); err != nil {
+	if c, err = r.reconnect(ctx, c); err != nil {
 		return Entry{}, err
 	}
-	return c.Stat(p)
+	return c.Stat(ctx, p)
 }
 
-func (r *reconnecting) Download(p string, w io.Writer, limit int64) error {
+func (r *reconnecting) Download(ctx context.Context, p string, w io.Writer, limit int64) error {
 	c := r.current()
 	cw := &countingWriter{w: w}
-	err := c.Download(p, cw, limit)
-	if err == nil || !IsConnLost(err) || cw.n > 0 {
+	err := c.Download(ctx, p, cw, limit)
+	if err == nil || !IsConnLost(err) || cw.n > 0 || ctx.Err() != nil {
 		return err
 	}
-	if c, err = r.reconnect(c); err != nil {
+	if c, err = r.reconnect(ctx, c); err != nil {
 		return err
 	}
-	return c.Download(p, w, limit)
+	return c.Download(ctx, p, w, limit)
+}
+
+func (r *reconnecting) MkdirAll(ctx context.Context, dir string) error {
+	return r.current().MkdirAll(ctx, dir)
+}
+
+func (r *reconnecting) Upload(ctx context.Context, rd io.Reader, p string, temp bool) error {
+	return r.current().Upload(ctx, rd, p, temp)
+}
+
+func (r *reconnecting) Remove(ctx context.Context, p string) error {
+	return r.current().Remove(ctx, p)
+}
+
+func (r *reconnecting) Rename(ctx context.Context, from, to string) error {
+	return r.current().Rename(ctx, from, to)
+}
+
+func (r *reconnecting) RemoveDir(ctx context.Context, dir string) error {
+	return r.current().RemoveDir(ctx, dir)
 }
 
 func (r *reconnecting) Security() string { return r.current().Security() }
 func (r *reconnecting) Plaintext() bool  { return r.current().Plaintext() }
 func (r *reconnecting) Close() error     { return r.current().Close() }
+
+// Home is the login directory of the current session.
+func (r *reconnecting) Home() string { return Home(r.current()) }
 
 type countingWriter struct {
 	w io.Writer
@@ -123,6 +155,3 @@ func IsConnLost(err error) bool {
 	}
 	return false
 }
-
-// Home is the login directory of the wrapped client.
-func (r *reconnecting) Home() string { return Home(r.Client) }

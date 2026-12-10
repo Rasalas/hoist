@@ -4,6 +4,7 @@ package remotetest
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -77,7 +78,10 @@ func (m *Mem) touch(p string) {
 
 func (m *Mem) dirExists(d string) bool { return d == "." || d == "/" || m.Dirs[d] }
 
-func (m *Mem) List(dir string) ([]remote.Entry, error) {
+func (m *Mem) List(ctx context.Context, dir string) ([]remote.Entry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	dir = clean(dir)
@@ -100,7 +104,10 @@ func (m *Mem) List(dir string) ([]remote.Entry, error) {
 	return out, nil
 }
 
-func (m *Mem) Stat(p string) (remote.Entry, error) {
+func (m *Mem) Stat(ctx context.Context, p string) (remote.Entry, error) {
+	if err := ctx.Err(); err != nil {
+		return remote.Entry{}, err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p = clean(p)
@@ -113,7 +120,10 @@ func (m *Mem) Stat(p string) (remote.Entry, error) {
 	return remote.Entry{}, &fs.PathError{Op: "stat", Path: p, Err: fs.ErrNotExist}
 }
 
-func (m *Mem) MkdirAll(dir string) error {
+func (m *Mem) MkdirAll(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for d := clean(dir); d != "." && d != "/"; d = path.Dir(d) {
@@ -125,7 +135,10 @@ func (m *Mem) MkdirAll(dir string) error {
 	return nil
 }
 
-func (m *Mem) Upload(r io.Reader, p string, temp bool) error {
+func (m *Mem) Upload(ctx context.Context, r io.Reader, p string, temp bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return err
@@ -141,7 +154,10 @@ func (m *Mem) Upload(r io.Reader, p string, temp bool) error {
 	return nil
 }
 
-func (m *Mem) Download(p string, w io.Writer, limit int64) error {
+func (m *Mem) Download(ctx context.Context, p string, w io.Writer, limit int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	b, ok := m.Files[clean(p)]
 	m.mu.Unlock()
@@ -155,7 +171,10 @@ func (m *Mem) Download(p string, w io.Writer, limit int64) error {
 	return err
 }
 
-func (m *Mem) Remove(p string) error {
+func (m *Mem) Remove(ctx context.Context, p string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p = clean(p)
@@ -167,7 +186,10 @@ func (m *Mem) Remove(p string) error {
 	return nil
 }
 
-func (m *Mem) Rename(from, to string) error {
+func (m *Mem) Rename(ctx context.Context, from, to string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	from, to = clean(from), clean(to)
@@ -185,7 +207,10 @@ func (m *Mem) Rename(from, to string) error {
 	return nil
 }
 
-func (m *Mem) RemoveDir(dir string) error {
+func (m *Mem) RemoveDir(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	dir = clean(dir)
@@ -234,41 +259,41 @@ func FailOn(suffix string) func(string) error {
 	}
 }
 
-func (f *Faults) Upload(r io.Reader, p string, temp bool) error {
+func (f *Faults) Upload(ctx context.Context, r io.Reader, p string, temp bool) error {
 	f.Calls = append(f.Calls, "upload "+p)
 	if f.OnUpload != nil {
 		if err := f.OnUpload(p); err != nil {
 			return err
 		}
 	}
-	return f.Client.Upload(r, p, temp)
+	return f.Client.Upload(ctx, r, p, temp)
 }
 
-func (f *Faults) Rename(from, to string) error {
+func (f *Faults) Rename(ctx context.Context, from, to string) error {
 	f.Calls = append(f.Calls, "rename "+from+" "+to)
 	if f.OnRename != nil {
 		if err := f.OnRename(from, to); err != nil {
 			return err
 		}
 	}
-	return f.Client.Rename(from, to)
+	return f.Client.Rename(ctx, from, to)
 }
 
-func (f *Faults) Remove(p string) error {
+func (f *Faults) Remove(ctx context.Context, p string) error {
 	f.Calls = append(f.Calls, "remove "+p)
 	if f.OnRemove != nil {
 		if err := f.OnRemove(p); err != nil {
 			return err
 		}
 	}
-	return f.Client.Remove(p)
+	return f.Client.Remove(ctx, p)
 }
 
-func (f *Faults) Download(p string, w io.Writer, limit int64) error {
+func (f *Faults) Download(ctx context.Context, p string, w io.Writer, limit int64) error {
 	if f.OnDownload != nil {
 		if err := f.OnDownload(p); err != nil {
 			return err
 		}
 	}
-	return f.Client.Download(p, w, limit)
+	return f.Client.Download(ctx, p, w, limit)
 }

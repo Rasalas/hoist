@@ -145,7 +145,10 @@ func (c *sftpClient) Home() string {
 }
 func (c *sftpClient) Plaintext() bool { return false }
 
-func (c *sftpClient) List(dir string) ([]Entry, error) {
+func (c *sftpClient) List(ctx context.Context, dir string) ([]Entry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if dir == "" {
@@ -176,7 +179,10 @@ func (c *sftpClient) List(dir string) ([]Entry, error) {
 	return out, nil
 }
 
-func (c *sftpClient) Stat(p string) (Entry, error) {
+func (c *sftpClient) Stat(ctx context.Context, p string) (Entry, error) {
+	if err := ctx.Err(); err != nil {
+		return Entry{}, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	fi, err := c.sftp.Stat(p)
@@ -189,7 +195,10 @@ func (c *sftpClient) Stat(p string) (Entry, error) {
 	return Entry{Name: path.Base(p), Path: p, Size: fi.Size(), ModTime: fi.ModTime(), IsDir: fi.IsDir(), Mode: fi.Mode()}, nil
 }
 
-func (c *sftpClient) MkdirAll(dir string) error {
+func (c *sftpClient) MkdirAll(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if dir == "" || dir == "." || dir == "/" {
@@ -198,7 +207,10 @@ func (c *sftpClient) MkdirAll(dir string) error {
 	return c.sftp.MkdirAll(dir)
 }
 
-func (c *sftpClient) Upload(r io.Reader, remotePath string, temp bool) error {
+func (c *sftpClient) Upload(ctx context.Context, r io.Reader, remotePath string, temp bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	target := remotePath
@@ -225,7 +237,10 @@ func (c *sftpClient) Upload(r io.Reader, remotePath string, temp bool) error {
 	return c.rename(target, remotePath)
 }
 
-func (c *sftpClient) Rename(from, to string) error {
+func (c *sftpClient) Rename(ctx context.Context, from, to string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.rename(from, to)
@@ -242,13 +257,19 @@ func (c *sftpClient) rename(from, to string) error {
 	return replace(c.sftp.Rename, c.sftp.Remove, from, to)
 }
 
-func (c *sftpClient) RemoveDir(dir string) error {
+func (c *sftpClient) RemoveDir(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.sftp.RemoveDirectory(dir)
 }
 
-func (c *sftpClient) Download(remotePath string, w io.Writer, limit int64) error {
+func (c *sftpClient) Download(ctx context.Context, remotePath string, w io.Writer, limit int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	f, err := c.sftp.Open(remotePath)
@@ -267,7 +288,10 @@ func (c *sftpClient) Download(remotePath string, w io.Writer, limit int64) error
 	return err
 }
 
-func (c *sftpClient) Remove(remotePath string) error {
+func (c *sftpClient) Remove(ctx context.Context, remotePath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.sftp.Remove(remotePath)

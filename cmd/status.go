@@ -94,7 +94,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 
 // withClient connects with a spinner, runs fn and disconnects. It returns
 // the login and transport for the target card.
-func (s *screen) withClient(t *config.Target, trust bool, fn func(remote.Client) error) ([]view.Part, error) {
+func (s *screen) withClient(t *config.Target, trust bool, fn func(context.Context, remote.Client) error) ([]view.Part, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	defer s.stop()
@@ -104,7 +104,7 @@ func (s *screen) withClient(t *config.Target, trust bool, fn func(remote.Client)
 	}
 	defer c.Close()
 	s.spin("Reading the deploy marker")
-	return connStatus(c, conn), fn(c)
+	return connStatus(c, conn), fn(ctx, c)
 }
 
 func printPorcelain(p deploy.Plan) {

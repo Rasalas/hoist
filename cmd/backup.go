@@ -245,7 +245,7 @@ func (b *backupRun) dialer() func(ctx context.Context) (remote.Client, error) {
 func (b *backupRun) run(ctx context.Context, c remote.Client, report func(listing bool, p snapshot.Progress)) error {
 	start := time.Now()
 	t := b.sess.target
-	_, marker, err := deploy.ReadMarker(c, t.RemoteRoot)
+	_, marker, err := deploy.ReadMarker(ctx, c, t.RemoteRoot)
 	if err != nil && marker == nil {
 		return err
 	}

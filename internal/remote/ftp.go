@@ -198,7 +198,10 @@ func (c *ftpClient) Security() string { return c.security }
 func (c *ftpClient) Home() string    { return c.home }
 func (c *ftpClient) Plaintext() bool { return c.plaintext }
 
-func (c *ftpClient) List(dir string) ([]Entry, error) {
+func (c *ftpClient) List(ctx context.Context, dir string) ([]Entry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if dir == "" {
@@ -257,7 +260,10 @@ func (c *ftpClient) listDir(dir string) ([]Entry, error) {
 	return items, err
 }
 
-func (c *ftpClient) Stat(p string) (Entry, error) {
+func (c *ftpClient) Stat(ctx context.Context, p string) (Entry, error) {
+	if err := ctx.Err(); err != nil {
+		return Entry{}, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, err := c.conn.GetEntry(p)
@@ -284,7 +290,10 @@ func (c *ftpClient) Stat(p string) (Entry, error) {
 	return Entry{}, err
 }
 
-func (c *ftpClient) MkdirAll(dir string) error {
+func (c *ftpClient) MkdirAll(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	dir = path.Clean(dir)
@@ -308,7 +317,10 @@ func (c *ftpClient) MkdirAll(dir string) error {
 	return nil
 }
 
-func (c *ftpClient) Upload(r io.Reader, remotePath string, temp bool) error {
+func (c *ftpClient) Upload(ctx context.Context, r io.Reader, remotePath string, temp bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !temp {
@@ -322,7 +334,10 @@ func (c *ftpClient) Upload(r io.Reader, remotePath string, temp bool) error {
 	return replace(c.conn.Rename, c.conn.Delete, tmp, remotePath)
 }
 
-func (c *ftpClient) Download(remotePath string, w io.Writer, limit int64) error {
+func (c *ftpClient) Download(ctx context.Context, remotePath string, w io.Writer, limit int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	resp, err := c.conn.Retr(remotePath)
@@ -345,7 +360,10 @@ func (c *ftpClient) Download(remotePath string, w io.Writer, limit int64) error 
 	return resp.Close()
 }
 
-func (c *ftpClient) Remove(remotePath string) error {
+func (c *ftpClient) Remove(ctx context.Context, remotePath string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	err := c.conn.Delete(remotePath)
@@ -382,13 +400,19 @@ func missingFile(msg string) bool {
 	return strings.Contains(m, "no such file") || strings.Contains(m, "not found") || strings.Contains(m, "does not exist")
 }
 
-func (c *ftpClient) Rename(from, to string) error {
+func (c *ftpClient) Rename(ctx context.Context, from, to string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return replace(c.conn.Rename, c.conn.Delete, from, to)
 }
 
-func (c *ftpClient) RemoveDir(dir string) error {
+func (c *ftpClient) RemoveDir(ctx context.Context, dir string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.made, path.Clean(dir))

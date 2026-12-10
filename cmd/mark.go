@@ -109,7 +109,7 @@ func runMark(cmd *cobra.Command, args []string) error {
 	}
 	defer c.Close()
 	scr.spin("Reading the deploy marker")
-	current, raw, err := deploy.ReadMarker(c, t.RemoteRoot)
+	current, raw, err := deploy.ReadMarker(ctx, c, t.RemoteRoot)
 	scr.stop()
 	rep.MarkerChecked, rep.Marker = err == nil, current
 	scr.print(scr.targetCard(s, append(connStatus(c, conn), markerPart(current, err == nil)...)))

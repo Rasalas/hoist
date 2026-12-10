@@ -1,6 +1,7 @@
 package remote_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -11,7 +12,7 @@ import (
 func TestWalk(t *testing.T) {
 	m := remotetest.NewMem(map[string]string{"www/a.php": "a", "www/x/b.php": "b", "www/x/y/c.php": "c", "other/d": "d"})
 	var got []string
-	err := remote.Walk(m, "www", func(e remote.Entry) error {
+	err := remote.Walk(context.Background(), m, "www", func(e remote.Entry) error {
 		got = append(got, e.Path)
 		if e.Path == "www/x/y" {
 			return remote.ErrSkipDir

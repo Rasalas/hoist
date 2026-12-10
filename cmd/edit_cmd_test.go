@@ -166,7 +166,7 @@ func TestEditStopsWhenTheServerChangedMeanwhile(t *testing.T) {
 	f := &remotetest.Faults{Client: mem, OnDownload: func(p string) error {
 		if p == "/www/.htaccess" {
 			if downloads++; downloads == 2 {
-				_ = mem.Upload(strings.NewReader("Deny from all\n# someone else\n"), p, false)
+				_ = mem.Upload(context.Background(), strings.NewReader("Deny from all\n# someone else\n"), p, false)
 			}
 		}
 		return nil

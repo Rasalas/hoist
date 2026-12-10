@@ -185,11 +185,11 @@ func initInteractive(cwd, dest string) error {
 	scr.stop()
 	scr.print(scr.targetCard(sess, connStatus(client, conn)))
 	start := "/"
-	if _, err := client.List("/"); err != nil {
+	if _, err := client.List(ctx, "/"); err != nil {
 		start = remote.Home(client)
 	}
 	t.RemoteRoot = ""
-	in := pickerInput(sess, client, tui.PickDir, start)
+	in := pickerInput(ctx, sess, client, tui.PickDir, start)
 	in.Title = "Choose the remote folder that matches this project"
 	root, err := tui.RunPicker(in, term.Width, term.Height())
 	if err != nil {

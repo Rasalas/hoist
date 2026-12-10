@@ -56,7 +56,7 @@ func Verify(ctx context.Context, c remote.Client, wants []Want, fast bool, progr
 		dir := path.Dir(p)
 		ents, ok := listings[dir]
 		if !ok {
-			list, err := c.List(dir)
+			list, err := c.List(ctx, dir)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return remote.Entry{}, false, err
 			}
@@ -93,7 +93,7 @@ func Verify(ctx context.Context, c remote.Client, wants []Want, fast bool, progr
 		case fast:
 			ch.SizeOnly = true
 		default:
-			same, err := sameContent(c, w)
+			same, err := sameContent(ctx, c, w)
 			if err != nil {
 				return out, err
 			}
@@ -107,13 +107,13 @@ func Verify(ctx context.Context, c remote.Client, wants []Want, fast bool, progr
 	return out, nil
 }
 
-func sameContent(c remote.Client, w Want) (bool, error) {
+func sameContent(ctx context.Context, c remote.Client, w Want) (bool, error) {
 	want, err := w.Content()
 	if err != nil {
 		return false, err
 	}
 	h := sha256.New()
-	if err := c.Download(w.Remote, h, w.Size+1); err != nil {
+	if err := c.Download(ctx, w.Remote, h, w.Size+1); err != nil {
 		return false, err
 	}
 	sum := sha256.Sum256(want)
@@ -122,9 +122,9 @@ func sameContent(c remote.Client, w Want) (bool, error) {
 
 // Extra walks dir below root and returns server files that are neither
 // wanted nor skipped. skip gets paths relative to root.
-func Extra(c remote.Client, root, dir string, known map[string]bool, skip func(rel string, isDir bool) bool) ([]Check, error) {
+func Extra(ctx context.Context, c remote.Client, root, dir string, known map[string]bool, skip func(rel string, isDir bool) bool) ([]Check, error) {
 	var out []Check
-	err := remote.Walk(c, dir, func(e remote.Entry) error {
+	err := remote.Walk(ctx, c, dir, func(e remote.Entry) error {
 		rel := strings.TrimPrefix(strings.TrimPrefix(e.Path, strings.TrimSuffix(root, "/")), "/")
 		if rel == config.Dir || remote.IsLeftover(e.Name) {
 			if e.IsDir {
@@ -149,9 +149,9 @@ func Extra(c remote.Client, root, dir string, known map[string]bool, skip func(r
 
 // FindLeftovers walks dir and returns temp and .bak files of interrupted
 // runs. skip gets paths relative to root; .hoist/ is always searched.
-func FindLeftovers(c remote.Client, root, dir string, skip func(rel string, isDir bool) bool) ([]remote.Entry, error) {
+func FindLeftovers(ctx context.Context, c remote.Client, root, dir string, skip func(rel string, isDir bool) bool) ([]remote.Entry, error) {
 	var out []remote.Entry
-	err := remote.Walk(c, dir, func(e remote.Entry) error {
+	err := remote.Walk(ctx, c, dir, func(e remote.Entry) error {
 		rel := strings.TrimPrefix(strings.TrimPrefix(e.Path, strings.TrimSuffix(root, "/")), "/")
 		if e.IsDir {
 			if rel != config.Dir && skip(rel, true) {

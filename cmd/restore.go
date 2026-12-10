@@ -253,7 +253,7 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, pro
 			}
 		}
 	}
-	cur, raw, err := deploy.ReadMarker(c, t.RemoteRoot)
+	cur, raw, err := deploy.ReadMarker(ctx, c, t.RemoteRoot)
 	if err != nil && raw == nil {
 		return err
 	}

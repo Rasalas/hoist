@@ -131,11 +131,11 @@ func runEdit(cmd *cobra.Command, args []string) error {
 	if len(args) == 1 {
 		target = args[0]
 	} else {
-		if target, err = pickRemote(s, client, pickFile); err != nil {
+		if target, err = pickRemote(ctx, s, client, pickFile); err != nil {
 			return err
 		}
 	}
-	e, err := openEdit(s, client, target, limit)
+	e, err := openEdit(ctx, s, client, target, limit)
 	if err != nil {
 		return err
 	}
@@ -148,7 +148,7 @@ func runEdit(cmd *cobra.Command, args []string) error {
 }
 
 // openEdit checks the remote file and downloads it into a private temp folder.
-func openEdit(s *session, c remote.Client, arg string, limit int64) (*editSession, error) {
+func openEdit(ctx context.Context, s *session, c remote.Client, arg string, limit int64) (*editSession, error) {
 	t := s.target
 	p := path.Clean(remoteDir(t.RemoteRoot, []string{arg}))
 	for _, seg := range strings.Split(p, "/") {
@@ -156,7 +156,7 @@ func openEdit(s *session, c remote.Client, arg string, limit int64) (*editSessio
 			return nil, usagef("%s is below .hoist/, where hoist keeps its deploy marker; hoist edit leaves it alone", p)
 		}
 	}
-	ent, err := c.Stat(p)
+	ent, err := c.Stat(ctx, p)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, usagef("%s does not exist on the server; hoist edit only changes existing files and cannot create new ones", p)
@@ -168,7 +168,7 @@ func openEdit(s *session, c remote.Client, arg string, limit int64) (*editSessio
 		return nil, usagef("%s is %s, above the --max-size limit of %s", p, format.Size(ent.Size), format.Size(limit))
 	}
 	var buf bytes.Buffer
-	if err := c.Download(p, &buf, limit+1); err != nil {
+	if err := c.Download(ctx, p, &buf, limit+1); err != nil {
 		return nil, failure(fmt.Errorf("download %s: %w", p, err))
 	}
 	data := buf.Bytes()
@@ -255,7 +255,7 @@ func (e *editSession) prepareOp(ctx context.Context) (*op, error) {
 		return nil, err
 	}
 	// Only the raw marker matters here (rollback compares it), so a damaged one does not block.
-	_, raw, err := deploy.ReadMarker(e.client, e.sess.target.RemoteRoot)
+	_, raw, err := deploy.ReadMarker(ctx, e.client, e.sess.target.RemoteRoot)
 	if err != nil && raw == nil {
 		return nil, err
 	}
@@ -428,7 +428,7 @@ func browseEdit(s *session, c remote.Client) func(string) (string, error) {
 			}
 			return "", err
 		}
-		e, err := openEdit(s, c, p, limit)
+		e, err := openEdit(ctx, s, c, p, limit)
 		if err != nil {
 			return pause(err)
 		}

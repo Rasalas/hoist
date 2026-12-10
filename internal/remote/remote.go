@@ -31,20 +31,20 @@ type Entry struct {
 
 // Client is a connected session. Implementations are not safe for concurrent use.
 type Client interface {
-	List(dir string) ([]Entry, error)
+	List(ctx context.Context, dir string) ([]Entry, error)
 	// Stat describes one file; a missing file yields an error matching fs.ErrNotExist.
-	Stat(p string) (Entry, error)
-	MkdirAll(dir string) error
+	Stat(ctx context.Context, p string) (Entry, error)
+	MkdirAll(ctx context.Context, dir string) error
 	// Upload writes r to remotePath. With temp set it writes a temporary file
 	// next to it and renames it into place.
-	Upload(r io.Reader, remotePath string, temp bool) error
+	Upload(ctx context.Context, r io.Reader, remotePath string, temp bool) error
 	// Download copies up to limit bytes (0 = all) of remotePath to w.
-	Download(remotePath string, w io.Writer, limit int64) error
-	Remove(remotePath string) error
+	Download(ctx context.Context, remotePath string, w io.Writer, limit int64) error
+	Remove(ctx context.Context, remotePath string) error
 	// Rename moves from to to, replacing an existing file at to.
-	Rename(from, to string) error
+	Rename(ctx context.Context, from, to string) error
 	// RemoveDir removes an empty directory.
-	RemoveDir(dir string) error
+	RemoveDir(ctx context.Context, dir string) error
 	Close() error
 	// Security describes the transport, e.g. "SFTP" or "FTP over TLS (verified)".
 	Security() string
@@ -154,8 +154,8 @@ func IsLeftover(name string) bool { return leftoverRE.MatchString(name) }
 
 // Walk calls fn for every entry below dir, depth first. Symlinked
 // directories are reported but not entered.
-func Walk(c Client, dir string, fn func(Entry) error) error {
-	entries, err := c.List(dir)
+func Walk(ctx context.Context, c Client, dir string, fn func(Entry) error) error {
+	entries, err := c.List(ctx, dir)
 	if err != nil {
 		return fmt.Errorf("list %s: %w", dir, err)
 	}
@@ -167,7 +167,7 @@ func Walk(c Client, dir string, fn func(Entry) error) error {
 			return err
 		}
 		if e.IsDir && !e.IsLink {
-			if err := Walk(c, e.Path, fn); err != nil {
+			if err := Walk(ctx, c, e.Path, fn); err != nil {
 				return err
 			}
 		}

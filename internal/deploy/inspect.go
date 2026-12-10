@@ -96,7 +96,7 @@ func Inspect(ctx context.Context, c remote.Client, root string, items []Item, ba
 			return nil, err
 		}
 		progress(i, len(items))
-		st, err := inspectOne(c, it, base, dir)
+		st, err := inspectOne(ctx, c, it, base, dir)
 		if err != nil {
 			return nil, err
 		}
@@ -117,7 +117,7 @@ func Inspect(ctx context.Context, c remote.Client, root string, items []Item, ba
 	}
 	sort.Strings(sorted) // parents before children
 	for _, d := range sorted {
-		entries, err := c.List(d)
+		entries, err := c.List(ctx, d)
 		if errors.Is(err, fs.ErrNotExist) {
 			in.NewDirs = append(in.NewDirs, d)
 			continue
@@ -134,7 +134,7 @@ func Inspect(ctx context.Context, c remote.Client, root string, items []Item, ba
 	return in, nil
 }
 
-func inspectOne(c remote.Client, it Item, base BaseFunc, dir string) (State, error) {
+func inspectOne(ctx context.Context, c remote.Client, it Item, base BaseFunc, dir string) (State, error) {
 	st := State{Item: it}
 	var err error
 	if base != nil {
@@ -142,7 +142,7 @@ func inspectOne(c remote.Client, it Item, base BaseFunc, dir string) (State, err
 			return st, fmt.Errorf("%s: base: %w", it.Rel, err)
 		}
 	}
-	e, err := c.Stat(it.Remote)
+	e, err := c.Stat(ctx, it.Remote)
 	if errors.Is(err, fs.ErrNotExist) {
 		return st, nil
 	}
@@ -154,7 +154,7 @@ func inspectOne(c remote.Client, it Item, base BaseFunc, dir string) (State, err
 	}
 	st.Exists = true
 	st.Saved = filepath.ToSlash(filepath.Join("files", filepath.FromSlash(it.Rel)))
-	if st.Size, st.Sum, err = download(c, it.Remote, filepath.Join(dir, filepath.FromSlash(st.Saved))); err != nil {
+	if st.Size, st.Sum, err = download(ctx, c, it.Remote, filepath.Join(dir, filepath.FromSlash(st.Saved))); err != nil {
 		return st, fmt.Errorf("back up %s: %w", it.Remote, err)
 	}
 	if it.Op == Upload {
@@ -174,7 +174,7 @@ func inspectOne(c remote.Client, it Item, base BaseFunc, dir string) (State, err
 	return st, nil
 }
 
-func download(c remote.Client, remotePath, dest string) (int64, [32]byte, error) {
+func download(ctx context.Context, c remote.Client, remotePath, dest string) (int64, [32]byte, error) {
 	var sum [32]byte
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return 0, sum, err
@@ -185,7 +185,7 @@ func download(c remote.Client, remotePath, dest string) (int64, [32]byte, error)
 	}
 	h := sha256.New()
 	cw := &countWriter{w: io.MultiWriter(f, h)}
-	err = c.Download(remotePath, cw, 0)
+	err = c.Download(ctx, remotePath, cw, 0)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -223,13 +223,13 @@ func (c *countWriter) Write(p []byte) (int, error) {
 
 // InspectDirs checks folders a run will create: missing levels go to
 // NewDirs (parents first), and a file in the way is an error.
-func InspectDirs(c remote.Client, dirs []string) (*Inspection, error) {
+func InspectDirs(ctx context.Context, c remote.Client, dirs []string) (*Inspection, error) {
 	in := &Inspection{byRemote: map[string]int{}}
 	seen := map[string]bool{}
 	for _, d := range dirs {
 		var missing []string
 		for p := path.Clean(d); p != "/" && p != "." && p != ""; p = path.Dir(p) {
-			e, err := c.Stat(p)
+			e, err := c.Stat(ctx, p)
 			if errors.Is(err, fs.ErrNotExist) {
 				missing = append(missing, p)
 				continue

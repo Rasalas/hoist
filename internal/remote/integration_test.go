@@ -64,6 +64,9 @@ func waitBanner(addr string) error {
 	return fmt.Errorf("server %s did not come up", addr)
 }
 
+// ctx is the context of every call in these tests.
+var ctx = context.Background()
+
 func target(proto string, port int) Endpoint {
 	return Endpoint{Protocol: proto, Host: "localhost", Port: port, User: "hoist", VerifyTLS: true}
 }
@@ -102,19 +105,19 @@ func serviceCert(t *testing.T, service string) *x509.CertPool {
 func exercise(t *testing.T, c Client) {
 	t.Helper()
 	dir := fmt.Sprintf("www/run-%d/a/b", time.Now().UnixNano())
-	if err := c.MkdirAll(dir); err != nil {
+	if err := c.MkdirAll(ctx, dir); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 	file := dir + "/index.php"
 	for _, content := range []string{"<?php echo 1;", "<?php echo 2; // overwritten"} {
-		if err := c.Upload(strings.NewReader(content), file, true); err != nil {
+		if err := c.Upload(ctx, strings.NewReader(content), file, true); err != nil {
 			t.Fatalf("Upload: %v", err)
 		}
 	}
-	if err := c.Upload(strings.NewReader(""), dir+"/empty.txt", false); err != nil {
+	if err := c.Upload(ctx, strings.NewReader(""), dir+"/empty.txt", false); err != nil {
 		t.Fatalf("Upload empty without temp: %v", err)
 	}
-	entries, err := c.List(dir)
+	entries, err := c.List(ctx, dir)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -126,43 +129,43 @@ func exercise(t *testing.T, c Client) {
 		t.Fatalf("unexpected listing (temp files left behind?): %+v", entries)
 	}
 	var buf bytes.Buffer
-	if err := c.Download(file, &buf, 0); err != nil || buf.String() != "<?php echo 2; // overwritten" {
+	if err := c.Download(ctx, file, &buf, 0); err != nil || buf.String() != "<?php echo 2; // overwritten" {
 		t.Fatalf("Download = %q, %v", buf.String(), err)
 	}
 	buf.Reset()
-	if err := c.Download(file, &buf, 5); err != nil || buf.String() != "<?php" {
+	if err := c.Download(ctx, file, &buf, 5); err != nil || buf.String() != "<?php" {
 		t.Fatalf("Download limited = %q, %v", buf.String(), err)
 	}
-	if err := c.Remove(file); err != nil {
+	if err := c.Remove(ctx, file); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
-	if err := c.Remove(file); !errors.Is(err, fs.ErrNotExist) {
+	if err := c.Remove(ctx, file); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("Remove of a missing file = %v, want fs.ErrNotExist", err)
 	}
-	entries, _ = c.List(dir)
+	entries, _ = c.List(ctx, dir)
 	if len(entries) != 1 {
 		t.Fatalf("after remove: %+v", entries)
 	}
 	// The connection must still work after a limited download.
-	if _, err := c.List("www"); err != nil {
+	if _, err := c.List(ctx, "www"); err != nil {
 		t.Fatalf("List after partial download: %v", err)
 	}
 
 	// Dotfiles, spaces, umlauts and a file named -a (ProFTPD then reads
 	// "LIST -a" as that file): listings must show all, Stat must find them.
 	sp := dir + "/sub dir"
-	if err := c.MkdirAll(sp); err != nil {
+	if err := c.MkdirAll(ctx, sp); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{".htaccess", "-a", "ümlaut ä.txt"} {
-		if err := c.Upload(strings.NewReader("deny"), sp+"/"+name, false); err != nil {
+		if err := c.Upload(ctx, strings.NewReader("deny"), sp+"/"+name, false); err != nil {
 			t.Fatalf("upload %s: %v", name, err)
 		}
 	}
-	if err := c.MkdirAll(sp + "/empty"); err != nil {
+	if err := c.MkdirAll(ctx, sp+"/empty"); err != nil {
 		t.Fatal(err)
 	}
-	entries, err = c.List(sp)
+	entries, err = c.List(ctx, sp)
 	got := map[string]bool{}
 	for _, e := range entries {
 		got[e.Name] = e.IsDir
@@ -170,50 +173,50 @@ func exercise(t *testing.T, c Client) {
 	if err != nil || len(entries) != 4 || got[".htaccess"] || got["-a"] || got["ümlaut ä.txt"] || !got["empty"] {
 		t.Fatalf("List with space, dotfile, -a and umlaut = %+v, %v", entries, err)
 	}
-	if e, err := c.Stat(sp + "/.htaccess"); err != nil || e.Size != 4 || e.IsDir {
+	if e, err := c.Stat(ctx, sp+"/.htaccess"); err != nil || e.Size != 4 || e.IsDir {
 		t.Fatalf("Stat = %+v, %v", e, err)
 	}
-	if e, err := c.Stat(sp + "/ümlaut ä.txt"); err != nil || e.Size != 4 {
+	if e, err := c.Stat(ctx, sp+"/ümlaut ä.txt"); err != nil || e.Size != 4 {
 		t.Fatalf("Stat umlaut = %+v, %v", e, err)
 	}
-	if e, err := c.Stat(sp); err != nil || !e.IsDir {
+	if e, err := c.Stat(ctx, sp); err != nil || !e.IsDir {
 		t.Fatalf("Stat folder = %+v, %v", e, err)
 	}
-	if _, err := c.Stat(sp + "/missing"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := c.Stat(ctx, sp+"/missing"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("Stat missing = %v", err)
 	}
-	if es, err := c.List(sp + "/empty"); err != nil || len(es) != 0 {
+	if es, err := c.List(ctx, sp+"/empty"); err != nil || len(es) != 0 {
 		t.Fatalf("List empty dir = %+v, %v", es, err)
 	}
-	if _, err := c.List(dir + "/no-such-dir"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := c.List(ctx, dir+"/no-such-dir"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("List missing dir = %v", err)
 	}
 	for _, name := range []string{"-a", "ümlaut ä.txt"} {
-		if err := c.Remove(sp + "/" + name); err != nil {
+		if err := c.Remove(ctx, sp+"/"+name); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := c.RemoveDir(sp + "/empty"); err != nil {
+	if err := c.RemoveDir(ctx, sp+"/empty"); err != nil {
 		t.Fatal(err)
 	}
 	// Rename replaces an existing file; RemoveDir removes empty folders only.
-	if err := c.Upload(strings.NewReader("new"), sp+"/.x.hoist-1.tmp", false); err != nil {
+	if err := c.Upload(ctx, strings.NewReader("new"), sp+"/.x.hoist-1.tmp", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Rename(sp+"/.x.hoist-1.tmp", sp+"/.htaccess"); err != nil {
+	if err := c.Rename(ctx, sp+"/.x.hoist-1.tmp", sp+"/.htaccess"); err != nil {
 		t.Fatalf("Rename over existing: %v", err)
 	}
 	buf.Reset()
-	if err := c.Download(sp+"/.htaccess", &buf, 0); err != nil || buf.String() != "new" {
+	if err := c.Download(ctx, sp+"/.htaccess", &buf, 0); err != nil || buf.String() != "new" {
 		t.Fatalf("after rename = %q, %v", buf.String(), err)
 	}
-	if err := c.RemoveDir(sp); err == nil {
+	if err := c.RemoveDir(ctx, sp); err == nil {
 		t.Fatal("RemoveDir of a non-empty folder must fail")
 	}
-	if err := c.Remove(sp + "/.htaccess"); err != nil {
+	if err := c.Remove(ctx, sp+"/.htaccess"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.RemoveDir(sp); err != nil {
+	if err := c.RemoveDir(ctx, sp); err != nil {
 		t.Fatalf("RemoveDir: %v", err)
 	}
 }
@@ -427,19 +430,19 @@ func TestFTPReconnectsAfterServerDropsSession(t *testing.T) {
 				t.Fatal(err)
 			}
 			dials := 0
-			rc := Reconnecting(c, func(ctx context.Context) (Client, error) { dials++; return Dial(ctx, opts) })
+			rc := Reconnecting(c, DialFunc(func(ctx context.Context) (Client, error) { dials++; return Dial(ctx, opts) }))
 			defer rc.Close()
-			if _, err := rc.List("www"); err != nil {
+			if _, err := rc.List(ctx, "www"); err != nil {
 				t.Fatal(err)
 			}
 			if out, err := exec.Command("docker", "compose", "-f", composeFile, "exec", "-T", svc.name, "pkill", "-P", "1").CombinedOutput(); err != nil {
 				t.Fatalf("drop sessions: %v\n%s", err, out)
 			}
 			time.Sleep(200 * time.Millisecond)
-			if _, err := rc.List("www"); err != nil {
+			if _, err := rc.List(ctx, "www"); err != nil {
 				t.Fatalf("List after the server dropped the session: %v", err)
 			}
-			if _, err := rc.Stat("www"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if _, err := rc.Stat(ctx, "www"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("Stat after reconnect: %v", err)
 			}
 			if dials != 1 {

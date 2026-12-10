@@ -76,7 +76,7 @@ func runLs(cmd *cobra.Command, args []string) error {
 	}
 	defer client.Close()
 	dir := remoteDir(s.target.RemoteRoot, args)
-	entries, err := client.List(dir)
+	entries, err := client.List(ctx, dir)
 	if err != nil {
 		return failure(fmt.Errorf("list %s: %w", dir, err))
 	}
@@ -128,7 +128,7 @@ func runBrowse(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return failure(err)
 	}
-	client = remote.Reconnecting(client, conn.dial)
+	client = remote.Reconnecting(client, remote.DialFunc(conn.dial))
 	defer client.Close()
 	scr.stop()
 	scr.print(scr.targetCard(s, connStatus(client, conn)))
@@ -137,7 +137,7 @@ func runBrowse(cmd *cobra.Command, args []string) error {
 	if !strings.HasPrefix(start, "/") {
 		start = path.Join(remote.Home(client), start)
 	}
-	in := pickerInput(s, client, tui.Browse, start)
+	in := pickerInput(ctx, s, client, tui.Browse, start)
 	root := t.RemoteRoot
 	if !strings.HasPrefix(root, "/") {
 		root = path.Join(remote.Home(client), root)
@@ -149,7 +149,7 @@ func runBrowse(cmd *cobra.Command, args []string) error {
 		}
 		return relPath(filepath.Join(local, filepath.FromSlash(rel)))
 	}
-	in.Download = func(e remote.Entry, dest string) (string, error) { return download(client, e, dest) }
+	in.Download = func(e remote.Entry, dest string) (string, error) { return download(ctx, client, e, dest) }
 	in.Edit = browseEdit(s, client)
 	_, err = tui.RunPicker(in, term.Width, term.Height())
 	if err != nil && !errors.Is(err, tui.ErrCancelled) {
@@ -160,11 +160,11 @@ func runBrowse(cmd *cobra.Command, args []string) error {
 
 // pickerInput wires the navigator to a connected client; n creates folders
 // through the deploy engine.
-func pickerInput(s *session, c remote.Client, mode tui.PickMode, start string) tui.PickerInput {
+func pickerInput(ctx context.Context, s *session, c remote.Client, mode tui.PickMode, start string) tui.PickerInput {
 	t := s.target
-	return tui.PickerInput{Theme: term.T, Mode: mode, Start: start, Target: t.Name, Live: t.IsLive(), List: c.List,
+	return tui.PickerInput{Theme: term.T, Mode: mode, Start: start, Target: t.Name, Live: t.IsLive(), List: func(dir string) ([]remote.Entry, error) { return c.List(ctx, dir) },
 		Mkdir: func(dir string) (string, error) {
-			id, err := createFolder(context.Background(), s, c, dir)
+			id, err := createFolder(ctx, s, c, dir)
 			if err != nil {
 				return "", err
 			}
@@ -179,12 +179,12 @@ const (
 )
 
 // pickRemote lets the user choose a remote path, starting at the remote root.
-func pickRemote(s *session, c remote.Client, mode tui.PickMode) (string, error) {
+func pickRemote(ctx context.Context, s *session, c remote.Client, mode tui.PickMode) (string, error) {
 	start := s.target.RemoteRoot
 	if !strings.HasPrefix(start, "/") {
 		start = path.Join(remote.Home(c), start)
 	}
-	in := pickerInput(s, c, mode, start)
+	in := pickerInput(ctx, s, c, mode, start)
 	in.Title = "Choose the file to edit"
 	if mode == pickDir {
 		in.Title = "Choose a folder"
@@ -198,7 +198,7 @@ func pickRemote(s *session, c remote.Client, mode tui.PickMode) (string, error) 
 }
 
 // download copies a remote file, or a folder recursively, to dest.
-func download(c remote.Client, e remote.Entry, dest string) (string, error) {
+func download(ctx context.Context, c remote.Client, e remote.Entry, dest string) (string, error) {
 	dest = expandHome(dest)
 	if _, err := os.Stat(dest); err == nil && !e.IsDir {
 		return "", fmt.Errorf("%s exists; choose another name", dest)
@@ -210,7 +210,7 @@ func download(c remote.Client, e remote.Entry, dest string) (string, error) {
 			if err := os.MkdirAll(dest, 0o755); err != nil {
 				return err
 			}
-			es, err := c.List(e.Path)
+			es, err := c.List(ctx, e.Path)
 			if err != nil {
 				return err
 			}
@@ -230,7 +230,7 @@ func download(c remote.Client, e remote.Entry, dest string) (string, error) {
 			return err
 		}
 		cw := &countWriter{w: f}
-		err = c.Download(e.Path, cw, 0)
+		err = c.Download(ctx, e.Path, cw, 0)
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}

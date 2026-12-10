@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 )
 
@@ -37,7 +39,7 @@ func press(m tea.Model, keys ...string) {
 
 func TestPickerNavigatesAndPicksAFolder(t *testing.T) {
 	mem := remotetest.NewMem(map[string]string{"/www/site/index.php": "x", "/www/site/css/a.css": "y", "/logs/a.log": "z"})
-	m := newPicker(PickerInput{Theme: plainTheme, Mode: PickDir, Start: "/", List: mem.List}, 80, 30)
+	m := newPicker(PickerInput{Theme: plainTheme, Mode: PickDir, Start: "/", List: memList(mem)}, 80, 30)
 	drive(m, m.Init())
 	if !strings.Contains(m.View(), "www/") || strings.Contains(m.View(), "a.log") {
 		t.Fatalf("root listing (folders only):\n%s", m.View())
@@ -58,13 +60,13 @@ func TestPickerNavigatesAndPicksAFolder(t *testing.T) {
 
 func TestPickerPicksAFile(t *testing.T) {
 	mem := remotetest.NewMem(map[string]string{"/www/index.php": "x", "/www/.htaccess": "y"})
-	m := newPicker(PickerInput{Theme: plainTheme, Mode: PickFile, Start: "/www", List: mem.List}, 80, 30)
+	m := newPicker(PickerInput{Theme: plainTheme, Mode: PickFile, Start: "/www", List: memList(mem)}, 80, 30)
 	drive(m, m.Init())
 	press(m, "down", "enter")
 	if m.picked != "/www/index.php" {
 		t.Errorf("picked %q\n%s", m.picked, m.View())
 	}
-	m = newPicker(PickerInput{Theme: plainTheme, Mode: PickFile, Start: "/www", List: mem.List}, 80, 30)
+	m = newPicker(PickerInput{Theme: plainTheme, Mode: PickFile, Start: "/www", List: memList(mem)}, 80, 30)
 	drive(m, m.Init())
 	press(m, "esc")
 	if !m.cancel {
@@ -75,10 +77,10 @@ func TestPickerPicksAFile(t *testing.T) {
 func TestPickerCreatesAFolderAfterConfirmation(t *testing.T) {
 	mem := remotetest.NewMem(map[string]string{"/www/index.php": "x"})
 	var created []string
-	m := newPicker(PickerInput{Theme: plainTheme, Mode: PickDir, Start: "/www", Target: "prod", Live: true, List: mem.List,
+	m := newPicker(PickerInput{Theme: plainTheme, Mode: PickDir, Start: "/www", Target: "prod", Live: true, List: memList(mem),
 		Mkdir: func(d string) (string, error) {
 			created = append(created, d)
-			return "created " + d, mem.MkdirAll(d)
+			return "created " + d, mem.MkdirAll(context.Background(), d)
 		}}, 80, 30)
 	drive(m, m.Init())
 	press(m, "n", "a/b")
@@ -101,9 +103,13 @@ func TestPickerCreatesAFolderAfterConfirmation(t *testing.T) {
 
 func TestPickerFallsBackToTheRootWhenTheStartIsMissing(t *testing.T) {
 	mem := remotetest.NewMem(map[string]string{"/www/index.php": "x"})
-	m := newPicker(PickerInput{Theme: plainTheme, Mode: PickDir, Start: "/nope", List: mem.List}, 80, 30)
+	m := newPicker(PickerInput{Theme: plainTheme, Mode: PickDir, Start: "/nope", List: memList(mem)}, 80, 30)
 	drive(m, m.Init())
 	if m.dir != "/" {
 		t.Errorf("dir %q", m.dir)
 	}
+}
+
+func memList(m *remotetest.Mem) func(string) ([]remote.Entry, error) {
+	return func(dir string) ([]remote.Entry, error) { return m.List(context.Background(), dir) }
 }

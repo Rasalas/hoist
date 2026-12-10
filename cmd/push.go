@@ -156,7 +156,7 @@ func withIncludes(pl *planned) bool {
 
 // pushOp prepares a push: read the marker, plan, inspect.
 func pushOp(ctx context.Context, pl *planned, c remote.Client, progress func(done, total int)) (*op, error) {
-	if err := pl.readMarker(c); err != nil {
+	if err := pl.readMarker(ctx, c); err != nil {
 		return nil, failure(err)
 	}
 	if err := pl.build(); err != nil {

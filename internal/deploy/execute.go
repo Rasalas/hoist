@@ -85,7 +85,8 @@ func (o Outcome) Live() bool {
 }
 
 type runner struct {
-	ctx     context.Context
+	ctx     context.Context // checked between phase-1 uploads only
+	live    context.Context // for remote calls: a started step always finishes
 	c       remote.Client
 	job     *Job
 	on      func(Event)
@@ -119,7 +120,7 @@ func Execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Out
 	if on == nil {
 		on = func(Event) {}
 	}
-	r := &runner{ctx: ctx, c: c, job: job, on: on, nUp: len(job.Uploads), runID: remote.NewRunID(),
+	r := &runner{ctx: ctx, live: context.WithoutCancel(ctx), c: c, job: job, on: on, nUp: len(job.Uploads), runID: remote.NewRunID(),
 		sums: map[string][32]byte{}, sizes: map[string]int64{}}
 	for _, it := range job.Items() {
 		r.results = append(r.results, Result{Item: it, Status: Queued})
@@ -153,7 +154,7 @@ func (r *runner) run() Outcome {
 	var out Outcome
 	for _, p := range job.Leftovers {
 		r.emit(StageClean, -1, Running, 0, nil, 0)
-		if err := r.c.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := r.c.Remove(r.live, p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("could not remove %s: %v", p, err))
 			continue
 		}
@@ -196,7 +197,7 @@ func (r *runner) run() Outcome {
 		r.emit(StageSwap, i, Running, 0, nil, 0)
 		var err error
 		if job.Temp {
-			err = r.c.Rename(r.temps[i], it.Remote)
+			err = r.c.Rename(r.live, r.temps[i], it.Remote)
 		} else {
 			err = r.put(i, it, it.Remote, false)
 		}
@@ -204,7 +205,7 @@ func (r *runner) run() Outcome {
 			r.emit(StageSwap, i, Failed, 0, err, time.Since(t0))
 			if job.Temp {
 				for k := i; k < r.nUp; k++ {
-					_ = r.c.Remove(r.temps[k])
+					_ = r.c.Remove(r.live, r.temps[k])
 				}
 			} else {
 				applied = append(applied, i) // a direct upload may have left a partial file
@@ -216,10 +217,10 @@ func (r *runner) run() Outcome {
 	}
 	for _, d := range job.Mkdirs {
 		r.emit(StageSwap, -1, Running, 0, nil, 0)
-		err := r.c.MkdirAll(d)
+		err := r.c.MkdirAll(r.live, d)
 		if err == nil {
 			var e remote.Entry
-			if e, err = r.c.Stat(d); err == nil && !e.IsDir {
+			if e, err = r.c.Stat(r.live, d); err == nil && !e.IsDir {
 				err = fmt.Errorf("%s exists and is not a folder", d)
 			}
 		}
@@ -231,7 +232,7 @@ func (r *runner) run() Outcome {
 		i := r.nUp + j
 		t0 := time.Now()
 		r.emit(StageDelete, i, Running, 0, nil, 0)
-		if err := r.c.Remove(it.Remote); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := r.c.Remove(r.live, it.Remote); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			r.emit(StageDelete, i, Failed, 0, err, time.Since(t0))
 			return r.restore(applied, i, fmt.Errorf("%s: %w", it.Rel, err), StageDelete, out)
 		}
@@ -245,7 +246,7 @@ func (r *runner) run() Outcome {
 		return out
 	}
 	for _, d := range job.RemoveDirs {
-		_ = r.c.RemoveDir(d) // only succeeds when empty, which is the point
+		_ = r.c.RemoveDir(r.live, d) // only succeeds when empty, which is the point
 	}
 	out.State = Complete
 	return out
@@ -254,7 +255,7 @@ func (r *runner) run() Outcome {
 // put uploads item i's local file to dest and records what was written.
 func (r *runner) put(i int, it Item, dest string, temp bool) error {
 	if dir := path.Dir(dest); dir != "." && dir != "/" {
-		if err := r.c.MkdirAll(dir); err != nil {
+		if err := r.c.MkdirAll(r.live, dir); err != nil {
 			return err
 		}
 	}
@@ -269,7 +270,7 @@ func (r *runner) put(i int, it Item, dest string, temp bool) error {
 		sent += n
 		r.on(Event{Stage: StageUpload, Index: i, Item: it, Status: Running, Bytes: sent})
 	})
-	if err := r.c.Upload(rd, dest, temp); err != nil {
+	if err := r.c.Upload(r.live, rd, dest, temp); err != nil {
 		return err
 	}
 	var sum [32]byte
@@ -282,7 +283,7 @@ func (r *runner) put(i int, it Item, dest string, temp bool) error {
 func (r *runner) abortPhase1(from int) {
 	for k := 0; k < from && k < len(r.temps); k++ {
 		if r.temps[k] != "" {
-			_ = r.c.Remove(r.temps[k])
+			_ = r.c.Remove(r.live, r.temps[k])
 		}
 	}
 	r.removeNewDirs()
@@ -295,7 +296,7 @@ func (r *runner) removeNewDirs() {
 	}
 	dirs := r.job.Inspection.NewDirs
 	for i := len(dirs) - 1; i >= 0; i-- {
-		_ = r.c.RemoveDir(dirs[i])
+		_ = r.c.RemoveDir(r.live, dirs[i])
 	}
 }
 
@@ -344,7 +345,7 @@ func (r *runner) undo(it Item) error {
 		if it.Op == Delete {
 			return nil
 		}
-		if err := r.c.Remove(it.Remote); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := r.c.Remove(r.live, it.Remote); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		return nil
@@ -355,11 +356,11 @@ func (r *runner) undo(it Item) error {
 	}
 	defer f.Close()
 	if dir := path.Dir(it.Remote); dir != "." && dir != "/" {
-		if err := r.c.MkdirAll(dir); err != nil {
+		if err := r.c.MkdirAll(r.live, dir); err != nil {
 			return err
 		}
 	}
-	return r.c.Upload(f, it.Remote, r.job.Temp)
+	return r.c.Upload(r.live, f, it.Remote, r.job.Temp)
 }
 
 func (r *runner) writeMarker() error {
@@ -367,18 +368,18 @@ func (r *runner) writeMarker() error {
 	switch {
 	case job.Marker != nil:
 		r.emit(StageMarker, -1, Running, 0, nil, 0)
-		if err := r.c.MkdirAll(path.Dir(MarkerPath(job.RemoteRoot))); err != nil {
+		if err := r.c.MkdirAll(r.live, path.Dir(MarkerPath(job.RemoteRoot))); err != nil {
 			return fmt.Errorf("create .hoist folder: %w", err)
 		}
-		if err := r.c.Upload(bytes.NewReader([]byte(Htaccess)), HtaccessPath(job.RemoteRoot), job.Temp); err != nil {
+		if err := r.c.Upload(r.live, bytes.NewReader([]byte(Htaccess)), HtaccessPath(job.RemoteRoot), job.Temp); err != nil {
 			return fmt.Errorf("write .hoist/.htaccess: %w", err)
 		}
-		if err := r.c.Upload(bytes.NewReader(job.Marker), MarkerPath(job.RemoteRoot), job.Temp); err != nil {
+		if err := r.c.Upload(r.live, bytes.NewReader(job.Marker), MarkerPath(job.RemoteRoot), job.Temp); err != nil {
 			return fmt.Errorf("write .hoist/deployed.json: %w", err)
 		}
 		r.emit(StageMarker, -1, Done, 0, nil, 0)
 	case job.RemoveMarker:
-		if err := r.c.Remove(MarkerPath(job.RemoteRoot)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := r.c.Remove(r.live, MarkerPath(job.RemoteRoot)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove .hoist/deployed.json: %w", err)
 		}
 	}

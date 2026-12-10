@@ -212,7 +212,7 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, pro
 		if !inScope(f.Path, r.paths) || skip(f.Path, false) {
 			continue
 		}
-		local := snapshot.FilePath(r.dir, f.Path)
+		local := f.Local(r.dir)
 		locals[f.Path] = local
 		wants = append(wants, deploy.Want{Rel: f.Path, Remote: remote.Join(t.RemoteRoot, f.Path), Size: f.Size,
 			Content: func() ([]byte, error) { return os.ReadFile(local) }})

@@ -3,7 +3,6 @@ package deploy
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,10 +11,8 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strings"
 
-	"golang.org/x/text/unicode/norm"
-
+	"github.com/rasalas/hoist/internal/casefold"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 )
@@ -180,36 +177,16 @@ func inspectOne(ctx context.Context, c remote.Client, it Item, base BaseFunc, di
 	return st, nil
 }
 
-// savedNames picks where each item's server copy goes in the backup folder:
-// files/<rel>, readable, unless the path would land on the same file as an
-// earlier item on a case-insensitive disk (Foo.php and foo.php, or a file
-// and a folder that differ in case). Such an item goes to case/<sha256 of rel>;
-// the manifest records the name, so rollback finds it.
+// savedNames picks where each item's server copy goes in the backup folder
+// (ADR 025): files/<rel>, or case/<sha256> when it collides on a
+// case-insensitive disk. The manifest records the name, so rollback finds it.
 func savedNames(items []Item) []string {
-	out := make([]string, len(items))
-	files, dirs := map[string]bool{}, map[string]bool{}
+	rels := make([]string, len(items))
 	for i, it := range items {
-		key := foldPath(it.Rel)
-		clash := files[key] || dirs[key]
-		for d := path.Dir(key); d != "." && d != "/" && !clash; d = path.Dir(d) {
-			clash = files[d]
-		}
-		if clash {
-			sum := sha256.Sum256([]byte(it.Rel))
-			out[i] = "case/" + hex.EncodeToString(sum[:])
-			continue
-		}
-		out[i] = "files/" + strings.TrimPrefix(path.Clean("/"+it.Rel), "/")
-		files[key] = true
-		for d := path.Dir(key); d != "." && d != "/"; d = path.Dir(d) {
-			dirs[d] = true
-		}
+		rels[i] = it.Rel
 	}
-	return out
+	return casefold.Names(rels)
 }
-
-// foldPath is how a case-insensitive, normalization-insensitive disk (APFS, NTFS) sees a path.
-func foldPath(rel string) string { return strings.ToLower(norm.NFC.String(rel)) }
 
 func download(ctx context.Context, c remote.Client, remotePath, dest string) (int64, [32]byte, error) {
 	var sum [32]byte

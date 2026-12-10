@@ -13,9 +13,11 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/rasalas/hoist/internal/casefold"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 )
@@ -145,7 +147,12 @@ func Take(ctx context.Context, c remote.Client, dir string, m *Manifest, files [
 	if err := Save(dir, m); err != nil {
 		return err
 	}
-	jobs := make(chan Entry)
+	rels := make([]string, len(files))
+	for i, e := range files {
+		rels[i] = e.Rel
+	}
+	names := casefold.Names(rels)
+	jobs := make(chan int)
 	results := make(chan fetched)
 	n := max(1, min(opt.Jobs, len(files)))
 	var wg sync.WaitGroup
@@ -168,16 +175,16 @@ func Take(ctx context.Context, c remote.Client, dir string, m *Manifest, files [
 				defer cl.Close()
 			}
 			workers <- w
-			for e := range jobs {
-				results <- fetch(context.WithoutCancel(ctx), cl, e, dir, opt) // a started copy finishes
+			for i := range jobs {
+				results <- fetch(context.WithoutCancel(ctx), cl, files[i], names[i], dir, opt) // a started copy finishes
 			}
 		}(w)
 	}
 	go func() {
 		defer close(jobs)
-		for _, e := range files {
+		for i := range files {
 			select {
-			case jobs <- e:
+			case jobs <- i:
 			case <-ctx.Done():
 				return
 			}
@@ -214,21 +221,24 @@ func Take(ctx context.Context, c remote.Client, dir string, m *Manifest, files [
 	return Save(dir, m)
 }
 
-func fetch(ctx context.Context, c remote.Client, e Entry, dir string, opt Options) fetched {
+func fetch(ctx context.Context, c remote.Client, e Entry, stored, dir string, opt Options) fetched {
 	f := File{Path: e.Rel, Size: e.Size}
+	if strings.HasPrefix(stored, "case/") {
+		f.Stored = stored
+	}
 	if !e.ModTime.IsZero() {
 		f.ModTime = e.ModTime.UTC()
 	}
 	if e.Mode != 0 {
 		f.Mode = fmt.Sprintf("%04o", e.Mode.Perm())
 	}
-	dst := FilePath(dir, e.Rel)
+	dst := f.Local(dir)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return fetched{f: f, err: err}
 	}
 	if b := opt.Base; b != nil && !f.ModTime.IsZero() {
 		if bf, ok := b.File(e.Rel); ok && bf.Size == f.Size && bf.ModTime.Equal(f.ModTime) && bf.SHA256 != "" {
-			if linkOrCopy(FilePath(opt.BaseDir, e.Rel), dst) == nil {
+			if linkOrCopy(bf.Local(opt.BaseDir), dst) == nil {
 				f.SHA256, f.Linked = bf.SHA256, true
 				return fetched{f: f, linked: true}
 			}

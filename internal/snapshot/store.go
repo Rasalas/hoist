@@ -27,6 +27,17 @@ type File struct {
 	Mode    string    `json:"mode,omitempty"` // octal permissions, when the server reports them
 	SHA256  string    `json:"sha256"`
 	Linked  bool      `json:"linked,omitempty"` // hard-linked or copied from the base snapshot
+	// Stored is where the copy lives when it is not files/<path>: case/<sha256>
+	// for a path that collides with another on a case-insensitive disk (ADR 025).
+	Stored string `json:"stored,omitempty"`
+}
+
+// Local is where the snapshot folder dir keeps the copy of f.
+func (f File) Local(dir string) string {
+	if f.Stored != "" {
+		return filepath.Join(dir, filepath.FromSlash(f.Stored))
+	}
+	return FilePath(dir, f.Path)
 }
 
 // Manifest describes a snapshot.
@@ -272,8 +283,11 @@ func writeArchive(w io.Writer, dir string) error {
 	if err := add(filepath.Join(dir, "manifest.json"), "manifest.json"); err != nil {
 		return err
 	}
-	files := filepath.Join(dir, "files")
-	if _, err := os.Stat(files); err == nil {
+	for _, sub := range []string{"files", "case"} {
+		files := filepath.Join(dir, sub)
+		if _, err := os.Stat(files); err != nil {
+			continue
+		}
 		err := filepath.WalkDir(files, func(p string, d os.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -374,7 +388,8 @@ func (s Store) Extract(id string) (string, error) {
 	}
 }
 
-// FilePath is where a snapshot folder keeps the copy of rel.
+// FilePath is where a snapshot folder keeps the copy of rel unless the
+// manifest names another place (File.Local).
 func FilePath(dir, rel string) string {
 	return filepath.Join(dir, "files", filepath.FromSlash(rel))
 }

@@ -150,3 +150,44 @@ func TestArchiveRoundTrip(t *testing.T) {
 		t.Errorf("extracted %q", b)
 	}
 }
+
+func TestCaseCollidingPathsAreKeptApart(t *testing.T) {
+	s := Store{Dir: filepath.Join(t.TempDir(), "snapshots")}
+	mem := remotetest.NewMem(map[string]string{"/www/Foo.php": "upper", "/www/foo.php": "lower", "/www/x.css": "x"})
+	m, dir := take(t, s, mem, nil, Options{Jobs: 2, Dial: func(context.Context) (remote.Client, error) { return mem, nil }})
+	if !m.Complete || len(m.Files) != 3 {
+		t.Fatalf("complete=%v files=%+v errors=%v", m.Complete, m.Files, m.Errors)
+	}
+	upper, _ := m.File("Foo.php")
+	lower, _ := m.File("foo.php")
+	if upper.Stored != "" || !strings.HasPrefix(lower.Stored, "case/") {
+		t.Fatalf("stored names %q and %q", upper.Stored, lower.Stored)
+	}
+	check := func(dir string, m *Manifest) {
+		t.Helper()
+		for rel, want := range map[string]string{"Foo.php": "upper", "foo.php": "lower", "x.css": "x"} {
+			f, _ := m.File(rel)
+			if b, err := os.ReadFile(f.Local(dir)); err != nil || string(b) != want {
+				t.Errorf("%s = %q, %v", rel, b, err)
+			}
+		}
+	}
+	check(dir, m)
+
+	next, dir2 := take(t, s, mem, m, Options{Jobs: 1})
+	if f, _ := next.File("foo.php"); !f.Linked || f.Stored != lower.Stored {
+		t.Errorf("incremental copy of foo.php: %+v", f)
+	}
+	check(dir2, next)
+
+	if _, err := s.Archive(next.ID); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := s.List("web")
+	ext, err := s.Extract(next.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(ext)
+	check(ext, all[len(all)-1])
+}

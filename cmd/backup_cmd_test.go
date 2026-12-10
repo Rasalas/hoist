@@ -237,3 +237,23 @@ func TestRestoreRefusesLiveWithoutConfirmation(t *testing.T) {
 		t.Errorf("%d %s", code, errOut)
 	}
 }
+
+func TestRestoreFindsCaseCollidingFiles(t *testing.T) {
+	dir := project(t, "staging")
+	mem := fakeServer(t, map[string]string{"/www/Readme.txt": "upper", "/www/readme.txt": "lower"})
+	if out, errOut, code := run(t, dir, "backup"); code != 0 {
+		t.Fatalf("backup %d\n%s\n%s", code, out, errOut)
+	}
+	m := snapshots(t, dir)[0]
+	if f, _ := m.File("readme.txt"); !strings.HasPrefix(f.Stored, "case/") {
+		t.Fatalf("manifest entry %+v", f)
+	}
+	_ = mem.Upload(context.Background(), strings.NewReader("broken"), "/www/Readme.txt")
+	_ = mem.Upload(context.Background(), strings.NewReader("broken"), "/www/readme.txt")
+	if out, errOut, code := run(t, dir, "restore", "--yes"); code != 0 {
+		t.Fatalf("restore %d\n%s\n%s", code, out, errOut)
+	}
+	if mustGet(t, mem, "/www/Readme.txt") != "upper" || mustGet(t, mem, "/www/readme.txt") != "lower" {
+		t.Errorf("restored %q and %q", mustGet(t, mem, "/www/Readme.txt"), mustGet(t, mem, "/www/readme.txt"))
+	}
+}

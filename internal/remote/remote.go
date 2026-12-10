@@ -100,6 +100,9 @@ type Options struct {
 	SSHConfig string
 	// Getenv reads SSH_AUTH_SOCK, HOME and variables IdentityAgent names.
 	Getenv func(string) string
+	// AgentSigning is called with true before and false after each signature
+	// the SSH agent makes, which may wait for the user to approve it.
+	AgentSigning func(signing bool)
 	// RootCAs overrides the system CA pool (tests).
 	RootCAs *x509.CertPool
 }

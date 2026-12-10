@@ -156,7 +156,13 @@ func TestSSHAgentLogin(t *testing.T) {
 	sock := startAgent(t, priv)
 	o := sshOptions(t, s, map[string]string{"SSH_AUTH_SOCK": sock})
 	o.Password = noPassword(t)
+	var signing []bool
+	o.AgentSigning = func(on bool) { signing = append(signing, on) }
 	dialT(t, o)
+	if len(signing) != 2 || !signing[0] || signing[1] {
+		t.Errorf("agent signing reported as %v", signing)
+	}
+	o.AgentSigning = nil
 
 	// IdentityAgent none turns the agent off; the login then fails without asking twice.
 	cfg := writeSSHConfig(t, "Host *\n  IdentityAgent none\n")

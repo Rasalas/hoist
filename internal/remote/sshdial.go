@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
@@ -82,7 +83,7 @@ func (o Options) getenv(k string) string {
 // go first (key, then the agent, then identity files), the password last.
 func (o Options) login(ctx context.Context, via *ssh.Client, h sshHost, key ssh.Signer, password SecretFunc) (*ssh.Client, error) {
 	addr := h.addr()
-	keys := &signers{host: h, key: key}
+	keys := &signers{host: h, key: key, signing: o.AgentSigning}
 	defer keys.close()
 	auths := []ssh.AuthMethod{ssh.PublicKeysCallback(keys.get)}
 	if password != nil {
@@ -183,7 +184,8 @@ type signers struct {
 	agentConn net.Conn
 	skipped   []string // encrypted identity files hoist could not use
 	agentKeys int      // keys the agent offered in the last attempt
-	asked     bool     // the server got as far as the password
+	signing   func(bool)
+	asked     bool // the server got as far as the password
 }
 
 func (s *signers) openAgent(ctx context.Context, timeout time.Duration) error {
@@ -231,7 +233,7 @@ func (s *signers) get() ([]ssh.Signer, error) {
 					if !seen[string(k.PublicKey().Marshal())] {
 						s.agentKeys++
 					}
-					add(k)
+					add(watchSigning(k, s.signing))
 				}
 			}
 		}
@@ -362,3 +364,43 @@ func probeShell(ctx context.Context, c *ssh.Client, timeout time.Duration) error
 }
 
 var errNoShell = errors.New(`the server accepts SFTP but runs no commands (no shell access); use protocol = "sftp" for this target`)
+
+// watchSigning reports the signatures of an agent key to on.
+func watchSigning(k ssh.Signer, on func(bool)) ssh.Signer {
+	if on == nil {
+		return k
+	}
+	as, ok := k.(ssh.AlgorithmSigner)
+	if !ok {
+		return k
+	}
+	w := watchedSigner{as, on}
+	if m, ok := k.(ssh.MultiAlgorithmSigner); ok {
+		return watchedMultiSigner{w, m.Algorithms}
+	}
+	return w
+}
+
+type watchedSigner struct {
+	ssh.AlgorithmSigner
+	on func(bool)
+}
+
+func (w watchedSigner) Sign(r io.Reader, data []byte) (*ssh.Signature, error) {
+	w.on(true)
+	defer w.on(false)
+	return w.AlgorithmSigner.Sign(r, data)
+}
+
+func (w watchedSigner) SignWithAlgorithm(r io.Reader, data []byte, algo string) (*ssh.Signature, error) {
+	w.on(true)
+	defer w.on(false)
+	return w.AlgorithmSigner.SignWithAlgorithm(r, data, algo)
+}
+
+type watchedMultiSigner struct {
+	watchedSigner
+	algos func() []string
+}
+
+func (w watchedMultiSigner) Algorithms() []string { return w.algos() }

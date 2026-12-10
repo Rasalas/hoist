@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
@@ -170,15 +172,59 @@ func (c *conn) status() []Note {
 
 // connect dials with a Busy line. Warnings while connecting go to the target card.
 func (a *App) connect(ctx context.Context, t *config.Target, trust bool) (*conn, error) {
-	a.emit(Busy{Text: "Connecting to " + t.URL()})
+	busy := "Connecting to " + t.URL()
+	a.emit(Busy{Text: busy})
 	d := a.newConnector(t, trust, false)
+	stop := a.agentHint(d, busy)
 	client, err := d.dial(ctx)
+	stop()
 	if err != nil {
 		a.emit(Idle{})
 		return nil, err
 	}
 	// Reads redial after a lost session; the engine reconnects for writes it can repeat.
 	return &conn{Client: remote.Reconnecting(client, remote.DialFunc(d.dial)), dialer: d}, nil
+}
+
+// agentHint says so in the live region when the SSH agent takes a while to
+// sign the login, e.g. while it waits for Touch ID. Only the first login.
+func (a *App) agentHint(d *connector, busy string) (stop func()) {
+	wait := a.RT.AgentHint
+	if wait == 0 {
+		wait = 2 * time.Second
+	}
+	var mu sync.Mutex
+	var timer *time.Timer
+	shown, signing := false, false
+	d.signing = func(on bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if timer != nil {
+			timer.Stop()
+			timer = nil
+		}
+		signing = on
+		if on {
+			timer = time.AfterFunc(wait, func() {
+				mu.Lock()
+				defer mu.Unlock()
+				if !signing {
+					return
+				}
+				shown = true
+				a.emit(Busy{Text: "Waiting for the SSH agent… approve the login if it asks (e.g. Touch ID)"})
+			})
+			return
+		}
+		if shown {
+			shown = false
+			a.emit(Busy{Text: busy})
+		}
+	}
+	return func() {
+		d.signing(false)
+		d.signing = nil
+	}
 }
 
 // markerNotes describe the deploy marker for the target card.
@@ -229,6 +275,7 @@ type connector struct {
 	saves    []func(context.Context) error
 	sources  []string
 	retried  bool
+	signing  func(bool) // reports agent signatures during the first login
 }
 
 // newConnector reports warnings for the target card, or at once with now
@@ -287,6 +334,9 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 		Warn:      c.warn,
 		SSHConfig: c.rt.sshConfig(),
 		Getenv:    c.rt.Getenv,
+	}
+	if c.signing != nil {
+		opts.AgentSigning = c.signing
 	}
 	if t.PrivateKey != "" {
 		opts.Passphrase = c.secretFunc(secret.Request{

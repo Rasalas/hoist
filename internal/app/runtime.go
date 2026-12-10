@@ -44,6 +44,9 @@ type Runtime struct {
 	// CacheDir holds build checkouts and caches; "" means $HOIST_CACHE_DIR,
 	// else hoist/ in the user cache folder. Tests set it.
 	CacheDir string
+	// AgentHint is how long an SSH agent signature may take before hoist
+	// says it is waiting for the agent; 0 means 2 seconds.
+	AgentHint time.Duration
 	// RunLocal runs build tasks on this machine; nil runs them with sh.
 	RunLocal task.RunLocalFunc
 }

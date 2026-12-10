@@ -34,6 +34,11 @@ type State struct {
 	MarkerErr error
 	Htaccess  bool     // .htaccess is listed (servers that hide dotfiles never list it)
 	Leftovers []string // temp files of interrupted marker writes
+	// Includes is the include manifest, nil without one or when it is damaged
+	// (IncludesErr); IncludesRaw is includes.json as stored.
+	Includes    *Includes
+	IncludesRaw []byte
+	IncludesErr error
 }
 
 // ReadState lists .hoist/ once and reads the marker when there is one.
@@ -48,16 +53,27 @@ func (s Store) ReadState(ctx context.Context) (State, error) {
 		return st, fmt.Errorf("list %s: %w", dir, err)
 	}
 	st.Exists = true
-	hasMarker := false
+	hasMarker, hasIncludes := false, false
 	for _, e := range entries {
 		switch {
 		case e.IsDir:
 		case e.Name == MarkerFile:
 			hasMarker = true
+		case e.Name == IncludesFile:
+			hasIncludes = true
 		case e.Name == HtaccessFile:
 			st.Htaccess = true
 		case IsLeftover(e.Name):
 			st.Leftovers = append(st.Leftovers, e.Path)
+		}
+	}
+	if hasIncludes {
+		st.Includes, st.IncludesRaw, st.IncludesErr = s.readIncludes(ctx)
+		switch {
+		case errors.Is(st.IncludesErr, fs.ErrNotExist):
+			st.IncludesErr = nil
+		case st.IncludesRaw == nil && st.IncludesErr != nil:
+			return st, st.IncludesErr
 		}
 	}
 	if !hasMarker {
@@ -83,6 +99,56 @@ func (s Store) ReadMarker(ctx context.Context) (*Marker, []byte, error) {
 		return nil, nil, err
 	}
 	return st.Marker, st.MarkerRaw, st.MarkerErr
+}
+
+// ReadIncludes fetches the include manifest without listing .hoist/. A
+// missing one returns nil; a damaged one its raw bytes with the error.
+func (s Store) ReadIncludes(ctx context.Context) (*Includes, []byte, error) {
+	m, raw, err := s.readIncludes(ctx)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	return m, raw, err
+}
+
+func (s Store) readIncludes(ctx context.Context) (*Includes, []byte, error) {
+	p := IncludesPath(s.Root)
+	var buf bytes.Buffer
+	if err := s.C.Download(ctx, p, &buf, maxIncludesSize); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, err
+		}
+		return nil, nil, fmt.Errorf("read %s: %w", p, err)
+	}
+	raw := buf.Bytes()
+	m, err := ParseIncludes(raw)
+	if err != nil {
+		return nil, raw, fmt.Errorf("%s: %w", p, err)
+	}
+	return m, raw, nil
+}
+
+// WriteIncludes writes .htaccess and the include manifest, through temp
+// names when runID is set.
+func (s Store) WriteIncludes(ctx context.Context, raw []byte, runID string) error {
+	if err := s.C.MkdirAll(ctx, DirPath(s.Root)); err != nil {
+		return fmt.Errorf("create %s folder: %w", Dir, err)
+	}
+	if err := Put(ctx, s.C, strings.NewReader(Htaccess), HtaccessPath(s.Root), runID); err != nil {
+		return fmt.Errorf("write %s/%s: %w", Dir, HtaccessFile, err)
+	}
+	if err := Put(ctx, s.C, bytes.NewReader(raw), IncludesPath(s.Root), runID); err != nil {
+		return fmt.Errorf("write %s/%s: %w", Dir, IncludesFile, err)
+	}
+	return nil
+}
+
+// RemoveIncludes deletes the include manifest; a missing one is fine.
+func (s Store) RemoveIncludes(ctx context.Context) error {
+	if err := s.C.Remove(ctx, IncludesPath(s.Root)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove %s/%s: %w", Dir, IncludesFile, err)
+	}
+	return nil
 }
 
 // WriteMarker writes .htaccess and the marker. With runID set both go to

@@ -1,13 +1,16 @@
 // Package app holds hoist's use cases without Cobra, Lip Gloss or package
-// state (ADR 026). What a run needs from its process comes in a Runtime.
+// state (ADR 026, 028). What a run needs from its process comes in a
+// Runtime; what it shows goes to an Output, what it asks to an Interactor.
 package app
 
 import (
 	"context"
 	"io"
+	"os"
 	"time"
 
 	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/secret"
 )
 
 // Runtime is what one run of hoist gets from its process. Tests build one
@@ -15,12 +18,47 @@ import (
 type Runtime struct {
 	Stdout, Stderr io.Writer
 	Dir            string // working directory: config search and relative paths
-	Getenv         func(string) string
-	StdinTTY       bool
-	StdoutTTY      bool
-	Dial           func(context.Context, remote.Options) (remote.Client, error)
-	Now            func() time.Time
-	// Line and YesNo ask on the terminal.
-	Line  func(question string) (string, error)
-	YesNo func(question string, def bool) (bool, error)
+	// LookupEnv reads the environment; nil means the process environment.
+	LookupEnv func(string) (string, bool)
+	StdinTTY  bool
+	StdoutTTY bool
+	// Size reports the terminal's width and height; 0 when unknown.
+	Size func() (width, height int)
+	Dial func(context.Context, remote.Options) (remote.Client, error)
+	Now  func() time.Time
+	// TempDir holds private temp folders (hoist edit); "" means os.TempDir.
+	TempDir string
+	// Line and YesNo ask on the terminal; Secrets asks for passwords and host keys.
+	Line    func(question string) (string, error)
+	YesNo   func(question string, def bool) (bool, error)
+	Secrets Secrets
+	Version string
+}
+
+// Getenv reads one variable of the runtime's environment.
+func (rt *Runtime) Getenv(k string) string {
+	v, _ := rt.Env()(k)
+	return v
+}
+
+// Env is the runtime's environment lookup.
+func (rt *Runtime) Env() func(string) (string, bool) {
+	if rt.LookupEnv == nil {
+		return os.LookupEnv
+	}
+	return rt.LookupEnv
+}
+
+// newResolver resolves secrets with the runtime's environment (env:VAR).
+func (rt *Runtime) newResolver(p secret.Prompter, warn func(string)) *secret.Resolver {
+	r := secret.NewResolver(p, warn)
+	r.Getenv = rt.Env()
+	return r
+}
+
+func (rt *Runtime) now() time.Time {
+	if rt.Now == nil {
+		return time.Now()
+	}
+	return rt.Now()
 }

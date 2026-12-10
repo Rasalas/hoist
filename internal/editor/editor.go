@@ -16,10 +16,10 @@ var (
 )
 
 // Resolve returns the editor command line: $VISUAL, $EDITOR, "code --wait"
-// when VS Code is on PATH, else vi.
-func Resolve() ([]string, error) {
+// when VS Code is on PATH, else vi. getenv reads the environment.
+func Resolve(getenv func(string) string) ([]string, error) {
 	for _, env := range []string{"VISUAL", "EDITOR"} {
-		if v := strings.TrimSpace(os.Getenv(env)); v != "" {
+		if v := strings.TrimSpace(getenv(env)); v != "" {
 			args, err := Split(v)
 			if err != nil {
 				return nil, fmt.Errorf("$%s: %w", env, err)
@@ -36,8 +36,8 @@ func Resolve() ([]string, error) {
 }
 
 // Command returns the editor command for file, wired to the terminal.
-func Command(file string) (*exec.Cmd, error) {
-	args, err := Resolve()
+func Command(file string, getenv func(string) string) (*exec.Cmd, error) {
+	args, err := Resolve(getenv)
 	if err != nil {
 		return nil, err
 	}

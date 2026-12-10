@@ -1,26 +1,111 @@
 package app
 
 import (
+	"context"
 	"errors"
 
 	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/secret"
 )
 
-// Errors of Confirm besides the gate's.
+// Errors of the Interactor and of Confirm besides the gate's.
 var (
 	ErrNoPerson = errors.New("nobody can confirm this run")
 	ErrDeclined = errors.New("the run was declined")
 )
 
 // Interactor asks a person, in whatever way the audience allows: the inline
-// review, a yes/no prompt, or not at all (CI, --json, agents).
+// review, yes/no prompts, or not at all (CI, --json, agents). Presenters
+// implement it next to their Output so prompts and live output take turns.
 type Interactor interface {
-	// Review shows the plan and returns the confirmed selection.
-	// ok is false when this audience has no review; Confirm asks instead.
-	Review(req deploy.Request) (sel deploy.Request, ok bool, err error)
-	// Confirm asks yes or no; ErrNoPerson when nobody can answer.
-	Confirm(question string) (bool, error)
+	// Review shows the plan for selection and confirmation; ok is false
+	// when this audience has no review, and Confirm asks yes or no instead.
+	Review(ctx context.Context, r Review) (sel Selection, ok bool, err error)
+	// YesNo asks a question; ErrNoPerson when nobody can answer.
+	YesNo(question string, def bool) (bool, error)
+	// Ask reads a line; ErrNoPerson when nobody can answer. It gives up when ctx ends.
+	Ask(ctx context.Context, question string) (string, error)
+	// Pick lets the person choose a remote file or folder.
+	Pick(ctx context.Context, p Pick) (string, error)
+	// Browse runs the remote navigator until the person leaves it.
+	Browse(ctx context.Context, b Browse) error
+	// Secrets asks for passwords and host keys while connecting; nil when nobody can.
+	Secrets() Secrets
 }
+
+// Secrets answers what connecting needs from a person.
+type Secrets interface {
+	secret.Prompter
+	ConfirmHostKey(q remote.HostKeyQuestion) (bool, error)
+}
+
+// Review is the confirmation of a printed plan.
+type Review struct {
+	Verb      string // primary button: "Upload", "Roll back", "Restore"
+	Target    string
+	Env       string
+	Plan      Plan
+	Armed     bool // deletes start selected
+	Force     bool
+	Leftovers int // temp files of an interrupted run next to the items
+	Clean     bool
+	// Ask phrases the question for a selection.
+	Ask func(files, deletes int, size int64) string
+	// Diff returns the unified diff of an upload (del false) or delete.
+	Diff  func(del bool, i int) string
+	Extra int // changes that are not rows (folders, the marker)
+	// Alt is an optional second button ("Edit again") chosen with AltKey.
+	Alt, AltKey string
+}
+
+// Selection is what the person confirmed in a review.
+type Selection struct {
+	Files   []bool // per upload
+	Deletes []bool
+	Clean   bool
+	Alt     bool // the Alt button was chosen
+}
+
+// PickMode says what a picker looks for.
+type PickMode int
+
+const (
+	PickDir PickMode = iota
+	PickFile
+)
+
+// Pick configures the remote picker.
+type Pick struct {
+	Mode   PickMode
+	Title  string
+	Start  string
+	Target string
+	Live   bool
+	List   func(dir string) ([]remote.Entry, error)
+	// Mkdir creates a folder through the gate and returns a note; nil hides it.
+	Mkdir func(dir string) (string, error)
+}
+
+// Browse configures the remote navigator of hoist browse.
+type Browse struct {
+	Pick
+	LocalPath func(remotePath string) string
+	Download  func(e remote.Entry, dest string) (string, error)
+	Edit      func(remotePath string) (string, error)
+}
+
+// Nobody is the Interactor of a run without a terminal.
+type Nobody struct{}
+
+func (Nobody) Review(context.Context, Review) (Selection, bool, error) {
+	return Selection{}, false, nil
+}
+func (Nobody) YesNo(string, bool) (bool, error)            { return false, ErrNoPerson }
+func (Nobody) Ask(context.Context, string) (string, error) { return "", ErrNoPerson }
+func (Nobody) Pick(context.Context, Pick) (string, error)  { return "", ErrNoPerson }
+func (Nobody) Browse(context.Context, Browse) error        { return ErrNoPerson }
+func (Nobody) Secrets() Secrets                            { return nil }
 
 // Reporter shows what the checks before a yes/no confirmation found.
 type Reporter interface {
@@ -28,26 +113,20 @@ type Reporter interface {
 	LeftoversKept(n int)         // temp files of interrupted runs that stay
 }
 
-// Nobody is the Interactor of a run without a terminal.
-type Nobody struct{}
-
-func (Nobody) Review(deploy.Request) (deploy.Request, bool, error) {
-	return deploy.Request{}, false, nil
-}
-func (Nobody) Confirm(string) (bool, error) { return false, ErrNoPerson }
-
 // Confirm turns a prepared run into an approval. --yes (yes) skips asking;
-// otherwise the interactor reviews or asks question. Without anyone to ask,
-// the gate decides, which refuses unless a saved plan confirmed the run.
-func Confirm(p *deploy.Prepared, req deploy.Request, yes bool, ix Interactor, rep Reporter, question string) (deploy.Approval, error) {
+// otherwise the interactor reviews r (pick turns its selection into a
+// request) or asks question. Without anyone to ask, the gate decides, which
+// refuses unless a saved plan confirmed the run.
+func Confirm(ctx context.Context, p *deploy.Prepared, req deploy.Request, yes bool, ix Interactor, r Review, pick func(Selection) deploy.Request, rep Reporter, question string) (deploy.Approval, error) {
 	if !yes {
-		sel, ok, err := ix.Review(req)
+		sel, ok, err := ix.Review(ctx, r)
 		if err != nil {
 			return deploy.Approval{}, err
 		}
 		if ok {
-			sel.Confirm = deploy.ConfirmInteractive
-			return deploy.Authorize(p, sel)
+			chosen := pick(sel)
+			chosen.Confirm = deploy.ConfirmInteractive
+			return deploy.Authorize(p, chosen)
 		}
 	}
 	ch, err := p.Check(req)
@@ -62,7 +141,7 @@ func Confirm(p *deploy.Prepared, req deploy.Request, yes bool, ix Interactor, re
 		req.Confirm = deploy.ConfirmYes
 		return deploy.Authorize(p, req)
 	}
-	switch ok, err := ix.Confirm(question); {
+	switch ok, err := ix.YesNo(question, false); {
 	case errors.Is(err, ErrNoPerson):
 	case err != nil:
 		return deploy.Approval{}, err

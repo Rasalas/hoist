@@ -1,0 +1,403 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/remote"
+)
+
+// PushOptions are the flags of hoist push.
+type PushOptions struct {
+	Range        Range
+	Paths        []string
+	Delete       bool
+	DryRun       bool
+	Yes          bool
+	TrustHost    bool
+	Force        bool
+	ShowDiff     bool
+	Clean        bool
+	WithIncludes bool
+	Fast         bool
+	Plan         bool
+	Apply        string
+	// Changed lists flags given besides --apply; --apply refuses them.
+	Changed []string
+}
+
+// Push uploads what changed since the base (hoist push).
+func (a *App) Push(ctx context.Context, o PushOptions) error {
+	if o.Apply != "" {
+		return a.applyPush(ctx, o)
+	}
+	if o.Plan && o.DryRun {
+		return Usagef("--plan connects and checks the server; it does not combine with --dry-run")
+	}
+	pl, err := a.newPlanned(o.Range, o.Paths)
+	if err != nil {
+		return err
+	}
+	pl.withIncludes, pl.fast = o.WithIncludes, o.Fast
+	if o.DryRun {
+		return a.dryRun(pl, o)
+	}
+	if err := a.confirmable("push", pl.sess.Target.IsLive(), o.Yes, o.Plan, a.asks()); err != nil {
+		return err
+	}
+	return a.pushRun(ctx, pl, o, nil)
+}
+
+// asks reports whether a person can answer this run's questions.
+func (a *App) asks() bool {
+	_, nobody := a.Ask.(Nobody)
+	return !nobody
+}
+
+func (a *App) dryRun(pl *planned, o PushOptions) error {
+	if pl.rf.Since == "remote" {
+		return Usagef("--dry-run never connects, so it cannot read the deploy marker; use hoist status --since remote")
+	}
+	if err := pl.build(); err != nil {
+		return err
+	}
+	rep := a.newRunReport("push", pl.sess)
+	rep.PlanReport = pl.report("push")
+	rep.Result = "dry-run"
+	a.header("push", pl.sess, "dry run")
+	a.targetCard(pl.sess, offlineStatus(pl))
+	notes := planNotes(pl, nil)
+	if withIncludes(pl) && pl.rng != nil && len(pl.sess.Target.Include) > 0 {
+		notes = append(notes, muted("include files are compared with the server only when hoist connects; the dry run leaves them out"))
+	}
+	a.emit(PlanCard{Plan: offlinePlan(pl, o.Delete, notes)})
+	a.emit(Remark{Text: "Dry run: nothing was uploaded or deleted."})
+	a.emit(Report{Doc: rep})
+	return nil
+}
+
+// withIncludes reports whether a range push also deploys include files.
+func withIncludes(pl *planned) bool {
+	return pl.withIncludes || pl.sess.Target.IncludeWithRanges
+}
+
+// pushOp prepares a push: read the marker, plan, inspect.
+func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, error) {
+	if err := pl.readMarker(ctx, c); err != nil {
+		return nil, Failure(err)
+	}
+	if err := pl.build(); err != nil {
+		return nil, err
+	}
+	if err := pl.checkIncludes(ctx, c, withIncludes(pl), pl.fast); err != nil {
+		return nil, Failure(err)
+	}
+	o := newOp(pl.sess, c, deploy.KindDeploy)
+	o.spec.Uploads = append(append([]deploy.Item{}, pl.plan.Uploads...), pl.includes...)
+	o.spec.Deletes = pl.plan.Deletes
+	o.spec.PrevMarker = pl.markerRaw
+	if pl.rng != nil || pl.mode == modeAll {
+		o.spec.Commit = pl.head()
+	}
+	o.spec.BaseCommit = pl.baseCommit()
+	o.baseLabel = "base " + gitdiff.Short(o.spec.BaseCommit)
+	var blobs *gitdiff.Blobs
+	if pl.repo != nil && o.spec.BaseCommit != "" {
+		b, err := pl.repo.OpenBlobs()
+		if err != nil {
+			return nil, Failure(err)
+		}
+		blobs = b
+		defer blobs.Close()
+	}
+	o.spec.Base, o.baseNote = pl.baseFunc(blobs)
+	o.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) {
+		if !pl.complete(fromGit(in.Uploads) + fromGit(in.Identical)) {
+			return nil, false
+		}
+		m, _ := pl.newMarker(in.BackupID)
+		return m, false
+	}
+	if pl.empty() {
+		return o, nil
+	}
+	if err := o.inspect(ctx, a.checkProgress); err != nil {
+		return nil, Failure(err)
+	}
+	pl.includes = nil
+	for _, it := range o.uploads() {
+		if it.Include {
+			pl.includes = append(pl.includes, it)
+		}
+	}
+	return o, nil
+}
+
+// checkProgress is the Busy line while Inspect backs up server files.
+func (a *App) checkProgress(done, total int) {
+	a.emit(Busy{Text: fmt.Sprintf("Backing up and checking server files  %d of %d", done, total)})
+}
+
+// pushRun connects, shows the plan and uploads. With a saved plan (apply)
+// it runs that plan without asking.
+func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *SavedPlan) error {
+	t := pl.sess.Target
+	rep := a.newRunReport("push", pl.sess)
+	rep.PlanReport = pl.report("push")
+	a.header("push", pl.sess)
+	c, err := a.connect(ctx, t, po.TrustHost)
+	if err != nil {
+		return a.fail(rep, Failure(err))
+	}
+	defer c.Close()
+	a.emit(Busy{Text: "Reading the deploy marker"})
+	o, err := a.pushOp(ctx, pl, c)
+	a.emit(Idle{})
+	a.targetCard(pl.sess, append(c.status(), markerNotes(pl.marker, pl.markerRead)...))
+	if saved != nil && pl.markerRead && deploy.MarkerSum(pl.markerRaw) != saved.Marker {
+		// A new marker moves the base, so check it before the plan is compared.
+		return a.planDrifted(rep, saved, "the deploy marker changed")
+	}
+	if err != nil {
+		return a.fail(rep, err)
+	}
+	rep.PlanReport = pl.report("push")
+	f := &flow{a: a, command: "push", o: o, rep: rep, verb: "Upload", prep: "to", armed: po.Delete, force: po.Force,
+		yes: po.Yes && !t.IsLive(), clean: po.Clean, showDiff: po.ShowDiff,
+		plan: Plan{Title: "Plan", Meta: rangeMeta(pl), Notes: planNotes(pl, o)}}
+	if saved != nil && pl.empty() {
+		return a.done(rep, saved.stale("there is nothing to upload any more"))
+	}
+	if pl.empty() {
+		f.plan.Empty = "Nothing to hoist: no changes in " + rangeLabel(pl) + "."
+		f.printPlan()
+		rep.Result = "nothing"
+		return a.done(rep, nil)
+	}
+	defer o.discard()
+	rep.Backup = o.backupID()
+	for _, it := range o.identical() {
+		rep.Identical = append(rep.Identical, it.Rel)
+	}
+	if o.baseNote != "" {
+		rep.Warnings = append(rep.Warnings, o.baseNote)
+	}
+	if saved != nil {
+		return saved.apply(ctx, f)
+	}
+	if len(o.uploads())+len(o.deletes()) == 0 {
+		f.plan.Empty = "Nothing to hoist: the server already has every planned file. The deploy marker was not changed."
+		f.printPlan()
+		rep.Result = "nothing"
+		return a.done(rep, nil)
+	}
+	if po.Plan {
+		return f.savePlan(pl)
+	}
+	appr, err := f.confirm(ctx)
+	if err != nil {
+		return a.done(rep, err)
+	}
+	if ups, dels := appr.Selection(); len(ups)+len(dels) == 0 {
+		a.emit(Remark{Text: "Nothing selected; nothing changed. Pass --delete to delete the files listed above.", Gap: true})
+		rep.Result = "nothing"
+		return a.done(rep, nil)
+	}
+	return f.execute(ctx, appr)
+}
+
+// applyConflicts rejects flags that would change a saved plan.
+func applyConflicts(changed []string, paths int) error {
+	var bad []string
+	for _, f := range changed {
+		bad = append(bad, "--"+f)
+	}
+	if paths > 0 {
+		bad = append(bad, "paths")
+	}
+	if len(bad) > 0 {
+		return Usagef("--apply runs the saved plan as it is; %s cannot change it (run --plan again instead)", strings.Join(bad, ", "))
+	}
+	return nil
+}
+
+// applyPush runs a plan saved by hoist push --plan.
+func (a *App) applyPush(ctx context.Context, po PushOptions) error {
+	p, err := a.LoadProject()
+	if err != nil {
+		return err
+	}
+	if err := applyConflicts(po.Changed, len(po.Paths)); err != nil {
+		return err
+	}
+	sp, err := a.loadPlan(p.Root, po.Apply, "push")
+	if err != nil {
+		return err
+	}
+	o := sp.Options
+	po.Force, po.Clean, po.Delete = o.Force, o.Clean, sp.Armed
+	name := a.TargetName
+	if name == "" {
+		name = sp.Target.Name
+	}
+	s, err := a.session(p, name)
+	if err != nil {
+		return err
+	}
+	pl, err := a.plannedFor(s, Range{Since: o.Since, SinceDate: o.SinceDate, Uncommitted: o.Uncommitted, All: o.All}, o.Paths)
+	if err != nil {
+		return err
+	}
+	pl.withIncludes, pl.fast = o.WithIncludes, o.Fast
+	if err := sp.checkTarget(pl.sess.Target); err != nil {
+		return err
+	}
+	if head := pl.head(); sp.Head != "" && head != sp.Head {
+		return sp.stale("HEAD moved from %s to %s", gitdiff.Short(sp.Head), gitdiff.Short(head))
+	}
+	return a.pushRun(ctx, pl, po, sp)
+}
+
+// rangeMeta is the plan card's context: the commit range or mode.
+func rangeMeta(pl *planned) []string {
+	switch pl.mode {
+	case modePaths:
+		return []string{"explicit paths"}
+	case modeAll:
+		return []string{"all files"}
+	}
+	r := pl.rng
+	if r == nil {
+		return nil
+	}
+	what := gitdiff.Short(pl.head())
+	if pl.rf.Uncommitted {
+		what = "working tree"
+	}
+	return []string{gitdiff.Short(r.Base) + ".." + what, fmt.Sprintf("%d %s", r.Commits, plural(r.Commits, "commit"))}
+}
+
+// planNotes are the lines below the plan rows.
+func planNotes(pl *planned, o *op) []Note {
+	var notes []Note
+	if o != nil && o.prep != nil {
+		if n := len(o.identical()); n > 0 {
+			notes = append(notes, muted(fmt.Sprintf("%d %s already identical on the server and not listed", n, plural(n, "file is", "files are"))))
+		}
+	}
+	if o != nil && o.baseNote != "" {
+		notes = append(notes, warnNote(o.baseNote))
+	}
+	if n := len(pl.dirty); n > 0 {
+		notes = append(notes, muted(fmt.Sprintf("%d uncommitted %s not in this plan (--uncommitted includes them)", n, plural(n, "file"))))
+	}
+	if pl.dirtyPlanned > 0 {
+		notes = append(notes, muted(fmt.Sprintf("%d planned %s uncommitted edits; the working-tree version is uploaded", pl.dirtyPlanned, plural(pl.dirtyPlanned, "file has", "files have"))))
+	}
+	if pl.includeChanges > 0 && !withIncludes(pl) {
+		notes = append(notes, infoNote(includeHint(pl)))
+	}
+	sk := pl.plan.Skipped
+	for i, s := range sk {
+		if i == 5 {
+			notes = append(notes, muted(fmt.Sprintf("and %d more skipped", len(sk)-5)))
+			break
+		}
+		notes = append(notes, muted("skipped "+s.Path+" ("+s.Reason+")"))
+	}
+	return notes
+}
+
+// offlineStatus is the target card's status line without a connection.
+func offlineStatus(pl *planned) []Note {
+	parts := []Note{muted("auth: " + authLabel(pl.sess.Target))}
+	switch {
+	case pl.marker != nil || pl.markerRead:
+		parts = append(parts, markerNotes(pl.marker, pl.markerRead)...)
+	case pl.mode == modeMergeBase:
+		parts = append(parts, muted("deploy marker not read (offline)"))
+	}
+	return parts
+}
+
+// offlinePlan is the plan as git sees it: line counts against the base commit.
+func offlinePlan(pl *planned, armed bool, notes []Note) Plan {
+	p := Plan{Title: "Plan", Meta: rangeMeta(pl), Notes: notes, Summary: true}
+	var blobs *gitdiff.Blobs
+	if pl.repo != nil && pl.baseCommit() != "" {
+		if b, err := pl.repo.OpenBlobs(); err == nil {
+			blobs = b
+			defer blobs.Close()
+		}
+	}
+	base, _ := pl.baseFunc(blobs)
+	for _, it := range pl.plan.Uploads {
+		f := File{Path: it.Rel, Size: it.Size, Include: it.Include, Change: Modified}
+		switch it.Kind {
+		case gitdiff.Added:
+			f.Change = Added
+		case gitdiff.Renamed:
+			f.Change, f.OldPath = Renamed, it.OldRel
+		}
+		if !it.Include && it.Size <= maxCountSize {
+			if local, err := os.ReadFile(it.Local); err == nil {
+				e, _ := base(it)
+				f.Add, f.Del, f.Lines = gitdiff.Count(e.Content, local)
+			}
+		}
+		p.Files = append(p.Files, f)
+	}
+	for _, it := range pl.plan.Deletes {
+		f := File{Path: it.Rel, Change: Removed, Off: !armed}
+		if e, err := base(it); err == nil && e.Content != nil {
+			_, f.Del, f.Lines = gitdiff.Count(e.Content, nil)
+			f.Size = e.Size
+		}
+		p.Deletes = append(p.Deletes, f)
+	}
+	if len(p.Deletes) > 0 && !armed {
+		p.DeleteNote = "stays on the server unless deletes are armed (--delete)"
+	}
+	if pl.plan.Empty() {
+		p.Empty = "Nothing to hoist: no changes in " + rangeLabel(pl) + "."
+	}
+	return p
+}
+
+// rangeLabel describes the base and range in one line.
+func rangeLabel(pl *planned) string {
+	r := pl.rng
+	switch pl.mode {
+	case modePaths:
+		return "explicit paths"
+	case modeAll:
+		return "all files below the local root"
+	}
+	what := "HEAD"
+	if pl.rf.Uncommitted {
+		what = "uncommitted"
+	}
+	n := fmt.Sprintf("%d %s", r.Commits, plural(r.Commits, "commit"))
+	switch pl.mode {
+	case modeMarker:
+		return fmt.Sprintf("%s..%s (%s since the deployed commit)", gitdiff.Short(r.Base), what, n)
+	case modeDate:
+		return fmt.Sprintf("%s..%s (%s; last commit %s: %s)", gitdiff.Short(r.Base), what, n, r.BaseRef, pl.repo.Describe(r.Base))
+	}
+	return fmt.Sprintf("%s..%s (%s, merge-base %s)", r.BaseRef, what, n, gitdiff.Short(r.Base))
+}
+
+// report describes the plan for the result document.
+func (pl *planned) report(command string) PlanReport {
+	r := PlanReport{Command: command, Target: pl.sess.Target, MarkerChecked: pl.markerRead, Marker: pl.marker,
+		Uploads: pl.plan.Uploads, Deletes: pl.plan.Deletes, Skipped: pl.plan.Skipped, Includes: pl.includes, IncludeChanges: pl.includeChanges}
+	r.Base = &Base{Mode: pl.mode}
+	if rg := pl.rng; rg != nil {
+		r.Base.Ref, r.Base.Commit, r.Base.Head, r.Base.Commits, r.Base.Exact = rg.BaseRef, rg.Base, rg.Head, rg.Commits, rg.Exact
+	}
+	return r
+}

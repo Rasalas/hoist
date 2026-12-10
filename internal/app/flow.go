@@ -1,0 +1,369 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/ui/format"
+)
+
+// flow is the review, confirmation and run shared by push, rollback,
+// restore, mark and edit once an op has been inspected.
+type flow struct {
+	a        *App
+	command  string
+	o        *op
+	rep      *RunReport
+	verb     string // primary button: "Upload", "Roll back", "Restore"
+	prep     string // "to" or "on" in the question
+	armed    bool   // deletes take part
+	force    bool   // drift does not block
+	yes      bool   // confirmed by flag
+	clean    bool   // --clean
+	showDiff bool
+	plan     Plan // title, meta and notes; files are filled in
+	files    []File
+	deletes  []File
+	extra    int                               // changes that are not files (folders, the marker)
+	done     string                            // what a run of only such changes did, for the result card
+	ask      func(n, d int, size int64) string // overrides the question
+	planOpts *PlanOptions                      // what --plan records besides the files (restore)
+}
+
+// prepare computes the rows of the plan.
+func (f *flow) prepare() {
+	f.files, f.deletes = nil, nil
+	for _, it := range f.o.uploads() {
+		f.files = append(f.files, f.o.planFile(it))
+	}
+	for _, it := range f.o.deletes() {
+		v := f.o.planFile(it)
+		v.Off = !f.armed
+		f.deletes = append(f.deletes, v)
+	}
+}
+
+// card is the plan with the current rows.
+func (f *flow) card() Plan {
+	p := f.plan
+	if p.Title == "" {
+		p.Title = "Plan"
+	}
+	p.Files, p.Deletes = f.files, f.deletes
+	p.Meta = append([]string(nil), p.Meta...)
+	p.Summary = len(f.files)+len(f.deletes) > 0
+	if len(f.deletes) > 0 && !f.armed && p.DeleteNote == "" {
+		p.DeleteNote = "stays on the server unless deletes are armed (d, or --delete)"
+	}
+	return p
+}
+
+func (f *flow) printPlan() { f.a.emit(PlanCard{Plan: f.card()}) }
+
+func (f *flow) question(n, d int, size int64) string {
+	if f.ask != nil {
+		return f.ask(n, d, size)
+	}
+	q := fmt.Sprintf("%s %d %s", f.verb, n, plural(n, "file"))
+	if d > 0 {
+		q += fmt.Sprintf(" and delete %d", d)
+	}
+	return q + " " + f.prep + " " + f.o.sess.Target.Name + "?"
+}
+
+// selection applies a confirmed choice to the op's items.
+func (f *flow) selection(files, deletes []bool) (ups, dels []deploy.Item) {
+	for i, it := range f.o.uploads() {
+		if files == nil || files[i] {
+			ups = append(ups, it)
+		}
+	}
+	for i, it := range f.o.deletes() {
+		if (deletes == nil && f.armed) || (deletes != nil && deletes[i]) {
+			dels = append(dels, it)
+		}
+	}
+	return ups, dels
+}
+
+// request is what the flow asks the gate for, before anyone confirmed it.
+func (f *flow) request(ups, dels []deploy.Item, clean bool) deploy.Request {
+	return deploy.Request{Uploads: ups, Deletes: dels, Armed: f.armed, Force: f.force, Clean: clean}
+}
+
+// review is what the Interactor shows to confirm the plan.
+func (f *flow) review() Review {
+	t := f.o.sess.Target
+	return Review{Verb: f.verb, Target: t.Name, Env: EnvLabel(t), Plan: f.card(), Armed: f.armed, Force: f.force,
+		Leftovers: len(f.o.prep.Leftovers()), Clean: f.clean, Ask: f.question, Extra: f.extra,
+		Diff: func(del bool, i int) string {
+			if del {
+				return f.o.itemDiff(f.o.deletes()[i])
+			}
+			return f.o.itemDiff(f.o.uploads()[i])
+		}}
+}
+
+// confirm shows the plan and asks. It returns the approval to run.
+func (f *flow) confirm(ctx context.Context) (deploy.Approval, error) {
+	t := f.o.sess.Target
+	f.prepare()
+	f.printPlan()
+	f.rep.Leftovers = append(f.rep.Leftovers, f.o.prep.Leftovers()...)
+	ups, dels := f.selection(nil, nil)
+	pick := func(sel Selection) deploy.Request {
+		ups, dels := f.selection(sel.Files, sel.Deletes)
+		req := f.request(ups, dels, sel.Clean)
+		req.Armed = true // the list shows deletes selected only once armed
+		return req
+	}
+	a, err := Confirm(ctx, f.o.prep, f.request(ups, dels, f.clean), f.yes, f.a.Ask, f.review(), pick, f, f.question(len(ups), len(dels), 0))
+	switch {
+	case errors.Is(err, ErrDeclined):
+		return a, ErrCancelled
+	case errors.Is(err, deploy.ErrUnconfirmed) || errors.Is(err, deploy.ErrYesOnLive):
+		return a, f.a.refuseUnconfirmed(f.command, t.IsLive(), f.yes)
+	}
+	return a, f.gateErr(err)
+}
+
+// check runs the gate's checks without a confirmation and reports drift.
+func (f *flow) check(req deploy.Request) (deploy.Checked, error) {
+	ch, err := f.o.prep.Check(req)
+	if err != nil {
+		return ch, f.gateErr(err)
+	}
+	f.Forced(ch.Forced)
+	return ch, nil
+}
+
+// gateErr reports what the gate refused and maps it to an exit code.
+func (f *flow) gateErr(err error) error {
+	var de *deploy.DriftError
+	if errors.As(err, &de) {
+		return f.reportDrift(de.States)
+	}
+	return err
+}
+
+// Forced notes drift that --force overrides (Reporter).
+func (f *flow) Forced(drift []deploy.State) {
+	if len(drift) == 0 {
+		return
+	}
+	for _, st := range drift {
+		f.rep.Drift = append(f.rep.Drift, Drift{st.Item.Rel, st.Drift})
+	}
+	f.a.emit(Message{Kind: MessageWarn, Title: []string{fmt.Sprintf("--force: replacing %d %s changed on the server", len(drift), plural(len(drift), "file"))},
+		Notes: []Note{muted("the server copies are in " + f.o.relBackup())}})
+}
+
+// LeftoversKept notes temp files that stay on the server (Reporter).
+func (f *flow) LeftoversKept(n int) {
+	f.a.emit(Message{Kind: MessageWarn, Title: []string{fmt.Sprintf("%d temp %s from an interrupted run", n, plural(n, "file"))},
+		Notes: []Note{muted("left in place; pass --clean or run hoist clean to remove them")}})
+}
+
+// reportDrift explains files that changed on the server; nothing runs (exit 3).
+func (f *flow) reportDrift(drift []deploy.State) error {
+	for _, st := range drift {
+		f.rep.Drift = append(f.rep.Drift, Drift{st.Item.Rel, st.Drift})
+	}
+	f.rep.Result = "drift"
+	var notes []Note
+	for _, d := range drift {
+		notes = append(notes, badNote(d.Item.Rel+"  "+d.Drift))
+	}
+	notes = append(notes, muted("nothing was changed; --show-diff shows the differences, --force overrides"))
+	f.a.emit(Message{Kind: MessageFail, Title: []string{fmt.Sprintf("%d %s changed on the server", len(drift), plural(len(drift), "file"))}, Notes: notes})
+	if f.showDiff {
+		for _, d := range drift {
+			if diff := f.o.diff(d); diff != "" {
+				f.a.emit(Diff{Text: diff})
+			}
+		}
+	}
+	return Silent(ExitDrift)
+}
+
+// confirmable refuses before connecting when nobody can confirm the run.
+func (a *App) confirmable(command string, live, yes, plan, asks bool) error {
+	if plan || asks {
+		return nil
+	}
+	kind := deploy.ConfirmNone
+	if yes {
+		kind = deploy.ConfirmYes
+	}
+	if deploy.CanConfirm(live, kind) == nil {
+		return nil
+	}
+	return a.refuseUnconfirmed(command, live, yes)
+}
+
+// refuseUnconfirmed explains how to run without a terminal.
+func (a *App) refuseUnconfirmed(command string, live, yes bool) error {
+	if live {
+		var lines []string
+		if yes {
+			lines = append(lines, "--yes only confirms staging and dev targets.")
+		}
+		lines = append(lines, "Save the plan and apply exactly that plan:", "  hoist "+command+" --plan", "  hoist "+command+" --apply <plan id>")
+		a.emit(Fail{Text: fmt.Sprintf("refusing to run hoist %s on a LIVE target without a terminal to confirm on.", command), Lines: lines})
+		return Silent(ExitUsage)
+	}
+	a.emit(Fail{Text: fmt.Sprintf("refusing to run hoist %s without confirmation.", command),
+		Lines: []string{fmt.Sprintf("Re-run with --yes, or save the plan with hoist %s --plan and run hoist %s --apply <plan id>.", command, command)}})
+	return Silent(ExitUsage)
+}
+
+// execute runs an approved selection with progress and reports the result.
+func (f *flow) execute(ctx context.Context, appr deploy.Approval) error {
+	o := f.o
+	ups, dels := appr.Selection()
+	f.a.emit(RunStart{Items: append(append([]deploy.Item{}, ups...), dels...), Temp: o.sess.Target.TempFile()})
+	out := o.execute(ctx, appr, func(e deploy.Event) { f.a.emit(RunStep{Event: e}) })
+	f.a.emit(RunEnd{})
+	f.outcome(out)
+	f.result(ctx, out)
+	code := exitCode(out, ctx.Err() != nil)
+	if code == ExitOK {
+		return f.finish(nil)
+	}
+	return f.finish(Silent(code))
+}
+
+// outcome records what a run did in the report.
+func (f *flow) outcome(out deploy.Outcome) {
+	r := f.rep
+	r.Result = string(out.State)
+	r.Files = out.Results
+	r.Cleaned = append(r.Cleaned, out.Cleaned...)
+	r.Warnings = append(r.Warnings, out.Warnings...)
+	r.RestoreErrors = nil
+	for _, e := range out.RestoreErrs {
+		r.RestoreErrors = append(r.RestoreErrors, fmt.Sprint(e))
+	}
+	if out.Err != nil {
+		r.Error = out.Err.Error()
+	}
+	if out.Marker != nil && out.State == deploy.Complete {
+		r.MarkerWritten = true
+		r.Written, _ = meta.ParseMarker(out.Marker)
+	}
+}
+
+// result reports the card that ends a run.
+func (f *flow) result(ctx context.Context, out deploy.Outcome) {
+	o := f.o
+	written := out.Marker
+	sum := deploy.Summarize(out.Results)
+	var counts []string
+	if sum.Uploaded > 0 {
+		counts = append(counts, fmt.Sprintf("%d uploaded (%s)", sum.Uploaded, format.Size(sum.Bytes)))
+	}
+	if sum.Deleted > 0 {
+		counts = append(counts, fmt.Sprintf("%d deleted", sum.Deleted))
+	}
+	if f.done != "" {
+		counts = append(counts, f.done)
+	}
+	if len(counts) == 0 {
+		counts = append(counts, "no files changed")
+	}
+	counts[len(counts)-1] += " in " + format.Duration(out.Took)
+	var notes []Note
+	for _, r := range out.Results {
+		if r.Status == deploy.Failed {
+			notes = append(notes, badNote(fmt.Sprintf("%s %s: %v", r.Item.Op, r.Item.Rel, r.Err)))
+		}
+	}
+	for _, p := range out.Cleaned {
+		notes = append(notes, infoNote("removed leftover "+p))
+	}
+	for _, w := range out.Warnings {
+		notes = append(notes, warnNote(w))
+	}
+	backup := muted("backup "+o.backupID(), "undo with hoist rollback "+o.backupID())
+	switch out.State {
+	case deploy.Complete:
+		switch {
+		case f.done != "" && len(out.Results) == 0: // the title already says it
+		case written != nil && o.spec.Kind == deploy.KindRollback:
+			notes = append(notes, okNote("deploy marker restored"))
+		case written != nil:
+			notes = append(notes, okNote("deploy marker updated"))
+		case o.spec.Kind == deploy.KindDeploy:
+			notes = append(notes, muted("deploy marker not updated (partial deploy)"))
+		case o.marked:
+			notes = append(notes, okNote("deploy marker restored"))
+		}
+		// Removed folders are not recorded, so a folder-only rollback has nothing to undo.
+		if len(out.Results) > 0 || o.marked || len(o.spec.Mkdirs) > 0 {
+			notes = append(notes, backup)
+		}
+		f.a.emit(Message{Kind: MessageOK, Title: append([]string{"Done"}, counts...), Notes: notes})
+	case deploy.Unchanged:
+		title := "Failed: " + errText(out.Err)
+		if ctx.Err() != nil {
+			title = "Stopped"
+		}
+		notes = append(notes, muted("nothing on the server was changed; temp files were removed"))
+		f.a.emit(Message{Kind: MessageFail, Title: []string{title}, Notes: notes})
+	case deploy.Restored:
+		notes = append(notes, muted(fmt.Sprintf("the %d %s already swapped were restored from the backup; the server is as before", sum.RolledBack, plural(sum.RolledBack, "file"))))
+		f.a.emit(Message{Kind: MessageFail, Title: []string{"Failed during the swap: " + errText(out.Err)}, Notes: notes})
+	case deploy.Inconsistent:
+		for _, e := range out.RestoreErrs {
+			notes = append(notes, badNote("restore "+e.Error()))
+		}
+		notes = append(notes, textNote(fmt.Sprintf("the originals are in %s; fix the cause and run hoist rollback %s", o.relBackup(), o.backupID())))
+		f.a.emit(Message{Kind: MessageFail, Title: []string{"Server in a mixed state: " + errText(out.Err)}, Notes: notes})
+	case deploy.MarkerFailed:
+		notes = append(notes, muted("the next --since remote uses the previous marker"), backup)
+		f.a.emit(Message{Kind: MessageWarn, Title: []string{"All files are live, but the deploy marker was not written: " + errText(out.Err)}, Notes: notes})
+	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return "unknown error"
+	}
+	return err.Error()
+}
+
+// finish emits the run's report and passes err through.
+func (f *flow) finish(err error) error { return f.a.done(f.rep, err) }
+
+// newRunReport starts the report of command.
+func (a *App) newRunReport(command string, t *Session) *RunReport {
+	r := &RunReport{}
+	r.Command = command
+	if t != nil {
+		r.Target = t.Target
+	}
+	return r
+}
+
+// fail reports an error that happened before anything ran.
+func (a *App) fail(r *RunReport, err error) error {
+	r.Result = "error"
+	r.Error = err.Error()
+	return a.done(r, err)
+}
+
+// done completes the report with err's exit code and emits it.
+func (a *App) done(r *RunReport, err error) error {
+	r.ExitCode = ExitCode(err)
+	if r.Result == "" && err != nil {
+		r.Result = "error"
+		if r.Error == "" {
+			r.Error = err.Error()
+		}
+	}
+	a.emit(Report{Doc: r})
+	return err
+}

@@ -1,10 +1,11 @@
-package cmd
+package app
 
 import (
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
@@ -16,7 +17,7 @@ import (
 // op is one run against a connected server: the spec handed to the gate
 // and, once inspected, the prepared run (ADR 024).
 type op struct {
-	sess      *session
+	sess      *Session
 	client    remote.Client
 	spec      deploy.Spec
 	prep      *deploy.Prepared
@@ -25,10 +26,10 @@ type op struct {
 	marked    bool   // the run wrote or removed the deploy marker
 }
 
-func newOp(s *session, c remote.Client, kind string) *op {
-	t := s.target
-	return &op{sess: s, client: c, spec: deploy.Spec{Strategy: s.strategy, Kind: kind, Target: t.Name, Live: t.IsLive(), RemoteRoot: t.RemoteRoot, Temp: t.TempFile(),
-		Backups: deploy.Backups{Dir: filepath.Join(s.project.Root, config.BackupsDir)}}}
+func newOp(s *Session, c remote.Client, kind string) *op {
+	t := s.Target
+	return &op{sess: s, client: c, spec: deploy.Spec{Strategy: s.Strategy, Kind: kind, Target: t.Name, Live: t.IsLive(), RemoteRoot: t.RemoteRoot, Temp: t.TempFile(),
+		Backups: deploy.Backups{Dir: filepath.Join(s.Project.Root, config.BackupsDir)}}}
 }
 
 // inspect backs up the remote files the candidates touch into a new backup
@@ -78,11 +79,96 @@ func (o *op) backupDir() string {
 	return o.prep.BackupDir()
 }
 
+// relBackup is the backup folder relative to the project.
+func (o *op) relBackup() string {
+	return strings.TrimPrefix(o.backupDir(), o.sess.Project.Root+string(os.PathSeparator))
+}
+
 // discard drops the backup unless a run changed the server.
 func (o *op) discard() {
 	if o.prep != nil {
 		o.prep.Discard()
 	}
+}
+
+// state is what Inspect found for an item (nothing before an inspection).
+func (o *op) state(it deploy.Item) deploy.State {
+	if o.prep == nil {
+		return deploy.State{}
+	}
+	return o.prep.State(it)
+}
+
+// serverCopy reads the backed-up server version of an item (nil when absent).
+func (o *op) serverCopy(it deploy.Item) ([]byte, bool) {
+	st := o.state(it)
+	if !st.Exists || st.Saved == "" {
+		return nil, false
+	}
+	b, err := os.ReadFile(filepath.Join(o.backupDir(), filepath.FromSlash(st.Saved)))
+	return b, err == nil
+}
+
+// maxCountSize keeps line counting away from large files.
+const maxCountSize = 4 << 20
+
+// planFile describes what an item changes on the server.
+func (o *op) planFile(it deploy.Item) File {
+	f := File{Path: it.Rel, Size: it.Size, Include: it.Include}
+	st := o.state(it)
+	f.Drift = st.Drift
+	if it.Op == deploy.Delete {
+		f.Change = Removed
+		f.Size = st.Size
+		if st.Size <= maxCountSize {
+			if server, ok := o.serverCopy(it); ok {
+				_, f.Del, f.Lines = gitdiff.Count(server, nil)
+			}
+		}
+		return f
+	}
+	switch {
+	case it.Kind == gitdiff.Renamed && it.OldRel != "":
+		f.Change, f.OldPath = Renamed, it.OldRel
+	case !st.Exists:
+		f.Change = Added
+	default:
+		f.Change = Modified
+	}
+	if it.Include || it.Size > maxCountSize || st.Size > maxCountSize {
+		return f
+	}
+	local, err := os.ReadFile(it.Local)
+	if err != nil {
+		return f
+	}
+	server, _ := o.serverCopy(it)
+	f.Add, f.Del, f.Lines = gitdiff.Count(server, local)
+	return f
+}
+
+// itemDiff is the unified diff of what an item changes on the server.
+func (o *op) itemDiff(it deploy.Item) string {
+	if it.Include || it.Size > maxCountSize {
+		return ""
+	}
+	server, _ := o.serverCopy(it)
+	var local []byte
+	if it.Op == deploy.Upload {
+		b, err := os.ReadFile(it.Local)
+		if err != nil {
+			return err.Error()
+		}
+		local = b
+	}
+	if _, _, text := gitdiff.Count(server, local); !text {
+		return ""
+	}
+	d, err := gitdiff.UnifiedDiff(it.Rel+" (server)", server, it.Rel+" (new)", local)
+	if err != nil {
+		return err.Error()
+	}
+	return d
 }
 
 // diff shows how the server copy differs from what hoist expected there.
@@ -137,15 +223,15 @@ func fromGit(items []deploy.Item) int {
 func exitCode(out deploy.Outcome, cancelled bool) int {
 	switch out.State {
 	case deploy.Complete:
-		return exitOK
+		return ExitOK
 	case deploy.Inconsistent:
-		return exitInconsistent
+		return ExitInconsistent
 	case deploy.Unchanged:
 		if cancelled && out.Stage == deploy.StageUpload && failedCount(out) == 0 {
-			return exitAbort
+			return ExitAbort
 		}
 	}
-	return exitFailure
+	return ExitFailure
 }
 
 func failedCount(out deploy.Outcome) int {
@@ -158,12 +244,12 @@ func failedCount(out deploy.Outcome) int {
 	return n
 }
 
-// createFolder creates dir on the server through the gate; the person
-// confirmed it in the picker.
-func createFolder(ctx context.Context, s *session, c remote.Client, dir string) (string, error) {
+// CreateFolder creates dir on the server through the gate; the person
+// confirmed it in the picker. It returns the backup id, so hoist rollback removes it again.
+func CreateFolder(ctx context.Context, s *Session, c remote.Client, dir string) (string, error) {
 	o := newOp(s, c, deploy.KindMkdir)
 	o.spec.Mkdirs = []string{dir}
-	if _, raw, err := (meta.Store{C: c, Root: s.target.RemoteRoot}).ReadMarker(ctx); err == nil || raw != nil {
+	if _, raw, err := (meta.Store{C: c, Root: s.Target.RemoteRoot}).ReadMarker(ctx); err == nil || raw != nil {
 		o.spec.PrevMarker = raw
 	}
 	prep, err := deploy.PrepareDirs(ctx, c, o.spec)

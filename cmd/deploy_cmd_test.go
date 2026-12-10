@@ -3,16 +3,13 @@ package cmd
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
-	"github.com/rasalas/hoist/internal/secret"
 )
 
 // fakeServer routes every connection to mem for the duration of the test.
@@ -198,46 +195,6 @@ func TestSinceDateResolvesACommit(t *testing.T) {
 	_, errOut, code = run(t, dir, "status", "--offline", "--since-date", "1990-01-01")
 	if code != exitUsage {
 		t.Errorf("no commit before 1990: code %d %s", code, errOut)
-	}
-}
-
-type scriptedPrompter struct{ asked []string }
-
-func (p *scriptedPrompter) PromptSecret(req secret.Request, checked []secret.Check, canStore bool) (string, bool, error) {
-	p.asked = append(p.asked, req.Key)
-	return "typed-again", false, nil
-}
-
-func TestRejectedPasswordIsAskedOnce(t *testing.T) {
-	t.Setenv("HOIST_TEST_PW", "stale")
-	var got []string
-	dial := func(_ context.Context, o remote.Options) (remote.Client, error) {
-		pw, err := o.Password()
-		if err != nil {
-			return nil, err
-		}
-		got = append(got, pw)
-		if pw != "typed-again" {
-			return nil, &remote.AuthError{Err: errors.New("530 Login incorrect")}
-		}
-		return remotetest.NewMem(nil), nil
-	}
-
-	p := &scriptedPrompter{}
-	tg := &config.Target{Name: "web", Protocol: "ftp", Host: "h.example.invalid", User: "u", Password: "env:HOIST_TEST_PW"}
-	c := &connector{dialer: dial, target: tg, prompter: p, warn: func(string) {}}
-	if _, err := c.dial(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(got, ",") != "stale,typed-again" || len(p.asked) != 1 {
-		t.Errorf("passwords tried %v, prompts %v", got, p.asked)
-	}
-
-	// Without anyone to ask, the rejection is final.
-	got = nil
-	c = &connector{dialer: dial, target: tg, warn: func(string) {}}
-	if _, err := c.dial(context.Background()); err == nil || len(got) != 1 {
-		t.Errorf("non-interactive: err %v, tries %v", err, got)
 	}
 }
 

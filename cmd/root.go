@@ -1,26 +1,28 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
+	"os/signal"
 	"time"
 
 	"github.com/mattn/go-isatty"
 	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/remote"
-	"github.com/rasalas/hoist/internal/term"
+	"github.com/rasalas/hoist/internal/ui/presenter"
 	"github.com/rasalas/hoist/internal/ui/prompt"
-	"github.com/rasalas/hoist/internal/ui/tui"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	xterm "golang.org/x/term"
 )
 
 // Version is set at build time by goreleaser.
 var Version = "0.1.0-dev"
 
-// cli is one invocation of hoist: the runtime it was given, the global
-// flags and the audience they select. Commands get it from their constructor.
+// cli is one invocation of hoist: the runtime it was given and the global
+// flags. Commands get it from their constructor and build an app.App per run.
 type cli struct {
 	rt    *app.Runtime
 	flags struct {
@@ -28,16 +30,16 @@ type cli struct {
 		config string
 		plain  bool
 	}
-	ui struct {
-		styled      bool // stdout is a terminal and --plain is off
-		interactive bool // styled and stdin is a terminal: TUIs and prompts allowed
-		stdinTTY    bool
-	}
-	jsonW io.Writer // set by --json: the document goes here, human output to stderr
+	ready bool // flags are parsed
 }
 
 // newRootCmd builds the command tree for one run.
 func newRootCmd(rt *app.Runtime) *cobra.Command {
+	_, root := newCLI(rt)
+	return root
+}
+
+func newCLI(rt *app.Runtime) (*cli, *cobra.Command) {
 	c := &cli{rt: rt}
 	root := &cobra.Command{
 		Use:   "hoist",
@@ -46,19 +48,10 @@ func newRootCmd(rt *app.Runtime) *cobra.Command {
 reach over FTP, FTPS or SFTP. It reads .hoist/config.toml or an existing
 .vscode/sftp.json, shows what will change, asks before touching the server,
 and can browse the remote side.`,
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		Version:       Version,
-		PersistentPreRun: func(cmd *cobra.Command, args []string) {
-			c.ui.stdinTTY = rt.StdinTTY
-			c.ui.styled = rt.StdoutTTY && !c.flags.plain && rt.Getenv("TERM") != "dumb"
-			c.ui.interactive = c.ui.styled && c.ui.stdinTTY
-			term.W, term.E = rt.Stdout, rt.Stderr
-			term.Setup(!c.ui.styled)
-			if !rt.StdoutTTY {
-				term.Width = 0
-			}
-		},
+		SilenceUsage:     true,
+		SilenceErrors:    true,
+		Version:          Version,
+		PersistentPreRun: func(*cobra.Command, []string) { c.ready = true },
 	}
 	pf := root.PersistentFlags()
 	pf.StringVarP(&c.flags.target, "target", "t", "", "target name from the config (default: the default or only target)")
@@ -69,81 +62,112 @@ and can browse the remote side.`,
 	root.SetErr(rt.Stderr)
 	root.AddCommand(newStatusCmd(c), newPushCmd(c), newRollbackCmd(c), newMarkCmd(c), newVerifyCmd(c), newRestoreCmd(c),
 		newBackupCmd(c), newCleanCmd(c), newEditCmd(c), newInitCmd(c), newLsCmd(c), newBrowseCmd(c))
-	return root
+	return c, root
+}
+
+// app wires one run: the presenter for the audience and the global flags.
+func (c *cli) app(o presenter.Options) *app.App {
+	o.Plain = c.flags.plain
+	out, ask := presenter.New(c.rt, o)
+	return &app.App{RT: c.rt, Out: out, Ask: ask, TargetName: c.flags.target, ConfigPath: c.flags.config,
+		Interactive: presenter.AudienceOf(c.rt, o).Interactive}
+}
+
+// human is the presenter of commands without --json.
+func (c *cli) human() *app.App { return c.app(presenter.Options{}) }
+
+// signals cancels the context on ctrl+c (and the given signals).
+func signals(sig ...os.Signal) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), append([]os.Signal{os.Interrupt}, sig...)...)
+}
+
+// changedFlags lists the flags given on the command line besides the ones
+// --apply accepts.
+func changedFlags(cmd *cobra.Command, allowed ...string) []string {
+	ok := map[string]bool{"apply": true, "json": true, "target": true, "config": true, "plain": true, "trust-host-key": true}
+	for _, a := range allowed {
+		ok[a] = true
+	}
+	var bad []string
+	cmd.Flags().VisitAll(func(f *pflag.Flag) {
+		if f.Changed && !ok[f.Name] {
+			bad = append(bad, f.Name)
+		}
+	})
+	return bad
+}
+
+func addPlanApplyFlags(c *cobra.Command, plan *bool, apply *string) {
+	f := c.Flags()
+	f.BoolVar(plan, "plan", false, "check the server, print the plan and save it with a plan id; change nothing")
+	f.StringVar(apply, "apply", "", "run the saved plan with this id; refuses if anything changed since")
+}
+
+func addPlanFlags(c *cobra.Command, r *app.Range) {
+	f := c.Flags()
+	f.StringVar(&r.Since, "since", "", "git ref to compare HEAD with, or \"remote\" for the commit in the server's deploy marker")
+	f.StringVar(&r.SinceDate, "since-date", "", "compare with the last commit on this branch before DATE (e.g. 2026-11-01 or \"2 weeks ago\")")
+	f.BoolVarP(&r.Uncommitted, "uncommitted", "u", false, "include staged, unstaged and untracked files")
+	f.BoolVar(&r.All, "all", false, "every deployable file below the local root, not just changes")
+}
+
+// confirmHostRemoved answers the flag that hoist no longer has.
+func confirmHostRemoved(command, value string) error {
+	if value == "" {
+		return nil
+	}
+	return usagef("--confirm-host was removed: hoist no longer asks for the host name.\n"+
+		"On a terminal, confirm in the action row. Without one, save the plan and apply it:\n"+
+		"  hoist %s --plan\n  hoist %s --apply <plan id>", command, command)
 }
 
 // systemRuntime is the runtime of a real process.
 func systemRuntime() *app.Runtime {
 	isTerm := func(f *os.File) bool { return isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd()) }
 	wd, _ := os.Getwd()
-	return &app.Runtime{Stdout: os.Stdout, Stderr: os.Stderr, Dir: wd, Getenv: os.Getenv,
+	return &app.Runtime{Stdout: os.Stdout, Stderr: os.Stderr, Dir: wd, LookupEnv: os.LookupEnv,
 		StdinTTY: isTerm(os.Stdin), StdoutTTY: isTerm(os.Stdout), Dial: remote.Dial, Now: time.Now,
-		Line: prompt.Line, YesNo: prompt.YesNo}
+		Size: func() (int, int) {
+			w, h, err := xterm.GetSize(int(os.Stdout.Fd()))
+			if err != nil {
+				return 0, 0
+			}
+			return w, h
+		},
+		Line: prompt.Line, YesNo: prompt.YesNo, Secrets: prompt.Terminal{}, Version: Version}
 }
 
-// Exit codes.
+// Exit codes (CLAUDE.md); app defines them.
 const (
-	exitOK           = 0
-	exitFailure      = 1   // transfer, connection or auth errors; the server is unchanged or fully restored
-	exitUsage        = 2   // config, git range or missing confirmation
-	exitDrift        = 3   // server files differ from what hoist expected (push/rollback stopped, verify mismatch)
-	exitInconsistent = 4   // a late failure could not be undone; the server holds a mix of old and new files
-	exitAbort        = 130 // user aborted
+	exitOK           = app.ExitOK
+	exitFailure      = app.ExitFailure
+	exitUsage        = app.ExitUsage
+	exitDrift        = app.ExitDrift
+	exitInconsistent = app.ExitInconsistent
+	exitAbort        = app.ExitAbort
 )
 
-type exitError struct {
-	code int
-	err  error // nil when the message was already printed
-}
-
-func (e *exitError) Error() string {
-	if e.err == nil {
-		return fmt.Sprintf("exit %d", e.code)
-	}
-	return e.err.Error()
-}
-
-func (e *exitError) Unwrap() error { return e.err }
-
-func usageErr(err error) error        { return &exitError{code: exitUsage, err: err} }
-func failure(err error) error         { return &exitError{code: exitFailure, err: err} }
-func silentExit(code int) error       { return &exitError{code: code} }
-func usagef(f string, a ...any) error { return usageErr(fmt.Errorf(f, a...)) }
-
-// aborted reports whether err comes from ctrl+c or esc at a prompt.
-func aborted(err error) bool {
-	return errors.Is(err, prompt.ErrInterrupted) || errors.Is(err, tui.ErrCancelled)
-}
+func usageErr(err error) error        { return app.Usage(err) }
+func usagef(f string, a ...any) error { return app.Usagef(f, a...) }
 
 // exitCodeOf maps an error returned by a command to its exit code.
-func exitCodeOf(err error) int {
-	var ee *exitError
-	switch {
-	case err == nil:
-		return exitOK
-	case aborted(err):
-		return exitAbort
-	case errors.As(err, &ee):
-		return ee.code
-	}
-	return exitFailure
-}
+func exitCodeOf(err error) int { return app.ExitCode(err) }
 
 // Execute runs the root command.
 func Execute() {
 	rt := systemRuntime()
-	err := newRootCmd(rt).Execute()
+	c, root := newCLI(rt)
+	err := root.Execute()
 	if err == nil {
 		return
 	}
-	code := exitCodeOf(err)
-	var ee *exitError
+	var ee *app.ExitError
 	switch {
-	case aborted(err):
-		fmt.Fprintln(term.E, "Aborted; nothing changed.")
-	case errors.As(err, &ee) && ee.err == nil:
+	case errors.Is(err, app.ErrCancelled):
+		fmt.Fprintln(rt.Stderr, "Aborted; nothing changed.")
+	case errors.As(err, &ee) && ee.Err == nil:
 	default:
-		term.Fail(err.Error())
+		presenter.Failure(rt, presenter.Options{Plain: c.flags.plain || !c.ready}, err.Error())
 	}
-	os.Exit(code)
+	os.Exit(exitCodeOf(err))
 }

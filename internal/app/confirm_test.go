@@ -41,22 +41,42 @@ func all(p *deploy.Prepared) deploy.Request {
 }
 
 type answers struct {
-	review *deploy.Request // nil: no review in this audience
+	Nobody
+	review *Selection // nil: no review in this audience
 	yes    bool
 	err    error
 	asked  string
 }
 
-func (a *answers) Review(req deploy.Request) (deploy.Request, bool, error) {
+func (a *answers) Review(context.Context, Review) (Selection, bool, error) {
 	if a.review == nil {
-		return deploy.Request{}, false, nil
+		return Selection{}, false, nil
 	}
 	return *a.review, true, nil
 }
 
-func (a *answers) Confirm(q string) (bool, error) {
+func (a *answers) YesNo(q string, def bool) (bool, error) {
 	a.asked = q
 	return a.yes, a.err
+}
+
+// confirm runs Confirm with a review whose selection picks per row.
+func confirm(p *deploy.Prepared, req deploy.Request, yes bool, ix Interactor, rep Reporter, q string) (deploy.Approval, error) {
+	pick := func(sel Selection) deploy.Request {
+		r := deploy.Request{Armed: true}
+		for i, it := range p.Uploads() {
+			if sel.Files == nil || sel.Files[i] {
+				r.Uploads = append(r.Uploads, it)
+			}
+		}
+		for i, it := range p.Deletes() {
+			if sel.Deletes != nil && sel.Deletes[i] {
+				r.Deletes = append(r.Deletes, it)
+			}
+		}
+		return r
+	}
+	return Confirm(context.Background(), p, req, yes, ix, Review{}, pick, rep, q)
 }
 
 type notes struct {
@@ -73,7 +93,7 @@ func TestConfirmByAudience(t *testing.T) {
 		t.Parallel()
 		p := prepared(t, false, "A1")
 		n := &notes{}
-		a, err := Confirm(p, all(p), true, Nobody{}, n, "?")
+		a, err := confirm(p, all(p), true, Nobody{}, n, "?")
 		if ups, dels := a.Selection(); err != nil || len(ups) != 1 || len(dels) != 1 {
 			t.Fatalf("%v %v %v", ups, dels, err)
 		}
@@ -84,14 +104,14 @@ func TestConfirmByAudience(t *testing.T) {
 	t.Run("--yes on LIVE", func(t *testing.T) {
 		t.Parallel()
 		p := prepared(t, true, "A1")
-		if _, err := Confirm(p, all(p), true, &answers{review: &deploy.Request{}}, &notes{}, "?"); !errors.Is(err, deploy.ErrYesOnLive) {
+		if _, err := confirm(p, all(p), true, &answers{review: &Selection{}}, &notes{}, "?"); !errors.Is(err, deploy.ErrYesOnLive) {
 			t.Errorf("err %v", err)
 		}
 	})
 	t.Run("nobody to ask", func(t *testing.T) {
 		t.Parallel()
 		p := prepared(t, false, "A1")
-		if _, err := Confirm(p, all(p), false, Nobody{}, &notes{}, "?"); !errors.Is(err, deploy.ErrUnconfirmed) {
+		if _, err := confirm(p, all(p), false, Nobody{}, &notes{}, "?"); !errors.Is(err, deploy.ErrUnconfirmed) {
 			t.Errorf("err %v", err)
 		}
 	})
@@ -99,20 +119,20 @@ func TestConfirmByAudience(t *testing.T) {
 		t.Parallel()
 		p := prepared(t, true, "A1")
 		ix := &answers{yes: true}
-		if _, err := Confirm(p, all(p), false, ix, &notes{}, "Upload?"); err != nil || ix.asked != "Upload?" {
+		if _, err := confirm(p, all(p), false, ix, &notes{}, "Upload?"); err != nil || ix.asked != "Upload?" {
 			t.Errorf("yes: %v, asked %q", err, ix.asked)
 		}
 		ix = &answers{}
-		if _, err := Confirm(p, all(p), false, ix, &notes{}, "Upload?"); !errors.Is(err, ErrDeclined) {
+		if _, err := confirm(p, all(p), false, ix, &notes{}, "Upload?"); !errors.Is(err, ErrDeclined) {
 			t.Errorf("no: %v", err)
 		}
 	})
 	t.Run("review decides the selection", func(t *testing.T) {
 		t.Parallel()
 		p := prepared(t, true, "A1")
-		sel := deploy.Request{Uploads: p.Uploads(), Armed: true}
+		sel := Selection{Files: []bool{true}, Deletes: []bool{false}}
 		n := &notes{}
-		a, err := Confirm(p, all(p), false, &answers{review: &sel}, n, "?")
+		a, err := confirm(p, all(p), false, &answers{review: &sel}, n, "?")
 		if ups, dels := a.Selection(); err != nil || len(ups) != 1 || len(dels) != 0 {
 			t.Fatalf("%v %v %v", ups, dels, err)
 		}
@@ -124,13 +144,13 @@ func TestConfirmByAudience(t *testing.T) {
 		t.Parallel()
 		p := prepared(t, false, "hotfix")
 		var de *deploy.DriftError
-		if _, err := Confirm(p, all(p), true, Nobody{}, &notes{}, "?"); !errors.As(err, &de) {
+		if _, err := confirm(p, all(p), true, Nobody{}, &notes{}, "?"); !errors.As(err, &de) {
 			t.Fatalf("err %v", err)
 		}
 		req := all(p)
 		req.Force = true
 		n := &notes{}
-		if _, err := Confirm(p, req, true, Nobody{}, n, "?"); err != nil || n.forced != 1 {
+		if _, err := confirm(p, req, true, Nobody{}, n, "?"); err != nil || n.forced != 1 {
 			t.Errorf("forced: %v, notices %d", err, n.forced)
 		}
 	})

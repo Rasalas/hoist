@@ -1,0 +1,368 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+
+	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/editor"
+	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/ui/format"
+)
+
+// DefaultMaxEditSize is the default of hoist edit --max-size.
+const DefaultMaxEditSize = "5MiB"
+
+// EditOptions are the flags of hoist edit.
+type EditOptions struct {
+	Path      string // empty: pick one
+	MaxSize   string
+	Yes       bool
+	TrustHost bool
+}
+
+// editSession is one file being edited in a private temp folder.
+type editSession struct {
+	a      *App
+	sess   *Session
+	client remote.Client
+	remote string // remote path
+	rel    string // below the remote root, or the absolute path outside it
+	dir    string // private temp folder
+	file   string
+	orig   []byte
+	local  string // working-tree file, when git tracks it
+	keep   bool   // leave the temp folder behind (drift)
+}
+
+// Edit edits one server file in the user's editor and uploads it (hoist edit).
+func (a *App) Edit(ctx context.Context, o EditOptions) error {
+	if !a.RT.StdinTTY || !a.RT.StdoutTTY {
+		return Usagef("hoist edit needs a terminal for the editor; there is no --json or CI mode")
+	}
+	limit, err := format.ParseSize(o.MaxSize)
+	if err != nil {
+		return Usagef("--max-size: %v", err)
+	}
+	s, err := a.LoadSession()
+	if err != nil {
+		return err
+	}
+	t := s.Target
+	a.header("edit", s)
+	defer a.emit(Idle{})
+	c, err := a.connect(ctx, t, o.TrustHost)
+	if err != nil {
+		return Failure(err)
+	}
+	defer c.Close()
+	a.emit(Idle{})
+	a.targetCard(s, c.status())
+	target := o.Path
+	if target == "" {
+		if target, err = a.pickRemote(ctx, s, c, PickFile); err != nil {
+			return err
+		}
+	}
+	e, err := a.openEdit(ctx, s, c, target, limit)
+	if err != nil {
+		return err
+	}
+	defer e.cleanup()
+	if err := e.runEditor(ctx); err != nil {
+		return err
+	}
+	_, err = e.review(ctx, o.Yes && !t.IsLive())
+	return err
+}
+
+// RemoteDir resolves a user-supplied path against the remote root.
+func RemoteDir(root, arg string) string {
+	if arg == "" || arg == "." {
+		if root == "" {
+			return "."
+		}
+		return root
+	}
+	if path.IsAbs(arg) {
+		return arg
+	}
+	return remote.Join(root, arg)
+}
+
+// openEdit checks the remote file and downloads it into a private temp folder.
+func (a *App) openEdit(ctx context.Context, s *Session, c remote.Client, arg string, limit int64) (*editSession, error) {
+	t := s.Target
+	p := path.Clean(RemoteDir(t.RemoteRoot, arg))
+	if meta.IsReserved(p) {
+		if meta.IsLeftover(path.Base(p)) {
+			return nil, Usagef("%s is a temp file of an interrupted run; hoist clean removes it", p)
+		}
+		return nil, Usagef("%s is below .hoist/, where hoist keeps its deploy marker; hoist edit leaves it alone", p)
+	}
+	ent, err := c.Stat(ctx, p)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, Usagef("%s does not exist on the server; hoist edit only changes existing files and cannot create new ones", p)
+	case err != nil:
+		return nil, failuref("check %s: %w", p, err)
+	case ent.IsDir:
+		return nil, Usagef("%s is a directory; hoist edit opens a single file", p)
+	case ent.Size > limit:
+		return nil, Usagef("%s is %s, above the --max-size limit of %s", p, format.Size(ent.Size), format.Size(limit))
+	}
+	var buf bytes.Buffer
+	if err := c.Download(ctx, p, &buf, limit+1); err != nil {
+		return nil, failuref("download %s: %w", p, err)
+	}
+	data := buf.Bytes()
+	if int64(len(data)) > limit {
+		return nil, Usagef("%s is larger than the --max-size limit of %s", p, format.Size(limit))
+	}
+	if bytes.IndexByte(data[:min(len(data), 8<<10)], 0) >= 0 {
+		return nil, Usagef("%s looks like a binary file (it contains NUL bytes); hoist edit only opens text files", p)
+	}
+	dir, err := os.MkdirTemp(a.RT.TempDir, "hoist-edit-*")
+	if err != nil {
+		return nil, Failure(err)
+	}
+	e := &editSession{a: a, sess: s, client: c, remote: p, rel: p, dir: dir, file: filepath.Join(dir, path.Base(p)), orig: data}
+	if err := os.WriteFile(e.file, data, 0o600); err != nil {
+		e.cleanup()
+		return nil, Failure(err)
+	}
+	if rel, ok := remote.Rel(t.RemoteRoot, p); ok {
+		e.rel = rel
+		local := filepath.Join(t.LocalDir(s.Project.Root), filepath.FromSlash(rel))
+		if gitdiff.Tracked(local) {
+			e.local = local
+		}
+	}
+	return e, nil
+}
+
+func (e *editSession) cleanup() {
+	if !e.keep {
+		_ = os.RemoveAll(e.dir)
+	}
+}
+
+func (e *editSession) content() ([]byte, error) {
+	_ = os.Chmod(e.file, 0o600) // editors that save by renaming may widen it
+	return os.ReadFile(e.file)
+}
+
+func (e *editSession) editorCmd() (*exec.Cmd, error) {
+	cmd, err := editor.Command(e.file, e.a.RT.Getenv)
+	if err != nil {
+		return nil, Usage(err)
+	}
+	return cmd, nil
+}
+
+func (e *editSession) runEditor(ctx context.Context) error {
+	cmd, err := e.editorCmd()
+	if err != nil {
+		return err
+	}
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		e.a.emit(Fail{Lines: []string{"Aborted; nothing uploaded."}})
+		return Silent(ExitAbort)
+	}
+	if err != nil {
+		return failuref("editor %s: %w; nothing uploaded", filepath.Base(cmd.Path), err)
+	}
+	return nil
+}
+
+func (e *editSession) item(size int) deploy.Item {
+	return deploy.Item{Op: deploy.Upload, Kind: gitdiff.Modified, Rel: e.rel, Local: e.file, Remote: e.remote, Size: int64(size)}
+}
+
+func (e *editSession) diff(content []byte) string {
+	d, err := gitdiff.UnifiedDiff(e.rel+" (server)", e.orig, e.rel+" (edited)", content)
+	if err != nil {
+		return err.Error()
+	}
+	return d
+}
+
+func (e *editSession) trackedNote() string {
+	return fmt.Sprintf("%s is tracked in git: until the working tree has the same content, a push of it stops as changed on the server", e.rel)
+}
+
+// prepareOp backs up the server file and checks it against the version that was edited.
+func (e *editSession) prepareOp(ctx context.Context) (*op, error) {
+	content, err := e.content()
+	if err != nil {
+		return nil, err
+	}
+	// Only the raw marker matters here (rollback compares it), so a damaged one does not block.
+	_, raw, err := meta.Store{C: e.client, Root: e.sess.Target.RemoteRoot}.ReadMarker(ctx)
+	if err != nil && raw == nil {
+		return nil, err
+	}
+	o := newOp(e.sess, e.client, deploy.KindEdit)
+	o.spec.Uploads = []deploy.Item{e.item(len(content))}
+	o.spec.Base = func(deploy.Item) (deploy.Expect, error) { return deploy.ExpectContent(e.orig), nil }
+	o.baseLabel = "when you started editing"
+	o.spec.PrevMarker = raw
+	if err := o.inspect(ctx, nil); err != nil {
+		return nil, err
+	}
+	return o, nil
+}
+
+// driftExit explains a server change made while the file was being edited.
+func (e *editSession) driftExit(diff string) error {
+	e.keep = true
+	e.a.emit(Message{Kind: MessageFail, Title: []string{e.remote + " changed on the server since you started editing"},
+		Notes: []Note{muted("nothing was uploaded"),
+			textNote("your edited copy is kept at " + e.file + " (readable only by you)"),
+			muted("merge it into the current version with hoist edit, then delete " + e.dir)}})
+	if diff != "" {
+		e.a.emit(Diff{Text: diff})
+	}
+	return Silent(ExitDrift)
+}
+
+// offerWorkingTree asks to copy the uploaded content into the git working tree.
+func (e *editSession) offerWorkingTree() {
+	if e.local == "" {
+		return
+	}
+	a := e.a
+	ok, err := a.Ask.YesNo("Also write the new content to "+a.RelPath(e.local)+" in the working tree?", false)
+	if err != nil || !ok {
+		return
+	}
+	content, err := e.content()
+	if err == nil {
+		mode := os.FileMode(0o644)
+		if fi, serr := os.Stat(e.local); serr == nil {
+			mode = fi.Mode().Perm()
+		}
+		err = os.WriteFile(e.local, content, mode)
+	}
+	if err != nil {
+		a.emit(Fail{Text: "write " + e.local + ": " + err.Error()})
+		return
+	}
+	a.emit(Pass{Text: "wrote " + e.local})
+}
+
+// review shows the change, asks and uploads; "Edit again" reopens the
+// editor. It returns a one-line result for hoist browse.
+func (e *editSession) review(ctx context.Context, preconfirmed bool) (string, error) {
+	a, t := e.a, e.sess.Target
+	for {
+		content, err := e.content()
+		if err != nil {
+			return "", Failure(err)
+		}
+		if bytes.Equal(content, e.orig) {
+			a.emit(Remark{Text: "No changes; nothing uploaded.", Gap: true})
+			return "no changes", nil
+		}
+		add, del, _ := gitdiff.Count(e.orig, content)
+		file := File{Path: e.rel, Change: Modified, Add: add, Del: del, Lines: true, Size: int64(len(content))}
+		p := Plan{Title: "Edit", Meta: []string{e.remote}, Files: []File{file}, Diff: e.diff(content)}
+		if e.local != "" {
+			p.Notes = append(p.Notes, infoNote(e.trackedNote()))
+		}
+		a.emit(PlanCard{Plan: p})
+		if preconfirmed {
+			break
+		}
+		sel, ok, err := a.Ask.Review(ctx, Review{Verb: "Upload", Target: t.Name, Env: EnvLabel(t), Plan: p,
+			Alt: "Edit again", AltKey: "e", Ask: func(int, int, int64) string { return "Upload " + path.Base(e.remote) + " to " + t.Name + "?" }})
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", ErrCancelled
+		}
+		if !sel.Alt {
+			break
+		}
+		if err := e.runEditor(ctx); err != nil {
+			return "", err
+		}
+	}
+	a.emit(Busy{Text: "Backing up and checking " + e.remote})
+	o, err := e.prepareOp(ctx)
+	a.emit(Idle{})
+	if err != nil {
+		return "", Failure(err)
+	}
+	defer o.discard()
+	if len(o.uploads()) == 0 {
+		a.emit(Remark{Text: "The server already has this content; nothing uploaded.", Gap: true})
+		return "server already up to date", nil
+	}
+	confirm := deploy.ConfirmInteractive // the review above asked
+	if preconfirmed {
+		confirm = deploy.ConfirmYes
+	}
+	appr, err := deploy.Authorize(o.prep, deploy.Request{Uploads: o.uploads(), Confirm: confirm})
+	var de *deploy.DriftError
+	if errors.As(err, &de) {
+		return "", e.driftExit(o.diff(de.States[0]))
+	}
+	if err != nil {
+		return "", Usage(err)
+	}
+	f := &flow{a: a, command: "edit", o: o, rep: a.newRunReport("edit", e.sess), verb: "Upload", prep: "to"}
+	if err := f.execute(ctx, appr); err != nil {
+		return "", err
+	}
+	e.offerWorkingTree()
+	return fmt.Sprintf("Uploaded %s (backup %s)", e.rel, o.backupID()), nil
+}
+
+// browseEdit runs hoist edit from hoist browse, with the navigator suspended.
+func (a *App) browseEdit(s *Session, c remote.Client) func(string) (string, error) {
+	return func(p string) (string, error) {
+		limit, _ := format.ParseSize(DefaultMaxEditSize)
+		ctx := context.Background()
+		pause := func(err error) (string, error) {
+			var ee *ExitError
+			if errors.As(err, &ee) && ee.Err != nil {
+				a.emit(Fail{Text: ee.Err.Error()})
+			}
+			_, _ = a.Ask.Ask(ctx, "Press enter to return to hoist browse. ")
+			if ee != nil && ee.Err == nil {
+				return "", fmt.Errorf("%s: nothing uploaded (exit %d)", p, ee.Code)
+			}
+			return "", err
+		}
+		e, err := a.openEdit(ctx, s, c, p, limit)
+		if err != nil {
+			return pause(err)
+		}
+		defer e.cleanup()
+		if err := e.runEditor(ctx); err != nil {
+			return pause(err)
+		}
+		if content, err := e.content(); err != nil {
+			return pause(Failure(err))
+		} else if bytes.Equal(content, e.orig) {
+			return "No changes to " + path.Base(p), nil
+		}
+		note, err := e.review(ctx, false)
+		if err != nil {
+			return pause(err)
+		}
+		return note, nil
+	}
+}

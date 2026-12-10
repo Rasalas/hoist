@@ -29,8 +29,11 @@ type HostKeys struct {
 
 // DefaultHostKeys reads ~/.ssh/known_hosts and saves to ~/.config/hoist/known_hosts.
 // $HOIST_KNOWN_HOSTS replaces both with a single file.
-func DefaultHostKeys() *HostKeys {
-	if f := os.Getenv("HOIST_KNOWN_HOSTS"); f != "" {
+func DefaultHostKeys() *HostKeys { return HostKeysFrom(os.LookupEnv) }
+
+// HostKeysFrom is DefaultHostKeys with the environment read through env.
+func HostKeysFrom(env func(string) (string, bool)) *HostKeys {
+	if f, _ := env("HOIST_KNOWN_HOSTS"); f != "" {
 		return &HostKeys{SaveTo: f}
 	}
 	home, _ := os.UserHomeDir()

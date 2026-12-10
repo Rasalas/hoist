@@ -1,0 +1,120 @@
+package app
+
+import (
+	"time"
+
+	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/snapshot"
+)
+
+// The documents of Report events. The JSON presenter turns them into
+// schema 1 (--json), the porcelain presenter prints a StatusReport.
+
+// Base is the base a plan compared with.
+type Base struct {
+	Mode    string // marker, ref, date, merge-base, paths, all
+	Ref     string
+	Commit  string
+	Head    string
+	Commits int
+	Exact   bool
+}
+
+// PlanReport is what status, push and rollback planned.
+type PlanReport struct {
+	Command        string
+	Target         *config.Target
+	Base           *Base // nil when the run has no git base (rollback, restore, mark)
+	MarkerChecked  bool
+	Marker         *meta.Marker
+	Uploads        []deploy.Item
+	Deletes        []deploy.Item
+	Skipped        []deploy.Skip
+	Includes       []deploy.Item
+	IncludeChanges int
+}
+
+// StatusReport is the result of hoist status.
+type StatusReport struct{ PlanReport }
+
+// Drift is a file that changed on the server.
+type Drift struct{ Path, Reason string }
+
+// SavedRef points at a plan stored by --plan.
+type SavedRef struct {
+	ID        string
+	ExpiresAt time.Time
+	Path      string // relative to the project root, slash-separated
+}
+
+// RunReport is the result of push, rollback, restore and mark.
+type RunReport struct {
+	PlanReport
+	Result        string // complete, unchanged, restored, inconsistent, marker-failed, drift, nothing, planned, dry-run, mismatch, error
+	ExitCode      int
+	Backup        string
+	RollsBack     string
+	Snapshot      string
+	MarkerWritten bool
+	Written       *meta.Marker
+	Drift         []Drift
+	Identical     []string
+	Files         []deploy.Result
+	Leftovers     []string
+	Cleaned       []string
+	Error         string
+	RestoreErrors []string
+	Warnings      []string
+	Saved         *SavedRef // --plan
+	PlanID        string    // --apply
+	Commit        string    // hoist mark
+	Verify        *VerifyReport
+}
+
+// VerifyReport is the result of hoist verify (and the check of hoist mark).
+type VerifyReport struct {
+	Target    *config.Target
+	Ref       string
+	Commit    string
+	Scope     string // all, range, paths
+	Base      *Base
+	Fast      bool
+	Checked   int
+	Result    string // match, mismatch, error
+	ExitCode  int
+	Problems  []deploy.Check
+	Extra     []deploy.Check
+	ExtraDone bool
+	Error     string
+}
+
+// BackupList is hoist rollback --list.
+type BackupList struct {
+	Dir     string
+	Backups []*deploy.Manifest
+}
+
+// SnapshotList is hoist backup --list.
+type SnapshotList struct {
+	Store     snapshot.Store
+	Snapshots []*snapshot.Manifest
+}
+
+// SnapshotReport is the result of hoist backup.
+type SnapshotReport struct {
+	Target   *config.Target
+	Result   string // complete, incomplete, interrupted, error
+	ExitCode int
+	Store    snapshot.Store
+	Snapshot *snapshot.Manifest // nil when none was written
+	Error    string
+}
+
+// PruneReport is hoist backup --prune.
+type PruneReport struct {
+	Target  string
+	Removed []string
+	Keep    int
+}

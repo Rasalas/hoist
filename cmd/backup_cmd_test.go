@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -256,4 +257,13 @@ func TestRestoreFindsCaseCollidingFiles(t *testing.T) {
 	if mustGet(t, mem, "/www/Readme.txt") != "upper" || mustGet(t, mem, "/www/readme.txt") != "lower" {
 		t.Errorf("restored %q and %q", mustGet(t, mem, "/www/Readme.txt"), mustGet(t, mem, "/www/readme.txt"))
 	}
+}
+
+// sameJSON compares ignoring layout.
+func sameJSON(a, b []byte) bool {
+	var ca, cb bytes.Buffer
+	if json.Compact(&ca, a) != nil || json.Compact(&cb, b) != nil {
+		return bytes.Equal(bytes.TrimSpace(a), bytes.TrimSpace(b))
+	}
+	return bytes.Equal(ca.Bytes(), cb.Bytes())
 }

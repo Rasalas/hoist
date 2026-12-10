@@ -20,9 +20,9 @@ import (
 // PlanTTL is how long a saved plan can be applied.
 const PlanTTL = 24 * time.Hour
 
-// Plan is what --plan stores and --apply runs: the selection, the local
+// SavedPlan is what --plan stores and --apply runs: the selection, the local
 // content and the server state it was checked against (ADR 019).
-type Plan struct {
+type SavedPlan struct {
 	Schema    int        `json:"schema"`
 	ID        string     `json:"id"`
 	Command   string     `json:"command"`
@@ -83,12 +83,12 @@ func (e *PlanError) Error() string { return e.Msg }
 func planErr(f string, a ...any) error { return &PlanError{Msg: fmt.Sprintf(f, a...)} }
 
 // Gate is what the gate re-validates at --apply.
-func (p *Plan) Gate() *deploy.SavedPlan {
+func (p *SavedPlan) Gate() *deploy.SavedPlan {
 	return &deploy.SavedPlan{ID: p.ID, Uploads: p.Uploads, Deletes: p.Deletes, Identical: p.Identical, Armed: p.Armed, Marker: p.Marker}
 }
 
 // CheckTarget refuses a plan made for another target or server.
-func (p *Plan) CheckTarget(t *config.Target) error {
+func (p *SavedPlan) CheckTarget(t *config.Target) error {
 	if cur := PlanTargetOf(t); cur != p.Target {
 		return planErr("plan %s was made for target %s (%s), but the config now gives %s (%s); run --plan again",
 			p.ID, p.Target.Name, p.Target.Host+p.Target.RemoteRoot, cur.Name, cur.Host+cur.RemoteRoot)
@@ -108,7 +108,7 @@ func (rt *Runtime) Plans(root string) PlanStore {
 }
 
 // New records a prepared run for command; armed says whether its deletes take part.
-func (s PlanStore) New(command string, t *config.Target, p *deploy.Prepared, armed bool) (*Plan, error) {
+func (s PlanStore) New(command string, t *config.Target, p *deploy.Prepared, armed bool) (*SavedPlan, error) {
 	id := make([]byte, 4)
 	if _, err := rand.Read(id); err != nil {
 		return nil, err
@@ -119,13 +119,13 @@ func (s PlanStore) New(command string, t *config.Target, p *deploy.Prepared, arm
 	}
 	now := s.Now().UTC().Truncate(time.Second)
 	spec := p.Spec()
-	return &Plan{Schema: 1, ID: hex.EncodeToString(id), Command: command, CreatedAt: now, ExpiresAt: now.Add(PlanTTL),
+	return &SavedPlan{Schema: 1, ID: hex.EncodeToString(id), Command: command, CreatedAt: now, ExpiresAt: now.Add(PlanTTL),
 		Target: PlanTargetOf(t), Armed: armed, Marker: snap.Marker, RollsBack: spec.RollsBack, Snapshot: spec.Snapshot,
 		Uploads: snap.Uploads, Deletes: snap.Deletes, Identical: snap.Identical}, nil
 }
 
 // Save writes the plan and prunes expired ones.
-func (s PlanStore) Save(p *Plan) error {
+func (s PlanStore) Save(p *SavedPlan) error {
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return err
 	}
@@ -150,7 +150,7 @@ func (s PlanStore) prune() {
 			continue
 		}
 		path := filepath.Join(s.Dir, e.Name())
-		var p Plan
+		var p SavedPlan
 		if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &p) == nil && s.Now().After(p.ExpiresAt) {
 			_ = os.Remove(path)
 		}
@@ -161,7 +161,7 @@ var planIDPattern = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
 // Load reads plan id for command. Unknown, expired and foreign plans are
 // PlanErrors; an expired plan is removed.
-func (s PlanStore) Load(id, command string) (*Plan, error) {
+func (s PlanStore) Load(id, command string) (*SavedPlan, error) {
 	if !planIDPattern.MatchString(id) {
 		return nil, planErr("%q is not a plan id (8 hex digits, printed by --plan)", id)
 	}
@@ -173,7 +173,7 @@ func (s PlanStore) Load(id, command string) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	var p Plan
+	var p SavedPlan
 	if err := json.Unmarshal(b, &p); err != nil {
 		return nil, planErr("plan %s is damaged: %v", id, err)
 	}
@@ -189,4 +189,4 @@ func (s PlanStore) Load(id, command string) (*Plan, error) {
 }
 
 // Remove deletes an applied plan.
-func (s PlanStore) Remove(p *Plan) { _ = os.Remove(p.Path) }
+func (s PlanStore) Remove(p *SavedPlan) { _ = os.Remove(p.Path) }

@@ -1,0 +1,347 @@
+package presenter
+
+import (
+	"encoding/json"
+	"io"
+	"time"
+
+	"github.com/rasalas/hoist/internal/app"
+	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/snapshot"
+)
+
+// Schema versions the --json output. Fields are only ever added.
+const Schema = 1
+
+// jsonOut writes the result document on stdout and lines, warnings and
+// failures on stderr. Cards, spinners and progress are left out.
+type jsonOut struct {
+	quiet
+	doc io.Writer
+}
+
+func (j *jsonOut) Emit(e app.Event) {
+	if r, ok := e.(app.Report); ok {
+		if v := jsonDoc(r.Doc); v != nil {
+			enc := json.NewEncoder(j.doc)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(v)
+		}
+		return
+	}
+	j.emit(e)
+}
+
+func jsonDoc(doc any) any {
+	switch d := doc.(type) {
+	case *app.StatusReport:
+		return planJSON(d.PlanReport)
+	case *app.RunReport:
+		return runJSON(d)
+	case *app.VerifyReport:
+		return verifyJSON(d)
+	case *app.BackupList:
+		all := d.Backups
+		if all == nil {
+			all = []*deploy.Manifest{}
+		}
+		return map[string]any{"schema": Schema, "command": "rollback", "backups": all}
+	case *app.SnapshotList:
+		out := []jsonSnapshot{}
+		for _, m := range d.Snapshots {
+			out = append(out, snapshotJSON(d.Store, m))
+		}
+		return map[string]any{"schema": Schema, "command": "backup", "snapshots": out}
+	case *app.SnapshotReport:
+		v := map[string]any{"schema": Schema, "command": "backup", "target": targetJSON(d.Target), "result": d.Result, "exit_code": d.ExitCode}
+		if d.Snapshot != nil {
+			v["snapshot"] = snapshotJSON(d.Store, d.Snapshot)
+		}
+		if d.Error != "" {
+			v["error"] = d.Error
+		}
+		return v
+	case *app.PruneReport:
+		return map[string]any{"schema": Schema, "command": "backup", "target": d.Target, "removed": d.Removed}
+	}
+	return nil
+}
+
+type jsonTarget struct {
+	Name       string `json:"name"`
+	Env        string `json:"env"`
+	Protocol   string `json:"protocol"`
+	Host       string `json:"host"`
+	Port       int    `json:"port"`
+	User       string `json:"user"`
+	RemoteRoot string `json:"remote_root"`
+}
+
+func targetJSON(t *config.Target) jsonTarget {
+	if t == nil {
+		return jsonTarget{}
+	}
+	env := t.Env
+	if env == "" {
+		env = config.EnvLive
+	}
+	return jsonTarget{Name: t.Name, Env: env, Protocol: t.Protocol, Host: t.Host, Port: t.EffectivePort(), User: t.User, RemoteRoot: t.RemoteRoot}
+}
+
+type jsonBase struct {
+	Mode    string `json:"mode"` // marker, ref, date, merge-base, paths, all
+	Ref     string `json:"ref,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	Head    string `json:"head,omitempty"`
+	Commits int    `json:"commits"`
+	Exact   bool   `json:"exact"`
+}
+
+func baseJSON(b *app.Base) *jsonBase {
+	if b == nil {
+		return nil
+	}
+	return &jsonBase{Mode: b.Mode, Ref: b.Ref, Commit: b.Commit, Head: b.Head, Commits: b.Commits, Exact: b.Exact}
+}
+
+type jsonFile struct {
+	Path    string `json:"path"`
+	Kind    string `json:"kind"` // A, M, R, D
+	OldPath string `json:"old_path,omitempty"`
+	Size    int64  `json:"size"`
+}
+
+type jsonSkip struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// jsonPlan is shared by status, push and rollback.
+type jsonPlan struct {
+	Schema        int          `json:"schema"`
+	Command       string       `json:"command"`
+	Target        jsonTarget   `json:"target"`
+	Base          *jsonBase    `json:"base,omitempty"`
+	MarkerChecked bool         `json:"marker_checked"`
+	Marker        *meta.Marker `json:"marker"`
+	Uploads       []jsonFile   `json:"uploads"`
+	Deletes       []jsonFile   `json:"deletes"`
+	Skipped       []jsonSkip   `json:"skipped"`
+	// Includes are include-pattern files a range push uploads (--with-includes).
+	Includes []jsonFile `json:"includes"`
+	// IncludeChanges counts include files whose size differs from the server.
+	IncludeChanges int `json:"include_changes,omitempty"`
+}
+
+func planJSON(p app.PlanReport) jsonPlan {
+	out := jsonPlan{Schema: Schema, Command: p.Command, Target: targetJSON(p.Target), Base: baseJSON(p.Base), MarkerChecked: p.MarkerChecked, Marker: p.Marker,
+		Uploads: filesJSON(p.Uploads), Deletes: filesJSON(p.Deletes), Skipped: []jsonSkip{}, Includes: filesJSON(p.Includes), IncludeChanges: p.IncludeChanges}
+	for _, s := range p.Skipped {
+		out.Skipped = append(out.Skipped, jsonSkip{s.Path, s.Reason})
+	}
+	return out
+}
+
+func filesJSON(items []deploy.Item) []jsonFile {
+	out := []jsonFile{}
+	for _, it := range items {
+		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size}
+		if it.Kind == gitdiff.Renamed {
+			f.OldPath = it.OldRel
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// jsonRun extends the plan with what push or rollback did.
+type jsonRun struct {
+	jsonPlan
+	Result     string        `json:"result"`
+	ExitCode   int           `json:"exit_code"`
+	Backup     string        `json:"backup,omitempty"`
+	RollsBack  string        `json:"rolls_back,omitempty"`
+	Snapshot   string        `json:"snapshot,omitempty"` // hoist restore
+	MarkerSet  bool          `json:"marker_written"`
+	Drift      []jsonDrift   `json:"drift"`
+	Identical  []string      `json:"identical"` // already on the server, not uploaded
+	Files      []jsonOutcome `json:"files"`
+	Leftovers  []string      `json:"leftovers"`
+	Cleaned    []string      `json:"cleaned"`
+	Error      string        `json:"error,omitempty"`
+	RestoreErr []string      `json:"restore_errors,omitempty"`
+	Warnings   []string      `json:"warnings"`
+	Written    *meta.Marker  `json:"written_marker,omitempty"`
+	Plan       *jsonPlanRef  `json:"plan,omitempty"`    // --plan: the saved plan
+	PlanID     string        `json:"plan_id,omitempty"` // --apply: the plan that ran
+	Commit     string        `json:"commit,omitempty"`  // hoist mark: the commit recorded
+	Verify     *jsonVerify   `json:"verify,omitempty"`  // hoist mark: the comparison before writing
+}
+
+// jsonPlanRef is the plan block of --plan and --apply output.
+type jsonPlanRef struct {
+	ID        string    `json:"id"`
+	ExpiresAt time.Time `json:"expires_at"`
+	Path      string    `json:"path"`
+}
+
+type jsonDrift struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+type jsonOutcome struct {
+	Path    string `json:"path"`
+	Op      string `json:"op"`     // upload, delete
+	Status  string `json:"status"` // done, failed, skipped, rolled-back
+	Error   string `json:"error,omitempty"`
+	Include bool   `json:"include,omitempty"` // deployed through an include pattern
+}
+
+func runJSON(r *app.RunReport) jsonRun {
+	out := jsonRun{jsonPlan: planJSON(r.PlanReport), Result: r.Result, ExitCode: r.ExitCode, Backup: r.Backup, RollsBack: r.RollsBack,
+		Snapshot: r.Snapshot, MarkerSet: r.MarkerWritten, Drift: []jsonDrift{}, Identical: orEmpty(r.Identical), Files: outcomeJSON(r.Files),
+		Leftovers: orEmpty(r.Leftovers), Cleaned: orEmpty(r.Cleaned), Error: r.Error, RestoreErr: r.RestoreErrors, Warnings: orEmpty(r.Warnings),
+		Written: r.Written, PlanID: r.PlanID, Commit: r.Commit}
+	for _, d := range r.Drift {
+		out.Drift = append(out.Drift, jsonDrift{d.Path, d.Reason})
+	}
+	if s := r.Saved; s != nil {
+		out.Plan = &jsonPlanRef{ID: s.ID, ExpiresAt: s.ExpiresAt, Path: s.Path}
+	}
+	if r.Verify != nil {
+		v := verifyJSON(r.Verify)
+		out.Verify = &v
+	}
+	return out
+}
+
+func outcomeJSON(rs []deploy.Result) []jsonOutcome {
+	out := []jsonOutcome{}
+	for _, r := range rs {
+		o := jsonOutcome{Path: r.Item.Rel, Op: "upload", Status: statusWord(r.Status), Include: r.Item.Include}
+		if r.Item.Op == deploy.Delete {
+			o.Op = "delete"
+		}
+		if r.Err != nil {
+			o.Error = r.Err.Error()
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+func statusWord(s deploy.Status) string {
+	switch s {
+	case deploy.Done:
+		return "done"
+	case deploy.Failed:
+		return "failed"
+	case deploy.RolledBack:
+		return "rolled-back"
+	default:
+		return "skipped"
+	}
+}
+
+type jsonVerify struct {
+	Schema    int            `json:"schema"`
+	Command   string         `json:"command"`
+	Target    jsonTarget     `json:"target"`
+	Ref       string         `json:"ref"`
+	Commit    string         `json:"commit,omitempty"`
+	Scope     string         `json:"scope"` // all, range, paths
+	Base      *jsonBase      `json:"base,omitempty"`
+	Fast      bool           `json:"fast"`
+	Checked   int            `json:"checked"`
+	Result    string         `json:"result"` // match, mismatch, error
+	ExitCode  int            `json:"exit_code"`
+	Problems  []deploy.Check `json:"problems"`
+	Extra     []deploy.Check `json:"extra"`
+	ExtraDone bool           `json:"extra_checked"`
+	Error     string         `json:"error,omitempty"`
+}
+
+func verifyJSON(v *app.VerifyReport) jsonVerify {
+	out := jsonVerify{Schema: Schema, Command: "verify", Target: targetJSON(v.Target), Ref: v.Ref, Commit: v.Commit, Scope: v.Scope, Base: baseJSON(v.Base),
+		Fast: v.Fast, Checked: v.Checked, Result: v.Result, ExitCode: v.ExitCode, Problems: v.Problems, Extra: v.Extra, ExtraDone: v.ExtraDone, Error: v.Error}
+	if out.Problems == nil {
+		out.Problems = []deploy.Check{}
+	}
+	if out.Extra == nil {
+		out.Extra = []deploy.Check{}
+	}
+	return out
+}
+
+type jsonSnapshot struct {
+	ID         string    `json:"id"`
+	Target     string    `json:"target"`
+	RemoteRoot string    `json:"remote_root"`
+	CreatedAt  time.Time `json:"created_at"`
+	Complete   bool      `json:"complete"`
+	Archive    bool      `json:"archive"`
+	Path       string    `json:"path"`
+	Files      int       `json:"files"`
+	Linked     int       `json:"linked"`
+	Bytes      int64     `json:"bytes"`
+	Paths      []string  `json:"paths"`
+	Excludes   []string  `json:"excludes"`
+	Base       string    `json:"base,omitempty"`
+	Marker     any       `json:"marker"`
+	Errors     []string  `json:"errors"`
+	Skipped    []string  `json:"skipped_symlinks"`
+}
+
+func snapshotJSON(s snapshot.Store, m *snapshot.Manifest) jsonSnapshot {
+	j := jsonSnapshot{ID: m.ID, Target: m.Target, RemoteRoot: m.RemoteRoot, CreatedAt: m.CreatedAt, Complete: m.Complete, Archive: m.Archive,
+		Path: s.Path(m.ID), Files: len(m.Files), Bytes: m.Bytes(), Paths: orEmpty(m.Paths), Excludes: orEmpty(m.Excludes), Base: m.Base,
+		Errors: orEmpty(m.Errors), Skipped: orEmpty(m.Skipped)}
+	if m.Archive {
+		j.Path = s.ArchivePath(m.ID)
+	}
+	for _, f := range m.Files {
+		if f.Linked {
+			j.Linked++
+		}
+	}
+	if mk, err := meta.ParseMarker(m.Marker); err == nil {
+		j.Marker = mk
+	}
+	return j
+}
+
+func orEmpty(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// porcelain prints hoist status as KIND<TAB>PATH lines.
+type porcelain struct{ quiet }
+
+func (p *porcelain) Emit(e app.Event) {
+	r, ok := e.(app.Report)
+	if !ok {
+		p.emit(e)
+		return
+	}
+	s, ok := r.Doc.(*app.StatusReport)
+	if !ok {
+		return
+	}
+	for _, it := range s.Uploads {
+		if it.Kind == gitdiff.Renamed && it.OldRel != "" {
+			io.WriteString(p.out, "R\t"+it.OldRel+"\t"+it.Rel+"\n")
+			continue
+		}
+		io.WriteString(p.out, it.Kind.String()+"\t"+it.Rel+"\n")
+	}
+	for _, it := range s.Deletes {
+		io.WriteString(p.out, "D\t"+it.Rel+"\n")
+	}
+}

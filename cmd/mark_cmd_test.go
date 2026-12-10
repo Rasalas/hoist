@@ -59,12 +59,12 @@ func TestMarkWritesTheMarkerOnlyWhenTheServerMatches(t *testing.T) {
 		t.Fatalf("--force: code %d\n%s\n%s", code, out, errOut)
 	}
 	var doc struct {
-		Result string          `json:"result"`
-		Commit string          `json:"commit"`
-		Verify *jsonVerify     `json:"verify"`
-		Marker *meta.Marker    `json:"written_marker"`
-		Backup string          `json:"backup"`
-		Files  json.RawMessage `json:"files"`
+		Result string                   `json:"result"`
+		Commit string                   `json:"commit"`
+		Verify *struct{ Result string } `json:"verify"`
+		Marker *meta.Marker             `json:"written_marker"`
+		Backup string                   `json:"backup"`
+		Files  json.RawMessage          `json:"files"`
 	}
 	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Result != "complete" || doc.Commit != head ||
 		doc.Verify == nil || doc.Verify.Result != "mismatch" || doc.Marker == nil || doc.Marker.Mark != "forced" {

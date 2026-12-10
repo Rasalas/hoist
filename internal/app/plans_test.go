@@ -11,9 +11,9 @@ func TestPlanStore(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	s := PlanStore{Dir: t.TempDir() + "/plans", Now: func() time.Time { return now }}
-	old := &Plan{Schema: 1, ID: "0000aaaa", Command: "push", ExpiresAt: now.Add(-time.Minute)}
-	p := &Plan{Schema: 1, ID: "1234abcd", Command: "push", CreatedAt: now, ExpiresAt: now.Add(PlanTTL), Options: PlanOptions{Paths: []string{"a"}}}
-	for _, x := range []*Plan{old, p} {
+	old := &SavedPlan{Schema: 1, ID: "0000aaaa", Command: "push", ExpiresAt: now.Add(-time.Minute)}
+	p := &SavedPlan{Schema: 1, ID: "1234abcd", Command: "push", CreatedAt: now, ExpiresAt: now.Add(PlanTTL), Options: PlanOptions{Paths: []string{"a"}}}
+	for _, x := range []*SavedPlan{old, p} {
 		if err := s.Save(x); err != nil {
 			t.Fatal(err)
 		}

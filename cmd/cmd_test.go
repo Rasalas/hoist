@@ -24,7 +24,7 @@ func testRuntime(t *testing.T) *app.Runtime {
 		return rt.(*app.Runtime)
 	}
 	noTerminal := errors.New("no terminal in tests")
-	rt := &app.Runtime{Getenv: os.Getenv, Dial: remote.Dial, Now: time.Now,
+	rt := &app.Runtime{LookupEnv: os.LookupEnv, Dial: remote.Dial, Now: time.Now, Version: Version,
 		Line:  func(string) (string, error) { return "", noTerminal },
 		YesNo: func(string, bool) (bool, error) { return false, noTerminal }}
 	runtimes.Store(t, rt)
@@ -218,38 +218,5 @@ func TestMissingConfig(t *testing.T) {
 	_, errOut, code := run(t, dir, "status")
 	if code != exitUsage || !strings.Contains(errOut, "hoist init") {
 		t.Errorf("code %d, stderr: %s", code, errOut)
-	}
-}
-
-func TestRemoteDir(t *testing.T) {
-	cases := []struct {
-		root string
-		args []string
-		want string
-	}{
-		{"/var/www", nil, "/var/www"},
-		{"/var/www", []string{"wp-content"}, "/var/www/wp-content"},
-		{"/var/www", []string{"/etc"}, "/etc"},
-		{"", nil, "."},
-		{"httpdocs", []string{"."}, "httpdocs"},
-	}
-	for _, c := range cases {
-		if got := remoteDir(c.root, c.args); got != c.want {
-			t.Errorf("remoteDir(%q, %v) = %q, want %q", c.root, c.args, got, c.want)
-		}
-	}
-}
-
-func TestEnsureGitignoreIsIdempotent(t *testing.T) {
-	dir := t.TempDir()
-	write(t, dir, ".gitignore", "vendor/\n.hoist/backups/")
-	for i := 0; i < 2; i++ {
-		if err := ensureGitignore(dir); err != nil {
-			t.Fatal(err)
-		}
-	}
-	data, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
-	if got := string(data); strings.Count(got, "config.local.toml") != 1 || strings.Count(got, "backups/\n") != 1 || !strings.HasPrefix(got, "vendor/\n") {
-		t.Errorf(".gitignore = %q", got)
 	}
 }

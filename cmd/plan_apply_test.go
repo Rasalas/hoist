@@ -174,8 +174,8 @@ func TestCreatedFolderIsRemovedByRollbackWhileEmpty(t *testing.T) {
 	for _, keep := range []bool{false, true} {
 		dir := project(t, "staging")
 		mem := fakeServer(t, atBase())
-		s := &session{project: &config.Project{Root: dir}, target: &config.Target{Name: "web", RemoteRoot: "/www"}}
-		id, err := createFolder(context.Background(), s, mem, "/www/new/sub")
+		s := &app.Session{Project: &config.Project{Root: dir}, Target: &config.Target{Name: "web", RemoteRoot: "/www"}}
+		id, err := app.CreateFolder(context.Background(), s, mem, "/www/new/sub")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -203,8 +203,8 @@ func TestCreatedFolderIsRemovedByRollbackWhileEmpty(t *testing.T) {
 func TestRollingBackTheRemoteRootFolderWarns(t *testing.T) {
 	dir := project(t, "staging")
 	mem := fakeServer(t, map[string]string{})
-	s := &session{project: &config.Project{Root: dir}, target: &config.Target{Name: "web", RemoteRoot: "/www"}}
-	if _, err := createFolder(context.Background(), s, mem, "/www"); err != nil {
+	s := &app.Session{Project: &config.Project{Root: dir}, Target: &config.Target{Name: "web", RemoteRoot: "/www"}}
+	if _, err := app.CreateFolder(context.Background(), s, mem, "/www"); err != nil {
 		t.Fatal(err)
 	}
 	out, errOut, code := run(t, dir, "rollback", "--yes")

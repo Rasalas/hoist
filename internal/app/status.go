@@ -1,0 +1,56 @@
+package app
+
+import (
+	"context"
+)
+
+// StatusOptions are the flags of hoist status.
+type StatusOptions struct {
+	Range     Range
+	Paths     []string
+	TrustHost bool
+	Offline   bool
+}
+
+// Status lists what changed since the base (hoist status).
+func (a *App) Status(ctx context.Context, o StatusOptions) error {
+	pl, err := a.newPlanned(o.Range, o.Paths)
+	if err != nil {
+		return err
+	}
+	a.header("status", pl.sess)
+	var connected []Note
+	if pl.wantsMarker() && !o.Offline {
+		connected, err = a.readMarker(ctx, pl, o.TrustHost)
+		if err != nil {
+			if pl.rf.Since == "remote" {
+				return Failure(err)
+			}
+			a.emit(Warn{Text: "could not read the deploy marker (" + err.Error() + "); falling back to the merge-base. --offline skips the connection.", Now: true})
+		}
+	}
+	if err := pl.build(); err != nil {
+		return err
+	}
+	status := offlineStatus(pl)
+	if connected != nil {
+		status = append(connected, markerNotes(pl.marker, pl.markerRead)...)
+	}
+	a.targetCard(pl.sess, status)
+	a.emit(PlanCard{Plan: offlinePlan(pl, false, planNotes(pl, nil))})
+	a.emit(Report{Doc: &StatusReport{PlanReport: pl.report("status")}})
+	return nil
+}
+
+// readMarker connects, reads the deploy marker and disconnects. It returns
+// the login and transport for the target card.
+func (a *App) readMarker(ctx context.Context, pl *planned, trust bool) ([]Note, error) {
+	defer a.emit(Idle{})
+	c, err := a.connect(ctx, pl.sess.Target, trust)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	a.emit(Busy{Text: "Reading the deploy marker"})
+	return c.status(), pl.readMarker(ctx, c)
+}

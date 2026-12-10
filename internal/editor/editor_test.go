@@ -46,10 +46,9 @@ func TestResolveOrder(t *testing.T) {
 		{"", "", false, []string{"vi"}},
 	}
 	for _, c := range cases {
-		t.Setenv("VISUAL", c.visual)
-		t.Setenv("EDITOR", c.editor)
+		env := map[string]string{"VISUAL": c.visual, "EDITOR": c.editor}
 		onPath = c.code
-		got, err := Resolve()
+		got, err := Resolve(func(k string) string { return env[k] })
 		if err != nil || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%+v: Resolve() = %q, %v", c, got, err)
 		}

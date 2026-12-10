@@ -39,6 +39,7 @@ Go CLI that deploys git-changed files to web servers reachable only over FTP, FT
 - Command tests get a fresh runtime per test from `testRuntime(t)`; `fakeServer` sets its dialer to a `remotetest.Mem` (see `cmd/deploy_cmd_test.go`), `editEnv` (`cmd/edit_cmd_test.go`) fakes a terminal, the editor and the prompts, `setenv` changes the runtime's environment. cmd tests run with `t.Parallel()`; never use `t.Setenv` or `os.Chdir` in them.
 - Secrets reach disk only through the Keychain (`security -i` on stdin). Never log, print or commit a password, host or user from a real sftp.json.
 - Code comments: one or two lines, only what is not obvious.
+- Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `!` for breaking changes); releases and the changelog are derived from them.
 - Documentation in English.
 
 ## Safety for agents

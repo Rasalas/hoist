@@ -12,6 +12,7 @@ import (
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
+	"github.com/rasalas/hoist/internal/ui/view"
 	"github.com/spf13/cobra"
 )
 
@@ -61,8 +62,10 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	if !statusFlags.json && !statusFlags.porcelain {
 		scr = newScreen("status", projectMeta(pl.sess))
 	}
+	var conn []view.Part
 	if pl.wantsMarker() && !statusFlags.offline {
-		err := scr.withClient(pl.sess.target, remoteFlags.trustHost, pl.readMarker)
+		var err error
+		conn, err = scr.withClient(pl.sess.target, remoteFlags.trustHost, pl.readMarker)
 		if err != nil {
 			if planFlags.since == "remote" {
 				return failure(err)
@@ -79,24 +82,29 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	case statusFlags.porcelain:
 		printPorcelain(pl.plan)
 	default:
-		scr.print(scr.targetCard(pl.sess, offlineStatus(pl)))
+		status := offlineStatus(pl)
+		if conn != nil {
+			status = append(conn, markerPart(pl.marker, pl.markerRead)...)
+		}
+		scr.print(scr.targetCard(pl.sess, status))
 		scr.print(offlineCard(pl, false, planNotes(pl, nil)))
 	}
 	return nil
 }
 
-// withClient connects with a spinner, runs fn and disconnects.
-func (s *screen) withClient(t *config.Target, trust bool, fn func(remote.Client) error) error {
+// withClient connects with a spinner, runs fn and disconnects. It returns
+// the login and transport for the target card.
+func (s *screen) withClient(t *config.Target, trust bool, fn func(remote.Client) error) ([]view.Part, error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	defer s.stop()
-	c, _, err := s.connect(ctx, t, trust)
+	c, conn, err := s.connect(ctx, t, trust)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer c.Close()
 	s.spin("Reading the deploy marker")
-	return fn(c)
+	return connStatus(c, conn), fn(c)
 }
 
 func printPorcelain(p deploy.Plan) {

@@ -111,12 +111,21 @@ type pausingPrompter struct {
 
 func (p pausingPrompter) PromptSecret(req secret.Request, checked []secret.Check, canStore bool) (string, bool, error) {
 	defer p.s.pause()()
+	defer p.gap()
 	return p.p.PromptSecret(req, checked, canStore)
 }
 
 func (p pausingPrompter) ConfirmHostKey(q remote.HostKeyQuestion) (bool, error) {
 	defer p.s.pause()()
+	defer p.gap()
 	return p.p.ConfirmHostKey(q)
+}
+
+// gap separates the answered prompt from the next block.
+func (p pausingPrompter) gap() {
+	if !p.s.quiet {
+		fmt.Fprintln(term.W)
+	}
 }
 
 // connector returns a connector whose prompts and warnings go through the screen.

@@ -159,13 +159,13 @@ func (Terminal) PromptSecret(req secret.Request, checked []secret.Check, canStor
 		fmt.Fprintf(f, "  %s: %s\n", c.Source, c.Status)
 	}
 	f.Close()
-	pw, err := ask(req.Label+": ", false)
+	pw, err := ask("  "+req.Label+": ", false)
 	if err != nil {
 		return "", false, err
 	}
 	store := false
 	if canStore && pw != "" {
-		if store, err = YesNo("Save to macOS Keychain after a successful login?", false); err != nil {
+		if store, err = YesNo("  Save to macOS Keychain after a successful login?", false); err != nil {
 			return "", false, err
 		}
 	}
@@ -174,5 +174,5 @@ func (Terminal) PromptSecret(req secret.Request, checked []secret.Check, canStor
 
 // ConfirmHostKey asks whether to trust an unknown SFTP host key.
 func (Terminal) ConfirmHostKey(q remote.HostKeyQuestion) (bool, error) {
-	return YesNo(fmt.Sprintf("Unknown host key for %s\n  %s %s\nTrust and save to hoist's known_hosts?", q.Host, q.Algorithm, q.Fingerprint), false)
+	return YesNo(fmt.Sprintf("  Unknown host key for %s\n    %s %s\n  Trust and save to hoist's known_hosts?", q.Host, q.Algorithm, q.Fingerprint), false)
 }

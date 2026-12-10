@@ -341,6 +341,7 @@ func (e *editSession) review(ctx context.Context, preconfirmed bool) (string, er
 // browseEdit runs hoist edit from hoist browse, with the navigator suspended.
 func (a *App) browseEdit(s *Session, c remote.Client) func(string) (string, error) {
 	return func(p string) (string, error) {
+		p = rootRel(c, s.Target.RemoteRoot, p)
 		limit, _ := format.ParseSize(DefaultMaxEditSize)
 		ctx := context.Background()
 		pause := func(err error) (string, error) {

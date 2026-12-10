@@ -108,10 +108,26 @@ func (a *App) pickRemote(ctx context.Context, s *Session, c remote.Client, mode 
 		in.Title = "Choose a folder"
 	}
 	p, err := a.Ask.Pick(ctx, in)
-	if rel, ok := strings.CutPrefix(p, strings.TrimSuffix(start, "/")+"/"); ok && mode == PickFile {
-		return rel, err // below the remote root: relative, so hoist edit maps it to the working tree
+	if mode == PickFile {
+		return rootRel(c, s.Target.RemoteRoot, p), err
 	}
 	return p, err
+}
+
+// rootRel makes an absolute path below the remote root relative to it, also
+// when remote_root is relative to the login folder, so hoist edit shows and
+// maps it like a path from the working tree.
+func rootRel(c remote.Client, root, p string) string {
+	if !strings.HasPrefix(root, "/") {
+		root = path.Join(remote.Home(c), root)
+	}
+	if root == "/" && len(p) > 1 && strings.HasPrefix(p, "/") {
+		return p[1:]
+	}
+	if rel, ok := remote.Rel(root, p); ok && strings.HasPrefix(root, "/") {
+		return rel
+	}
+	return p
 }
 
 // download copies a remote file, or a folder recursively, to dest.

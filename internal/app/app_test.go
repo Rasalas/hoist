@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/rasalas/hoist/internal/remote/remotetest"
 )
 
 type discard struct{}
@@ -50,5 +52,19 @@ func TestEnsureGitignoreIsIdempotent(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
 	if got := string(data); strings.Count(got, "config.local.toml") != 1 || strings.Count(got, "backups/\n") != 1 || !strings.HasPrefix(got, "vendor/\n") {
 		t.Errorf(".gitignore = %q", got)
+	}
+}
+
+func TestRootRelMapsBrowsePathsBelowTheRemoteRoot(t *testing.T) {
+	mem := remotetest.NewMem(nil)
+	for _, c := range []struct{ root, p, want string }{
+		{"www", "/www/app/index.php", "app/index.php"},
+		{"/var/www", "/var/www/index.php", "index.php"},
+		{"", "/index.php", "index.php"},
+		{"www", "/etc/hosts", "/etc/hosts"},
+	} {
+		if got := rootRel(mem, c.root, c.p); got != c.want {
+			t.Errorf("rootRel(%q, %q) = %q, want %q", c.root, c.p, got, c.want)
+		}
 	}
 }

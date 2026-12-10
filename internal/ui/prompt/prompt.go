@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
+	"github.com/muesli/cancelreader"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/secret"
 	"golang.org/x/term"
@@ -44,7 +47,33 @@ func ask(question string, echo bool) (string, error) {
 	if st, err := term.MakeRaw(fd); err == nil {
 		defer term.Restore(fd, st) //nolint:errcheck // best effort on the way out
 	}
-	return ReadLine(f, f, echo)
+	in, stop := hangups(f)
+	defer stop()
+	return ReadLine(in, f, echo)
+}
+
+// hangups makes a read from f end when SIGHUP or SIGTERM arrives; a
+// raw-mode prompt would otherwise outlive the run that asked.
+func hangups(f *os.File) (io.Reader, func()) {
+	cr, err := cancelreader.NewReader(f)
+	if err != nil {
+		return f, func() {}
+	}
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGHUP, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ch:
+			cr.Cancel()
+		case <-done:
+		}
+	}()
+	return cr, func() {
+		signal.Stop(ch)
+		close(done)
+		cr.Close()
+	}
 }
 
 // ReadLine reads one line from a terminal in raw mode: enter ends it,
@@ -67,7 +96,8 @@ func ReadLine(in io.Reader, out io.Writer, echo bool) (string, error) {
 			if errors.Is(err, io.EOF) {
 				return "", ErrInterrupted
 			}
-			return "", err
+			// A closed terminal (EIO) or a hangup ends the question like ctrl+c.
+			return "", fmt.Errorf("%w: %w", ErrInterrupted, err)
 		}
 		b := buf[0]
 		switch esc {

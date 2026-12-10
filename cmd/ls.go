@@ -39,7 +39,7 @@ func newBrowseCmd(c *cli) *cobra.Command {
 }
 
 func (c *cli) runLs(cmd *cobra.Command, args []string, o *remoteOptions) error {
-	ctx, stop := signals()
+	ctx, stop := c.signals()
 	defer stop()
 	dir := ""
 	if len(args) == 1 {
@@ -53,7 +53,7 @@ func (c *cli) runBrowse(cmd *cobra.Command, args []string, o *remoteOptions) err
 	if !a.Interactive {
 		return usagef("hoist browse needs an interactive terminal; use hoist ls for plain output")
 	}
-	ctx, stop := signals()
+	ctx, stop := c.signals()
 	defer stop()
 	dir := ""
 	if len(args) == 1 {

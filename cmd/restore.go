@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"syscall"
-
 	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/ui/presenter"
 	"github.com/spf13/cobra"
@@ -66,7 +64,7 @@ func (c *cli) runRestore(cmd *cobra.Command, args []string, o *restoreOptions) e
 	if err := confirmHostRemoved("restore", o.confirmHost); err != nil {
 		return err
 	}
-	ctx, stop := signals(syscall.SIGTERM)
+	ctx, stop := c.signals()
 	defer stop()
 	o.Args, o.Changed = args, changedFlags(cmd, "from")
 	return c.app(presenter.Options{JSON: o.json}).Restore(ctx, o.RestoreOptions)

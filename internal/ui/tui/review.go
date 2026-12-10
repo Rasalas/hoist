@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -169,10 +170,10 @@ func (m *reviewModel) cancelIdx() int { return len(m.buttons()) - 1 }
 
 // RunReview shows the action row below the printed plan and returns the
 // confirmed selection, or ErrCancelled.
-func RunReview(in ReviewInput, width, height int) (ReviewResult, error) {
+func RunReview(ctx context.Context, in ReviewInput, width, height int) (ReviewResult, error) {
 	FlushInput()
 	m := newReview(in, width, height)
-	final, err := tea.NewProgram(m).Run()
+	final, err := run(ctx, m)
 	if err != nil {
 		return ReviewResult{}, err
 	}

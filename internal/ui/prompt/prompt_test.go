@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/iotest"
 )
 
 func TestReadLine(t *testing.T) {
@@ -38,5 +40,14 @@ func TestReadLineWithoutEcho(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "s3cret") {
 		t.Errorf("password echoed: %q", out.String())
+	}
+}
+
+// A terminal that goes away (EIO) ends a question like ctrl+c.
+func TestReadLineEndsOnAReadError(t *testing.T) {
+	var out bytes.Buffer
+	_, err := ReadLine(iotest.ErrReader(syscall.EIO), &out, true)
+	if !errors.Is(err, ErrInterrupted) || !errors.Is(err, syscall.EIO) {
+		t.Fatalf("err = %v, want ErrInterrupted wrapping EIO", err)
 	}
 }

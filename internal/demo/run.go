@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/rasalas/hoist/internal/app"
 )
@@ -19,6 +21,8 @@ type Options struct {
 	Fast     bool // no simulated latency
 	Keep     bool // keep the folder after the shell ends
 	NoRC     bool // a shell without the user's rc files (recordings, agents)
+	// Hangup ends the shell with SIGHUP when it is done (a closed terminal); nil never does.
+	Hangup context.Context
 }
 
 // Run is hoist demo: without a scenario it lists them; with one it sets up
@@ -54,11 +58,18 @@ func Run(ctx context.Context, a *app.App, o Options) error {
 		}()
 	}
 	intro(out, s, sc, o)
-	cmd, err := s.shell(a.RT, o.NoRC)
+	hup := o.Hangup
+	if hup == nil {
+		hup = context.Background()
+	}
+	cmd, err := s.shell(hup, a.RT, o.NoRC)
 	if err != nil {
 		return app.Failure(err)
 	}
 	_ = a.RT.Attached(cmd) // the shell's exit status is the last command's
+	if hup.Err() != nil {
+		return app.Silent(app.ExitAbort)
+	}
 	out.Emit(app.Line{})
 	if o.Keep {
 		out.Emit(app.Pass{Text: "Kept the demo in " + s.Dir})
@@ -105,7 +116,7 @@ func intro(out app.Output, s *Session, sc Scenario, o Options) {
 
 // shell is the command that starts the user's shell in the project, with
 // HOIST_DEMO set and this hoist first on PATH.
-func (s *Session) shell(rt *app.Runtime, norc bool) (*exec.Cmd, error) {
+func (s *Session) shell(hup context.Context, rt *app.Runtime, norc bool) (*exec.Cmd, error) {
 	bin := filepath.Join(s.Dir, "bin")
 	if err := installSelf(bin); err != nil {
 		return nil, err
@@ -127,7 +138,7 @@ func (s *Session) shell(rt *app.Runtime, norc bool) (*exec.Cmd, error) {
 		if sh == "" {
 			sh = "cmd.exe"
 		}
-		c := exec.Command(sh)
+		c := exec.CommandContext(hup, sh)
 		c.Dir, c.Env = s.Project(), append(env, "PROMPT=(hoist demo) $P$G")
 		return c, nil
 	}
@@ -168,8 +179,11 @@ func (s *Session) shell(rt *app.Runtime, norc bool) (*exec.Cmd, error) {
 		}
 		env = append(env, "ZDOTDIR="+zd)
 	}
-	c := exec.Command(sh, args...)
+	c := exec.CommandContext(hup, sh, args...)
 	c.Dir, c.Env = s.Project(), env
+	// The shell passes the hangup on to the command it runs.
+	c.Cancel = func() error { return c.Process.Signal(syscall.SIGHUP) }
+	c.WaitDelay = 10 * time.Second
 	return c, nil
 }
 

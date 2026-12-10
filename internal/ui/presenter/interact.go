@@ -137,7 +137,7 @@ func (t *terminal) pickerInput(p app.Pick) tui.PickerInput {
 // Pick runs the navigator and prints a gap below it.
 func (t *terminal) Pick(ctx context.Context, p app.Pick) (string, error) {
 	defer t.pause()()
-	path, err := tui.RunPicker(t.pickerInput(p), t.width(), t.height())
+	path, err := tui.RunPicker(ctx, t.pickerInput(p), t.width(), t.height())
 	t.gap()
 	return path, cancel(err)
 }
@@ -146,7 +146,7 @@ func (t *terminal) Browse(ctx context.Context, b app.Browse) error {
 	in := t.pickerInput(b.Pick)
 	in.Mode = tui.Browse
 	in.LocalPath, in.Download, in.Edit = b.LocalPath, b.Download, b.Edit
-	_, err := tui.RunPicker(in, t.width(), t.height())
+	_, err := tui.RunPicker(ctx, in, t.width(), t.height())
 	return cancel(err)
 }
 
@@ -193,7 +193,7 @@ func (i *inline) Review(ctx context.Context, r app.Review) (app.Selection, bool,
 			return tui.PullResult{File: viewFile(row.File), Conflict: row.Conflict, Err: row.Err}
 		}
 	}
-	res, err := tui.RunReview(tui.ReviewInput{Theme: th, Verb: r.Verb, Target: r.Target, Env: r.Env, Plan: viewPlan(th, r.Plan, i.width()),
+	res, err := tui.RunReview(ctx, tui.ReviewInput{Theme: th, Verb: r.Verb, Target: r.Target, Env: r.Env, Plan: viewPlan(th, r.Plan, i.width()),
 		Armed: r.Armed, Force: r.Force, Leftovers: r.Leftovers, Clean: r.Clean, Ask: r.Ask, Diff: r.Diff, Extra: r.Extra,
 		Alt: r.Alt, AltKey: r.AltKey, Whole: r.WholeRelease, Pull: pull, MassDelete: r.MassDelete}, i.width(), i.height())
 	i.gap()

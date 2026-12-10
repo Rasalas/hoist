@@ -35,8 +35,12 @@ Without a scenario, hoist demo lists them.`,
 			if len(args) == 1 && !o.list {
 				o.Scenario = args[0]
 			}
-			ctx, stop := signals(syscall.SIGTERM, syscall.SIGHUP)
+			ctx, stop := c.signals()
 			defer stop()
+			// ctrl+c belongs to the commands in the shell; a hangup ends the shell.
+			hup, stopHup := c.notify(syscall.SIGTERM, syscall.SIGHUP)
+			defer stopHup()
+			o.Hangup = hup
 			return demo.Run(ctx, c.human(), o.Options)
 		},
 	}

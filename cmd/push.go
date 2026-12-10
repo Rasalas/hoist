@@ -92,7 +92,7 @@ func (c *cli) runPush(cmd *cobra.Command, args []string, o *pushOptions) error {
 	if err := confirmHostRemoved("push", o.confirmHost); err != nil {
 		return err
 	}
-	ctx, stop := signals()
+	ctx, stop := c.signals()
 	defer stop()
 	o.Paths, o.Changed = args, changedFlags(cmd)
 	return c.app(presenter.Options{JSON: o.json}).Push(ctx, o.PushOptions)

@@ -173,7 +173,9 @@ indented two columns.
    Failures say what state the server is in: unchanged, restored from the
    backup, or mixed (with the rollback command to run).
 
-Cancelling leaves `Aborted; nothing changed.` (stderr) and exit 130.
+Cancelling leaves `Aborted; nothing changed.` (stderr) and exit 130. A closed
+terminal (SIGHUP, or EOF/EIO while reading keys) and SIGTERM cancel the same
+way, with exit 129 and 143.
 
 ---
 

@@ -41,7 +41,7 @@ one, staging and dev targets accept --yes and LIVE targets need --plan and
   hoist task run laravel:migrate --plan && hoist task run --apply 3f9c2a1b`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, stop := signals()
+			ctx, stop := c.signals()
 			defer stop()
 			if len(args) == 1 {
 				o.Name = args[0]

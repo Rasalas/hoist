@@ -3,14 +3,18 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
+	"github.com/rasalas/hoist/internal/ui/prompt"
 )
 
 // editEnv pretends to run in a terminal, uses script as the editor and keeps
@@ -241,5 +245,46 @@ func TestEditQuitUploadsNothing(t *testing.T) {
 	_, _, code := run(t, dir, "--plain", "edit", ".htaccess")
 	if code != exitAbort || mustGet(t, mem, "/www/.htaccess") != "Deny from all\n" || len(leftovers(t, tmp)) > 0 {
 		t.Errorf("code %d", code)
+	}
+}
+
+// A terminal that closes while hoist asks ends the run like ctrl+c: nothing
+// uploaded, the lock released, the temp copy removed.
+func TestEditEndsLikeCtrlCWhenTheTerminalCloses(t *testing.T) {
+	t.Parallel()
+	dir := project(t, "staging")
+	mem := fakeServer(t, editServer())
+	tmp := editEnv(t, `echo x >> "$1"`)
+	rt := testRuntime(t)
+	rt.Line = func(string) (string, error) { return "", fmt.Errorf("%w: %v", prompt.ErrInterrupted, syscall.EIO) }
+	_, _, code := run(t, dir, "--plain", "edit", ".htaccess")
+	if code != exitAbort || mustGet(t, mem, "/www/.htaccess") != "Deny from all\n" || len(leftovers(t, tmp)) > 0 {
+		t.Errorf("code %d", code)
+	}
+	if _, ok := mem.Get("/www/.hoist/lock.json"); ok {
+		t.Error("the lock must be released")
+	}
+}
+
+func TestExitStatusOfASignal(t *testing.T) {
+	t.Parallel()
+	abort := app.Cancelled(errors.New("interrupted"))
+	cases := []struct {
+		err  error
+		sig  os.Signal
+		want int
+	}{
+		{abort, nil, 130},
+		{abort, os.Interrupt, 130},
+		{abort, syscall.SIGHUP, 129},
+		{abort, syscall.SIGTERM, 143},
+		// A failure keeps its code: it says what happened to the server.
+		{app.Silent(app.ExitInconsistent), syscall.SIGHUP, 4},
+		{nil, syscall.SIGHUP, 0},
+	}
+	for _, c := range cases {
+		if got := exitStatus(c.err, c.sig); got != c.want {
+			t.Errorf("exitStatus(%v, %v) = %d, want %d", c.err, c.sig, got, c.want)
+		}
 	}
 }

@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"context"
-
 	"github.com/rasalas/hoist/internal/app"
 	"github.com/spf13/cobra"
 )
@@ -54,5 +52,7 @@ in a terminal on macOS, hoist offers to move the password into the Keychain.`,
 }
 
 func (c *cli) runInit(cmd *cobra.Command, args []string, o *initOptions) error {
-	return c.human().Init(context.Background(), o.InitOptions)
+	ctx, stop := c.signals()
+	defer stop()
+	return c.human().Init(ctx, o.InitOptions)
 }

@@ -47,7 +47,7 @@ one, staging and dev targets accept --yes and LIVE targets need --plan and
 }
 
 func (c *cli) runClean(cmd *cobra.Command, args []string, o *cleanOptions) error {
-	ctx, stop := signals()
+	ctx, stop := c.signals()
 	defer stop()
 	if len(args) == 1 {
 		o.Dir = args[0]

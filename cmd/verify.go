@@ -48,7 +48,7 @@ Exit code 0 means everything matches, 3 means a difference was found.`,
 }
 
 func (c *cli) runVerify(cmd *cobra.Command, args []string, o *verifyOptions) error {
-	ctx, stop := signals()
+	ctx, stop := c.signals()
 	defer stop()
 	o.Paths = args
 	return c.app(presenter.Options{JSON: o.json}).Verify(ctx, o.VerifyOptions)

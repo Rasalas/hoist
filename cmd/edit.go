@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"syscall"
-
 	"github.com/rasalas/hoist/internal/app"
 	"github.com/spf13/cobra"
 )
@@ -66,7 +64,7 @@ func (c *cli) runEdit(cmd *cobra.Command, args []string, o *editOptions) error {
 	if o.confirmHost != "" {
 		return usagef("--confirm-host was removed: hoist no longer asks for the host name; confirm in the action row (staging and dev also accept --yes)")
 	}
-	ctx, stop := signals(syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := c.signals()
 	defer stop()
 	if len(args) == 1 {
 		o.Path = args[0]

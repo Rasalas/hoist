@@ -37,7 +37,7 @@ several folders set aside, name the one to remove.`,
   hoist docroot --remove-old`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, stop := signals()
+			ctx, stop := c.signals()
 			defer stop()
 			o.Changed = changedFlags(cmd)
 			if len(args) == 1 {

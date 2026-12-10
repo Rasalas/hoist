@@ -39,7 +39,7 @@ Exit code 0 means everything merged, 3 means files need resolving.`,
   hoist pull --theirs assets/logo.png
   hoist pull -t staging --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, stop := signals()
+			ctx, stop := c.signals()
 			defer stop()
 			o.Paths = args
 			return c.app(presenter.Options{JSON: o.json}).Pull(ctx, o.PullOptions)

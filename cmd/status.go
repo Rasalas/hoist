@@ -41,7 +41,7 @@ master). --since, --since-date and --offline skip the connection.`,
 }
 
 func (c *cli) runStatus(cmd *cobra.Command, args []string, o *statusOptions) error {
-	ctx, stop := signals()
+	ctx, stop := c.signals()
 	defer stop()
 	o.Paths = args
 	return c.app(presenter.Options{JSON: o.json, Porcelain: o.porcelain}).Status(ctx, o.StatusOptions)

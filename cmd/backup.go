@@ -1,8 +1,6 @@
 package cmd
 
 import (
-	"syscall"
-
 	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/ui/presenter"
 	"github.com/spf13/cobra"
@@ -68,7 +66,7 @@ themselves stay on the server and hoist rollback switches between them.
 }
 
 func (c *cli) runBackup(cmd *cobra.Command, args []string, o *backupOptions) error {
-	ctx, stop := signals(syscall.SIGTERM)
+	ctx, stop := c.signals()
 	defer stop()
 	o.Paths = args
 	return c.app(presenter.Options{JSON: o.json}).Backup(ctx, o.BackupOptions)

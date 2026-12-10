@@ -23,7 +23,7 @@ On a terminal hoist asks first. Without one, staging and dev targets accept
   hoist unlock -t staging --yes`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, stop := signals()
+			ctx, stop := c.signals()
 			defer stop()
 			return c.human().Unlock(ctx, *o)
 		},

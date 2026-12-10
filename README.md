@@ -295,7 +295,8 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
 | 2 | Config, git range, missing marker or missing confirmation. |
 | 3 | Drift found by push or rollback, a verify mismatch, a file that `hoist doctor` found exposed, or files `hoist pull` could not merge (conflict markers written, binary or minified). Nothing changed on the server. |
 | 4 | The server is inconsistent: a failed run could not put every file back, or an `after_switch` task failed after the files went live. See the listed files, tasks and the backup. |
-| 130 | Aborted by the user. |
+| 130 | Aborted by the user (ctrl+c, esc or n at a question). |
+| 129, 143 | Aborted because the terminal closed (SIGHUP) or hoist was told to stop (SIGTERM). Like 130, the run stopped where nothing had changed yet; a run that already changed the server keeps 1 or 4. |
 
 ## Configuration
 

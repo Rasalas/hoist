@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"path"
@@ -95,10 +96,10 @@ type pickerModel struct {
 
 // RunPicker shows the navigator below the current output and returns the
 // chosen path ("" in Browse mode), or ErrCancelled.
-func RunPicker(in PickerInput, width, height int) (string, error) {
+func RunPicker(ctx context.Context, in PickerInput, width, height int) (string, error) {
 	FlushInput()
 	m := newPicker(in, width, height)
-	final, err := tea.NewProgram(m).Run()
+	final, err := run(ctx, m)
 	if err != nil {
 		return "", err
 	}

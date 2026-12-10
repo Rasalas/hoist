@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/mattn/go-isatty"
@@ -33,6 +35,8 @@ type cli struct {
 		plain  bool
 	}
 	ready bool // flags are parsed
+	// caught is the first signal that cancelled a run.
+	caught atomic.Pointer[os.Signal]
 	// demo is the hoist demo session HOIST_DEMO names; demoErr a broken one.
 	demo    *demo.Session
 	demoErr error
@@ -85,9 +89,40 @@ func (c *cli) app(o presenter.Options) *app.App {
 // human is the presenter of commands without --json.
 func (c *cli) human() *app.App { return c.app(presenter.Options{}) }
 
-// signals cancels the context on ctrl+c (and the given signals).
-func signals(sig ...os.Signal) (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), append([]os.Signal{os.Interrupt}, sig...)...)
+// signals cancels the context on ctrl+c, SIGTERM and SIGHUP (a closed
+// terminal) and remembers the signal for the exit status.
+func (c *cli) signals() (context.Context, context.CancelFunc) {
+	return c.notify(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+}
+
+func (c *cli) notify(sig ...os.Signal) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, sig...)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case s := <-ch:
+			c.caught.CompareAndSwap(nil, &s)
+			cancel()
+		case <-done:
+		}
+	}()
+	return ctx, func() {
+		signal.Stop(ch)
+		close(done)
+		cancel()
+	}
+}
+
+// exitStatus is the process exit status of a command's error: an abort
+// caused by SIGHUP or SIGTERM exits 128 + the signal, as shells report it.
+func exitStatus(err error, caught os.Signal) int {
+	code := exitCodeOf(err)
+	if s, ok := caught.(syscall.Signal); ok && code == exitAbort && s != syscall.SIGINT {
+		return 128 + int(s)
+	}
+	return code
 }
 
 // changedFlags lists the flags given on the command line besides the ones
@@ -182,5 +217,9 @@ func Execute() {
 	default:
 		presenter.Failure(rt, presenter.Options{Plain: c.flags.plain || !c.ready}, err.Error())
 	}
-	os.Exit(exitCodeOf(err))
+	var caught os.Signal
+	if s := c.caught.Load(); s != nil {
+		caught = *s
+	}
+	os.Exit(exitStatus(err, caught))
 }

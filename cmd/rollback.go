@@ -52,7 +52,7 @@ func (c *cli) runRollback(cmd *cobra.Command, args []string, o *rollbackOptions)
 	if err := confirmHostRemoved("rollback", o.confirmHost); err != nil {
 		return err
 	}
-	ctx, stop := signals()
+	ctx, stop := c.signals()
 	defer stop()
 	if len(args) == 1 {
 		o.Backup = args[0]

@@ -42,7 +42,7 @@ terminal needs --plan and --apply.`,
 }
 
 func (c *cli) runMark(cmd *cobra.Command, args []string, o *markOptions) error {
-	ctx, stop := signals()
+	ctx, stop := c.signals()
 	defer stop()
 	if len(args) == 1 {
 		o.Commit = args[0]

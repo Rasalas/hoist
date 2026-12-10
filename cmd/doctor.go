@@ -27,7 +27,7 @@ A file counts as exposed when the site answers with its content (exit 3);
   hoist doctor -t staging --json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, stop := signals()
+			ctx, stop := c.signals()
 			defer stop()
 			return c.app(presenter.Options{JSON: asJSON}).Doctor(ctx, *o)
 		},

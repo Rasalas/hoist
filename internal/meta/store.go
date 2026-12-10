@@ -39,6 +39,8 @@ type State struct {
 	Includes    *Includes
 	IncludesRaw []byte
 	IncludesErr error
+	// Lock is the deploy lock, nil without one (ADR 030).
+	Lock *Lock
 }
 
 // ReadState lists .hoist/ once and reads the marker when there is one.
@@ -53,7 +55,7 @@ func (s Store) ReadState(ctx context.Context) (State, error) {
 		return st, fmt.Errorf("list %s: %w", dir, err)
 	}
 	st.Exists = true
-	hasMarker, hasIncludes := false, false
+	hasMarker, hasIncludes, hasLock := false, false, false
 	for _, e := range entries {
 		switch {
 		case e.IsDir:
@@ -61,11 +63,16 @@ func (s Store) ReadState(ctx context.Context) (State, error) {
 			hasMarker = true
 		case e.Name == IncludesFile:
 			hasIncludes = true
+		case e.Name == LockFile:
+			hasLock = true
 		case e.Name == HtaccessFile:
 			st.Htaccess = true
 		case IsLeftover(e.Name):
 			st.Leftovers = append(st.Leftovers, e.Path)
 		}
+	}
+	if hasLock {
+		st.Lock, _ = s.ReadLock(ctx) // a damaged or vanished lock does not hold anything
 	}
 	if hasIncludes {
 		st.Includes, st.IncludesRaw, st.IncludesErr = s.readIncludes(ctx)

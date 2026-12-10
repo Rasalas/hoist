@@ -72,6 +72,8 @@ type Target struct {
 	// TLSServerName is the name the FTPS certificate is checked against when
 	// it differs from Host, e.g. connecting by IP to a shared host.
 	TLSServerName string `toml:"tls_server_name,omitempty"`
+	// Strategy overrides the deploy strategy inferred from the protocol (ADR 027).
+	Strategy string `toml:"strategy,omitempty"`
 
 	// Only set when read from sftp.json; never written back.
 	PlainPassword   string `toml:"-"`
@@ -164,6 +166,12 @@ func IsSecretRef(s string) bool {
 }
 
 // Validate checks a target for missing or contradictory settings.
+// Deploy strategies a target can name (ADR 027). auto infers one from the protocol.
+const (
+	StrategyAuto      = "auto"
+	StrategyFilePhase = "filephase"
+)
+
 func (t *Target) Validate() error {
 	switch t.Protocol {
 	case FTP, FTPS, FTPSImplicit, SFTP:
@@ -194,6 +202,11 @@ func (t *Target) Validate() error {
 	}
 	if t.PrivateKey != "" && t.Protocol != SFTP {
 		return fmt.Errorf("target %q: private_key only applies to sftp", t.Name)
+	}
+	switch t.Strategy {
+	case "", StrategyAuto, StrategyFilePhase:
+	default:
+		return fmt.Errorf("target %q: unknown strategy %q (want auto or filephase)", t.Name, t.Strategy)
 	}
 	return nil
 }

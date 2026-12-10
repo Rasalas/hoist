@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
@@ -128,8 +129,12 @@ func (c *cli) runRollback(cmd *cobra.Command, args []string, o *rollbackOptions)
 	for _, w := range p.Warnings {
 		term.Warn(w)
 	}
-	s := &session{cli: c, project: p, target: t}
-	rp, err := deploy.PlanRollback(m, backups.Path(m.ID))
+	strategy, err := app.RollbackStrategy(m)
+	if err != nil {
+		return usageErr(err)
+	}
+	s := &session{cli: c, project: p, target: t, strategy: strategy}
+	rp, err := strategy.PlanRollback(m, backups.Path(m.ID))
 	if err != nil {
 		return failure(err)
 	}

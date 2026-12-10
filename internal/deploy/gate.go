@@ -26,6 +26,8 @@ import (
 
 // Spec describes a run before the server is inspected.
 type Spec struct {
+	// Strategy inspects and runs the change (ADR 027); nil means FilePhase.
+	Strategy   Strategy
 	Kind       string // manifest kind, e.g. KindDeploy
 	Target     string
 	Live       bool // a LIVE target: --yes does not confirm it
@@ -61,6 +63,7 @@ type MarkerInput struct {
 // PrepareLeftovers create one.
 type Prepared struct {
 	id        string
+	strategy  Strategy
 	c         remote.Client
 	spec      Spec
 	insp      *Inspection
@@ -80,11 +83,13 @@ type Prepared struct {
 // folder, compares them with spec.Base and drops uploads the server already has.
 func Prepare(ctx context.Context, c remote.Client, spec Spec, progress func(done, total int)) (*Prepared, error) {
 	p := newPrepared(c, spec)
+	if spec.Strategy != nil {
+		p.strategy = spec.Strategy
+	}
 	if err := p.createBackup(); err != nil {
 		return nil, err
 	}
-	items := append(append([]Item{}, spec.Uploads...), spec.Deletes...)
-	in, err := Inspect(ctx, c, spec.RemoteRoot, items, spec.Base, p.backupDir, progress)
+	in, err := p.strategy.Prepare(ctx, c, spec, p.backupDir, progress)
 	if err != nil {
 		p.Discard()
 		return nil, err
@@ -138,10 +143,12 @@ func PrepareLeftovers(ctx context.Context, c remote.Client, spec Spec, dir strin
 	return p, nil
 }
 
+// newPrepared starts a run on FilePhase; Prepare switches to spec.Strategy.
+// Folders and leftovers are plain file operations, whatever the target deploys with.
 func newPrepared(c remote.Client, spec Spec) *Prepared {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
-	return &Prepared{id: hex.EncodeToString(b[:]), c: c, spec: spec}
+	return &Prepared{id: hex.EncodeToString(b[:]), strategy: FilePhase{}, c: c, spec: spec}
 }
 
 func (p *Prepared) createBackup() error {
@@ -184,6 +191,9 @@ func (p *Prepared) Drift(ups, dels []Item) []State {
 
 // Spec is what the run was prepared from.
 func (p *Prepared) Spec() Spec { return p.spec }
+
+// Strategy is what inspected the run and will execute it.
+func (p *Prepared) Strategy() Strategy { return p.strategy }
 
 // BackupID names the backup folder ("" for hoist clean).
 func (p *Prepared) BackupID() string { return p.backupID }
@@ -434,16 +444,19 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 	p.mu.Unlock()
 
 	s, ch := p.spec, a.s.ch
-	j := &runJob{RemoteRoot: s.RemoteRoot, Uploads: ch.Uploads, Deletes: ch.Deletes, Temp: s.Temp, Inspection: p.insp,
-		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs}
+	j := &Job{RemoteRoot: s.RemoteRoot, Uploads: ch.Uploads, Deletes: ch.Deletes, Temp: s.Temp, Inspection: p.insp,
+		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs, approved: true}
 	if p.backupDir != "" {
 		j.Manifest = &Manifest{ID: p.backupID, Kind: s.Kind, Target: s.Target, RemoteRoot: s.RemoteRoot, CreatedAt: time.Now().UTC().Truncate(time.Second),
 			Commit: s.Commit, Base: s.BaseCommit, RollsBack: s.RollsBack, Snapshot: s.Snapshot, HadMarker: s.PrevMarker != nil, PreviousMarker: s.PrevMarker}
+		if name := p.strategy.Name(); name != FilePhaseName {
+			j.Manifest.Strategy = name
+		}
 	}
 	if s.Marker != nil {
 		j.Marker, j.RemoveMarker = s.Marker(MarkerInput{Uploads: ch.Uploads, Planned: p.uploads, Identical: p.identical, BackupID: p.backupID})
 	}
-	out := execute(ctx, p.c, j, on)
+	out := p.strategy.Execute(ctx, p.c, j, on)
 	out.Marker = j.Marker
 	out.MarkerChanged = out.State == Complete && (j.Marker != nil || j.RemoveMarker)
 	p.mu.Lock()

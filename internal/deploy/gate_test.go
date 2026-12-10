@@ -37,6 +37,10 @@ func TestExecuteNeedsAnApproval(t *testing.T) {
 	if out := Execute(context.Background(), Approval{s: &sealed{}}, nil); !errors.Is(out.Err, ErrNotApproved) {
 		t.Fatalf("forged approval: %+v", out)
 	}
+	forged := &Job{RemoteRoot: "www", Uploads: p.Uploads(), Inspection: p.insp, Temp: true}
+	if out := (FilePhase{}).Execute(context.Background(), f.srv, forged, nil); !errors.Is(out.Err, ErrNotApproved) || len(f.srv.Paths()) != 2 {
+		t.Fatalf("a strategy ran a job the gate did not build: %+v", out)
+	}
 	if _, err := Authorize(nil, Request{Confirm: ConfirmYes}); err == nil {
 		t.Error("Authorize(nil) passed")
 	}
@@ -210,7 +214,7 @@ func TestCaseCollidingBackupsRollBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rp, err := PlanRollback(m, backups.Path(m.ID))
+	rp, err := (FilePhase{}).PlanRollback(m, backups.Path(m.ID))
 	if err != nil {
 		t.Fatal(err)
 	}

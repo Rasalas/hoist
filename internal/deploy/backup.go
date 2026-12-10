@@ -49,9 +49,11 @@ const (
 // Manifest describes one backup: what the server had before a run, and what
 // the run changed. It lives in .hoist/backups/<id>/manifest.json.
 type Manifest struct {
-	Schema       int             `json:"schema"`
-	ID           string          `json:"id"`
-	Kind         string          `json:"kind"`
+	Schema int    `json:"schema"`
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	// Strategy names the deploy strategy that made the run; empty means filephase.
+	Strategy     string          `json:"strategy,omitempty"`
 	Target       string          `json:"target"`
 	RemoteRoot   string          `json:"remote_root"`
 	CreatedAt    time.Time       `json:"created_at"`
@@ -223,9 +225,9 @@ type RollbackPlan struct {
 	RemoveDirs   []string // folders the deploy created, deepest first
 }
 
-// PlanRollback turns a manifest into the operations that restore the server
-// to the state before that run. dir is the backup folder.
-func PlanRollback(m *Manifest, dir string) (RollbackPlan, error) {
+// planRollback turns a manifest into the operations that restore the server
+// to the state before a FilePhase run. dir is the backup folder.
+func planRollback(m *Manifest, dir string) (RollbackPlan, error) {
 	rp := RollbackPlan{Expect: map[string]Expect{}}
 	join := func(rel string) string { return remote.Join(m.RemoteRoot, rel) }
 	for _, e := range m.Entries {

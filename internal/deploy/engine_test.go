@@ -79,14 +79,14 @@ func baseOf(m map[string]string) BaseFunc {
 	}
 }
 
-func (f *fixture) job(c remote.Client, ups, dels []Item, base BaseFunc) *runJob {
+func (f *fixture) job(c remote.Client, ups, dels []Item, base BaseFunc) *Job {
 	f.t.Helper()
 	in, err := Inspect(context.Background(), c, "www", append(append([]Item{}, ups...), dels...), base, f.backup, nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	marker := (&meta.Marker{Schema: 1, Commit: sha1, Target: "t"}).Encode()
-	return &runJob{RemoteRoot: "www", Uploads: ups, Deletes: dels, Temp: true, Inspection: in, BackupDir: f.backup,
+	return &Job{RemoteRoot: "www", Uploads: ups, Deletes: dels, Temp: true, Inspection: in, BackupDir: f.backup,
 		Manifest: &Manifest{ID: "b1", Kind: KindDeploy, Target: "t", RemoteRoot: "www"}, Marker: marker}
 }
 
@@ -424,7 +424,7 @@ func TestRollbackRestoresOriginalState(t *testing.T) {
 	}
 
 	m := job.Manifest
-	rp, err := PlanRollback(m, f.backup)
+	rp, err := (FilePhase{}).PlanRollback(m, f.backup)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,7 +440,7 @@ func TestRollbackRestoresOriginalState(t *testing.T) {
 	if d := in.Drifted(append(rp.Uploads, rp.Deletes...)); len(d) != 0 {
 		t.Fatalf("unexpected drift: %+v", d)
 	}
-	out := execute(context.Background(), f.srv, &runJob{RemoteRoot: "www", Uploads: rp.Uploads, Deletes: rp.Deletes, Temp: true, Inspection: in,
+	out := execute(context.Background(), f.srv, &Job{RemoteRoot: "www", Uploads: rp.Uploads, Deletes: rp.Deletes, Temp: true, Inspection: in,
 		BackupDir: rb, Manifest: &Manifest{ID: "rb", Kind: KindRollback}, Marker: rp.Marker, RemoveDirs: rp.RemoveDirs}, nil)
 	if out.State != Complete {
 		t.Fatalf("rollback: %+v", out)
@@ -460,7 +460,7 @@ func TestRollbackRestoresOriginalState(t *testing.T) {
 	job2.Inspection, _ = Inspect(context.Background(), f.srv, "www", job2.Uploads, nil, job2.BackupDir, nil)
 	execute(context.Background(), f.srv, job2, nil)
 	_ = f.srv.Upload(context.Background(), strings.NewReader("hotfix"), "www/a.php")
-	rp, _ = PlanRollback(job2.Manifest, job2.BackupDir)
+	rp, _ = (FilePhase{}).PlanRollback(job2.Manifest, job2.BackupDir)
 	in, _ = Inspect(context.Background(), f.srv, "www", rp.Uploads, func(it Item) (Expect, error) { return rp.Expect[it.Remote], nil }, t.TempDir(), nil)
 	if d := in.Drifted(rp.Uploads); len(d) != 1 {
 		t.Errorf("drift after a hotfix = %+v", d)
@@ -470,7 +470,7 @@ func TestRollbackRestoresOriginalState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(job2.BackupDir, "files", "a.php"), []byte("tampered"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PlanRollback(job2.Manifest, job2.BackupDir); err == nil || !strings.Contains(err.Error(), "damaged") {
+	if _, err := (FilePhase{}).PlanRollback(job2.Manifest, job2.BackupDir); err == nil || !strings.Contains(err.Error(), "damaged") {
 		t.Errorf("damaged backup: %v", err)
 	}
 }
@@ -510,17 +510,17 @@ func TestMkdirIsRecordedAndRolledBackWhileEmpty(t *testing.T) {
 		t.Fatalf("new dirs = %v, %v", in, err)
 	}
 	m := &Manifest{ID: "m1", Kind: KindMkdir, Target: "t", RemoteRoot: "www"}
-	out := execute(context.Background(), f.srv, &runJob{RemoteRoot: "www", Inspection: in, BackupDir: f.backup, Manifest: m,
+	out := execute(context.Background(), f.srv, &Job{RemoteRoot: "www", Inspection: in, BackupDir: f.backup, Manifest: m,
 		Mkdirs: []string{"www/new/deep"}}, nil)
 	if out.State != Complete || !f.srv.Dirs["www/new/deep"] {
 		t.Fatalf("mkdir: %+v", out)
 	}
-	rp, err := PlanRollback(m, f.backup)
+	rp, err := (FilePhase{}).PlanRollback(m, f.backup)
 	if err != nil || !reflect.DeepEqual(rp.RemoveDirs, []string{"www/new/deep", "www/new"}) {
 		t.Fatalf("rollback plan = %+v, %v", rp, err)
 	}
 	_ = f.srv.Upload(context.Background(), strings.NewReader("x"), "www/new/keep.txt")
-	out = execute(context.Background(), f.srv, &runJob{RemoteRoot: "www", Inspection: &Inspection{}, BackupDir: t.TempDir(),
+	out = execute(context.Background(), f.srv, &Job{RemoteRoot: "www", Inspection: &Inspection{}, BackupDir: t.TempDir(),
 		Manifest: &Manifest{ID: "rb", Kind: KindRollback}, RemoveDirs: rp.RemoveDirs}, nil)
 	if out.State != Complete || f.srv.Dirs["www/new/deep"] || !f.srv.Dirs["www/new"] {
 		t.Errorf("rollback should remove only the empty folder: %+v %v", out, f.srv.Dirs)

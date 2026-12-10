@@ -62,7 +62,7 @@ func (l *live) del(rel string) Item {
 	return Item{Op: Delete, Kind: gitdiff.Deleted, Rel: rel, Remote: remote.Join(l.root, rel)}
 }
 
-func (l *live) job(c remote.Client, ups, dels []Item, base BaseFunc) *runJob {
+func (l *live) job(c remote.Client, ups, dels []Item, base BaseFunc) *Job {
 	l.t.Helper()
 	in, err := Inspect(context.Background(), c, l.root, append(append([]Item{}, ups...), dels...), base, l.backup, nil)
 	if err != nil {
@@ -72,7 +72,7 @@ func (l *live) job(c remote.Client, ups, dels []Item, base BaseFunc) *runJob {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	return &runJob{RemoteRoot: l.root, Uploads: ups, Deletes: dels, Temp: true, Inspection: in, BackupDir: l.backup,
+	return &Job{RemoteRoot: l.root, Uploads: ups, Deletes: dels, Temp: true, Inspection: in, BackupDir: l.backup,
 		Manifest: &Manifest{ID: "it", Kind: KindDeploy, Target: "it", RemoteRoot: l.root, HadMarker: raw != nil, PreviousMarker: raw},
 		Marker:   (&meta.Marker{Schema: 1, Commit: sha1, Target: "it"}).Encode()}
 }
@@ -223,7 +223,7 @@ func TestLiveDeployVerifyRollback(t *testing.T) {
 		}
 
 		// rollback: the server is back where it started, marker removed.
-		rp, err := PlanRollback(job.Manifest, l.backup)
+		rp, err := (FilePhase{}).PlanRollback(job.Manifest, l.backup)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -236,7 +236,7 @@ func TestLiveDeployVerifyRollback(t *testing.T) {
 		if d := in.Drifted(items); len(d) != 0 {
 			t.Fatalf("rollback drift: %+v", d)
 		}
-		out = execute(ctx, l.c, &runJob{RemoteRoot: l.root, Uploads: rp.Uploads, Deletes: rp.Deletes, Temp: true, Inspection: in,
+		out = execute(ctx, l.c, &Job{RemoteRoot: l.root, Uploads: rp.Uploads, Deletes: rp.Deletes, Temp: true, Inspection: in,
 			BackupDir: rb, Manifest: &Manifest{ID: "rb", Kind: KindRollback}, Marker: rp.Marker, RemoveMarker: rp.RemoveMarker, RemoveDirs: rp.RemoveDirs}, nil)
 		if out.State != Complete {
 			t.Fatalf("rollback: %+v", out)

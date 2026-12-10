@@ -97,6 +97,10 @@ _Avoid_: hotfix, remote save
 A run that restores a backup: original files back, created files removed, previous deploy marker restored.
 _Avoid_: revert, undo deploy
 
+**Deploy strategy**:
+How a run reaches the server once the gate approved it (ADR 027). Every target uses **filephase** today, the two-phase upload below; the target key `strategy` can name one, otherwise the protocol decides.
+_Avoid_: driver, backend, mode
+
 **Staging (phase 1)**:
 Uploading every file of a run under a temporary name next to its target, without touching live files.
 _Avoid_: pre-upload. Not the same as a staging target.

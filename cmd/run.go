@@ -27,7 +27,7 @@ type op struct {
 
 func newOp(s *session, c remote.Client, kind string) *op {
 	t := s.target
-	return &op{sess: s, client: c, spec: deploy.Spec{Kind: kind, Target: t.Name, Live: t.IsLive(), RemoteRoot: t.RemoteRoot, Temp: t.TempFile(),
+	return &op{sess: s, client: c, spec: deploy.Spec{Strategy: s.strategy, Kind: kind, Target: t.Name, Live: t.IsLive(), RemoteRoot: t.RemoteRoot, Temp: t.TempFile(),
 		Backups: deploy.Backups{Dir: filepath.Join(s.project.Root, config.BackupsDir)}}}
 }
 

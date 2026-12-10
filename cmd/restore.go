@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
@@ -186,7 +187,11 @@ func (c *cli) runRestore(cmd *cobra.Command, args []string, o *restoreOptions) e
 	for _, w := range p.Warnings {
 		term.Warn(w)
 	}
-	r := &restoreRun{sess: &session{cli: c, project: p, target: t}, opts: o, args: args, m: m, dir: store.Path(m.ID), paths: paths}
+	strategy, err := app.StrategyFor(t)
+	if err != nil {
+		return usageErr(err)
+	}
+	r := &restoreRun{sess: &session{cli: c, project: p, target: t, strategy: strategy}, opts: o, args: args, m: m, dir: store.Path(m.ID), paths: paths}
 	if m.Archive {
 		if r.dir, err = store.Extract(m.ID); err != nil {
 			return failure(err)

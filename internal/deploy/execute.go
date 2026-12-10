@@ -32,10 +32,10 @@ func (s Stage) String() string {
 	return [...]string{"clean", "upload", "swap", "delete", "marker", "restore"}[s]
 }
 
-// runJob is an approved run: the items, the remote state they were checked
+// Job is an approved run: the items, the remote state they were checked
 // against, and the backup folder that holds the originals. Only Execute
 // builds one, from an Approval.
-type runJob struct {
+type Job struct {
 	RemoteRoot string
 	Uploads    []Item // Local is the content source
 	Deletes    []Item
@@ -52,10 +52,16 @@ type runJob struct {
 	// Mkdirs are folders to create in phase 2; Inspection.NewDirs lists
 	// every missing level so a rollback removes them again.
 	Mkdirs []string
+
+	approved bool // set only by Execute
 }
 
+// Approved reports whether the gate built this job from an Approval.
+// Strategies refuse jobs that are not.
+func (j *Job) Approved() bool { return j != nil && j.approved }
+
 // Items returns uploads followed by deletes, the order of Outcome.Results.
-func (j *runJob) Items() []Item { return append(append([]Item{}, j.Uploads...), j.Deletes...) }
+func (j *Job) Items() []Item { return append(append([]Item{}, j.Uploads...), j.Deletes...) }
 
 // OutcomeState says what a run left on the server.
 type OutcomeState string
@@ -93,7 +99,7 @@ type runner struct {
 	ctx     context.Context // checked between phase-1 uploads only
 	live    context.Context // for remote calls: a started step always finishes
 	c       remote.Client
-	job     *runJob
+	job     *Job
 	on      func(Event)
 	results []Result
 	nUp     int
@@ -120,7 +126,7 @@ func (r *runner) emit(stage Stage, i int, status Status, bytes int64, err error,
 // leaves the server as it was. Phase 2 renames all temp files into place,
 // applies the deletes and writes the marker; it ignores cancellation, and a
 // failure puts the originals back from the backup.
-func execute(ctx context.Context, c remote.Client, job *runJob, on func(Event)) Outcome {
+func execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Outcome {
 	start := time.Now()
 	if on == nil {
 		on = func(Event) {}

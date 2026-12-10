@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/secret"
 	"github.com/rasalas/hoist/internal/term"
@@ -16,9 +18,10 @@ import (
 
 // session is a loaded config with one selected target.
 type session struct {
-	cli     *cli
-	project *config.Project
-	target  *config.Target
+	cli      *cli
+	project  *config.Project
+	target   *config.Target
+	strategy deploy.Strategy // how runs reach the target; nil until a command needs it
 }
 
 func (c *cli) loadProject() (*config.Project, error) {
@@ -57,7 +60,11 @@ func (c *cli) loadSession() (*session, error) {
 	for _, w := range p.Warnings {
 		term.Warn(w)
 	}
-	return &session{cli: c, project: p, target: t}, nil
+	strategy, err := app.StrategyFor(t)
+	if err != nil {
+		return nil, usageErr(err)
+	}
+	return &session{cli: c, project: p, target: t, strategy: strategy}, nil
 }
 
 // envLabel is LIVE unless the target is marked staging or dev.

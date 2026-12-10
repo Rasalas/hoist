@@ -246,6 +246,7 @@ ignore = ["/tests", "*.md"]
 | `include_with_ranges` | `false` | Compare include files with the server on every range push and upload the changed ones, as with `--with-includes`. |
 | `ignore_file` | `.gitignore` | Ignore file relative to the project root. |
 | `use_temp_file` | `true` | Upload everything to temp names first, then rename (two-phase upload). |
+| `strategy` | `auto` | How runs reach the server. `auto` picks it from the protocol; today every protocol uses `filephase` (the two-phase file upload), the only strategy so far. |
 | `tls_verify` | `true` | Verify FTPS certificates. |
 | `tls_server_name` | `host` | Name the FTPS certificate is checked against, when it differs from `host` (connecting by IP to a shared host whose certificate names the provider). `secureOptions.servername` in sftp.json. |
 

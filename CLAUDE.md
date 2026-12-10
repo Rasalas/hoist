@@ -10,7 +10,7 @@ Go CLI that deploys git-changed files to web servers reachable only over FTP, FT
 - `internal/secret` — reference → plaintext → implicit Keychain → prompt (ADR 002).
 - `internal/gitdiff`, `internal/ignore` — ranges, blobs at a commit, ignore rules.
 - `internal/app` — use cases without Cobra, Lip Gloss or package variables (ADR 026): `Runtime` (streams, working dir, env, terminal detection, dialer, clock, prompts), `Confirm` with the `Interactor`/`Reporter` interfaces, `PlanStore` (`.hoist/plans`).
-- `internal/deploy` — plan (`Mapper`), `Inspect` (drift + backup copies), the gate in `gate.go` (`Prepare` → `Authorize` → `Execute`, ADR 024), the two-phase engine (`execute.go`), backups/rollback plans, `Verify`.
+- `internal/deploy` — plan (`Mapper`), `Inspect` (drift + backup copies), the gate in `gate.go` (`Prepare` → `Authorize` → `Execute`, ADR 024), the `Strategy` seam (`strategy.go`, ADR 027) with the two-phase engine `FilePhase` (`execute.go`), backups/rollback plans, `Verify`. `app.StrategyFor` picks a target's strategy.
 - `internal/meta` — the server's `.hoist/` folder (ADR 023): deploy marker, `.htaccess`, temp and leftover names, `IsReserved`, `Store` (`ReadState`, `WriteMarker`, `RemoveMarker`, `CleanLeftovers`).
 - `cmd/plan.go` resolves the base, `cmd/run.go` wraps one inspect-and-execute run (`op`) shared by push, rollback, restore, edit, mark and new folders, `cmd/saved.go` prints and applies `--plan`/`--apply` plans (ADR 019), `cmd/interact.go` picks the run's Interactor, `cmd/jsonout.go` holds the `--json` schema.
 - `cmd/edit.go` — `hoist edit` and browse's `e` (ADR 016); `internal/editor` resolves `$VISUAL`/`$EDITOR`.

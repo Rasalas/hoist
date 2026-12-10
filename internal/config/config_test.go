@@ -347,3 +347,15 @@ func TestTLSServerName(t *testing.T) {
 		t.Fatalf("%v %+v", err, f)
 	}
 }
+
+func TestStrategyKey(t *testing.T) {
+	base := "[targets.web]\nprotocol = \"sftp\"\nhost = \"h.example.invalid\"\nuser = \"u\"\nremote_root = \"/www\"\n"
+	for _, v := range []string{"auto", "filephase"} {
+		if _, err := ParseTOML([]byte(base + "strategy = \"" + v + "\"\n")); err != nil {
+			t.Errorf("strategy %q: %v", v, err)
+		}
+	}
+	if _, err := ParseTOML([]byte(base + "strategy = \"rsync\"\n")); err == nil || !strings.Contains(err.Error(), "unknown strategy") {
+		t.Errorf("unknown strategy: %v", err)
+	}
+}

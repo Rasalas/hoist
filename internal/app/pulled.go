@@ -19,7 +19,8 @@ import (
 
 // The pulled record (ADR 045): per target and path, the server content hoist
 // pull merged into the working tree. The next push expects that content on
-// the server instead of the base commit's.
+// the server instead of the base commit's; the next pull merges against a
+// copy of it kept in .hoist/pulls/server/.
 
 // PulledFile is one recorded path.
 type PulledFile struct {
@@ -98,7 +99,62 @@ func (s PulledStore) Update(target string, fn func(rec map[string]PulledFile)) e
 	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.file())
+	if err := os.Rename(tmp, s.file()); err != nil {
+		return err
+	}
+	s.dropCopies(d)
+	return nil
+}
+
+// copyPath is where the server content with sha256 sum is kept: the base of
+// the next pull of a recorded path.
+func (s PulledStore) copyPath(sum string) string { return filepath.Join(s.Dir, "server", sum) }
+
+// SaveCopy keeps server content a pull merged (owner-only, like the backups).
+func (s PulledStore) SaveCopy(data []byte) error {
+	if err := s.ensure(); err != nil {
+		return err
+	}
+	p := s.copyPath(deploy.SumBytes(data))
+	if _, err := os.Stat(p); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, p)
+}
+
+// Copy returns the kept server content with sum, if it is still there and intact.
+func (s PulledStore) Copy(sum string) ([]byte, bool) {
+	b, err := os.ReadFile(s.copyPath(sum))
+	if err != nil || deploy.SumBytes(b) != sum {
+		return nil, false
+	}
+	return b, true
+}
+
+// dropCopies removes the kept server copies no record entry names.
+func (s PulledStore) dropCopies(d pulledDoc) {
+	es, err := os.ReadDir(filepath.Join(s.Dir, "server"))
+	if err != nil {
+		return
+	}
+	keep := map[string]bool{}
+	for _, rec := range d.Targets {
+		for _, f := range rec {
+			keep[f.SHA256] = true
+		}
+	}
+	for _, e := range es {
+		if !keep[e.Name()] {
+			_ = os.Remove(filepath.Join(s.Dir, "server", e.Name()))
+		}
+	}
 }
 
 // ensure creates the owner-only folder with a .gitignore that hides it from git.

@@ -110,6 +110,46 @@ func TestPushAfterPullStopsWhenTheServerChangedAgain(t *testing.T) {
 	}
 }
 
+// A second pull merges against the server copy the first one merged, so a
+// new server change next to the first one is not a conflict.
+func TestSecondPullMergesAgainstTheLastPulledCopy(t *testing.T) {
+	t.Parallel()
+	dir, mem := pulledProject(t)
+	mem.Put("/www/index.php", "A\nb\nc\nd\ne\n")
+	write(t, dir, "index.php", "a\nb\nc\nd\nE\n")
+	if _, errOut, code := run(t, dir, "pull"); code != 0 {
+		t.Fatalf("first pull: code %d\n%s", code, errOut)
+	}
+	copies, _ := filepath.Glob(filepath.Join(dir, ".hoist/pulls/server/*"))
+	if len(copies) != 1 {
+		t.Fatalf("server copies %v", copies)
+	}
+	if fi, err := os.Stat(copies[0]); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("copy %v %v", fi, err)
+	}
+	mem.Put("/www/index.php", "A\nB\nc\nd\ne\n")
+	out, errOut, code := run(t, dir, "pull")
+	if code != 0 {
+		t.Fatalf("second pull: code %d\n%s\n%s", code, out, errOut)
+	}
+	if got := readLocal(t, dir, "index.php"); got != "A\nB\nc\nd\nE\n" {
+		t.Errorf("merged %q", got)
+	}
+	// Only the copy the record names stays; the push clears both.
+	if copies, _ := filepath.Glob(filepath.Join(dir, ".hoist/pulls/server/*")); len(copies) != 1 {
+		t.Errorf("server copies after the second pull %v", copies)
+	}
+	if _, errOut, code := run(t, dir, "push", "--yes"); code != 0 {
+		t.Fatalf("push: code %d\n%s", code, errOut)
+	}
+	if got := mustGet(t, mem, "/www/index.php"); got != "A\nB\nc\nd\nE\n" {
+		t.Errorf("server %q", got)
+	}
+	if copies, _ := filepath.Glob(filepath.Join(dir, ".hoist/pulls/server/*")); len(copies) != 0 {
+		t.Errorf("server copies after the push %v", copies)
+	}
+}
+
 func TestPullConflictWritesMarkers(t *testing.T) {
 	t.Parallel()
 	dir, mem := pulledProject(t)

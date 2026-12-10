@@ -251,6 +251,7 @@ type puller struct {
 	overlay map[string]meta.OverlayFile
 	backup  string // folder of the previous local files, created on first use
 	changed map[string]bool
+	copies  [][]byte // server content merged, kept as the next pull's base
 	theirs  bool
 	ours    bool
 }
@@ -329,7 +330,7 @@ func (pu *puller) one(it deploy.Item, theirs []byte) (PullFile, pulled, error) {
 		f.Status = PullSame
 		return f, pulled{}, nil
 	}
-	base, baseOK, err := pu.baseOf(it, ours, oursOK)
+	base, baseOK, label, err := pu.baseOf(it, ours, oursOK)
 	if err != nil {
 		return f, pulled{}, err
 	}
@@ -357,7 +358,7 @@ func (pu *puller) one(it deploy.Item, theirs []byte) (PullFile, pulled, error) {
 		}
 		l := gitdiff.Labels{Ours: "local", Base: "no common base", Theirs: "server"}
 		if baseOK {
-			l.Base = "deployed " + gitdiff.Short(pu.base)
+			l.Base = label
 		} else {
 			base = nil
 		}
@@ -381,30 +382,38 @@ func (pu *puller) one(it deploy.Item, theirs []byte) (PullFile, pulled, error) {
 		pu.changed[it.Rel] = true
 	}
 	pu.next[it.Rel] = PulledFile{SHA256: sum, Size: int64(len(theirs)), PulledAt: pu.a.RT.now().UTC().Truncate(1e9), Base: pu.base}
+	pu.copies = append(pu.copies, theirs)
 	if next == nil {
 		next = ours
 	}
 	return f, pulled{before: ours, after: next}, nil
 }
 
-// baseOf is the common ancestor of the local and the server file: the file
-// at the base commit, or for a path the marker records as uploaded
-// uncommitted, that upload when the local file still holds it.
-func (pu *puller) baseOf(it deploy.Item, ours []byte, oursOK bool) ([]byte, bool, error) {
+// baseOf is the common ancestor of the local and the server file: the
+// server copy an earlier pull merged while the record names it; for a path
+// the marker records as uploaded uncommitted, that upload when the local
+// file still holds it; otherwise the file at the base commit.
+func (pu *puller) baseOf(it deploy.Item, ours []byte, oursOK bool) (data []byte, ok bool, label string, err error) {
+	if r, ok := pu.rec[it.Rel]; ok {
+		if b, ok := pu.store.Copy(r.SHA256); ok {
+			return b, true, "pulled " + r.PulledAt.Local().Format("2006-01-02 15:04"), nil
+		}
+	}
 	if e, ok := pu.overlay[it.Rel]; ok {
 		if oursOK && deploy.SumBytes(ours) == e.SHA256 {
-			return ours, true, nil
+			return ours, true, "uploaded uncommitted", nil
 		}
-		return nil, false, nil
+		return nil, false, "", nil
 	}
 	if pu.base == "" {
-		return nil, false, nil
+		return nil, false, "", nil
 	}
 	rel, err := filepath.Rel(pu.pl.repo.Root, it.Local)
 	if err != nil || strings.HasPrefix(rel, "..") {
-		return nil, false, nil
+		return nil, false, "", nil
 	}
-	return pu.blobs.Get(pu.base, filepath.ToSlash(rel))
+	data, ok, err = pu.blobs.Get(pu.base, filepath.ToSlash(rel))
+	return data, ok, "deployed " + gitdiff.Short(pu.base), err
 }
 
 // keep copies a local file into this pull's backup folder (owner-only).
@@ -447,10 +456,15 @@ func (pu *puller) relBackup() string {
 	return pu.relPath(pu.backup)
 }
 
-// save adds what this pull merged to the record.
+// save adds what this pull merged to the record and keeps the server copies.
 func (pu *puller) save() error {
 	if len(pu.next) == 0 {
 		return nil
+	}
+	for _, b := range pu.copies {
+		if err := pu.store.SaveCopy(b); err != nil {
+			return err
+		}
 	}
 	return pu.store.Update(pu.pl.sess.Target.Name, func(rec map[string]PulledFile) {
 		for p, f := range pu.next {

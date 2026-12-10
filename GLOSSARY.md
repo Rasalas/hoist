@@ -102,11 +102,11 @@ A server file whose content differs from what hoist expected before changing it:
 _Avoid_: conflict, divergence
 
 **Pull**:
-Merging changes made on the server into the working tree with `hoist pull`: a three-way merge against the deployed commit, conflict markers when both sides changed the same lines. It never changes the server.
+Merging changes made on the server into the working tree with `hoist pull`: a three-way merge against the deployed commit (or the server copy an earlier pull merged), conflict markers when both sides changed the same lines. It never changes the server.
 _Avoid_: download, sync
 
 **Pulled record**:
-The local list (`.hoist/pulls/pulled.json`) of the server content pull merged, per target and path. The next push expects that content on the server instead of reporting drift; an entry is dropped once a push replaced the file or the server changed again.
+The local list (`.hoist/pulls/pulled.json`) of the server content pull merged, per target and path, with a copy of that content in `.hoist/pulls/server/`. The next push expects that content on the server instead of reporting drift; the next pull merges against the copy. An entry and its copy are dropped once a push replaced the file or found the server changed again.
 _Avoid_: merge state
 
 **Re-check**:

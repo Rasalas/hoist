@@ -406,38 +406,47 @@ func (tr *taskRun) remoteTasks(c remote.Client) func(ctx context.Context, hook, 
 	}
 }
 
+// internalTask runs the built-in tasks hoist runs itself: doctor, and
+// opcache:reset without opcache_reset.
+func (a *App) internalTask(s *Session, c remote.Client) func(ctx context.Context, sp task.Spec, line func(string)) error {
+	return func(ctx context.Context, sp task.Spec, line func(string)) error {
+		switch sp.Name {
+		case "doctor":
+			return a.doctorTask(ctx, s, c, line)
+		case "opcache:reset":
+			return a.opcacheTask(ctx, s.Target, c, line)
+		}
+		return fmt.Errorf("task %s has no command", sp.Name)
+	}
+}
+
 // doctorTask is the built-in task doctor: hoist fetches the risky files of
 // the web root through url.
-func (a *App) doctorTask(s *Session, c remote.Client) func(ctx context.Context, sp task.Spec, line func(string)) error {
-	return func(ctx context.Context, sp task.Spec, line func(string)) error {
-		if sp.Name != "doctor" {
-			return fmt.Errorf("task %s has no command", sp.Name)
-		}
-		m, err := deploy.NewMapper(s.Project.Root, s.Target)
-		if err != nil {
-			return err
-		}
-		base, err := url.Parse(s.Target.SiteURL)
-		if err != nil {
-			return err
-		}
-		checks, _, _, _, err := a.doctorChecks(ctx, s, c, m, base, meta.State{})
-		if err != nil {
-			return err
-		}
-		exposed := 0
-		for _, ch := range checks {
-			line(ch.Result + "  " + ch.Path + "  " + ch.Note)
-			if ch.Result == "exposed" {
-				exposed++
-			}
-		}
-		if exposed > 0 {
-			return fmt.Errorf("%d %s served publicly", exposed, plural(exposed, "file is", "files are"))
-		}
-		line(fmt.Sprintf("nothing exposed (%d checked)", len(checks)))
-		return nil
+func (a *App) doctorTask(ctx context.Context, s *Session, c remote.Client, line func(string)) error {
+	m, err := deploy.NewMapper(s.Project.Root, s.Target)
+	if err != nil {
+		return err
 	}
+	base, err := url.Parse(s.Target.SiteURL)
+	if err != nil {
+		return err
+	}
+	checks, _, _, _, err := a.doctorChecks(ctx, s, c, m, base, meta.State{})
+	if err != nil {
+		return err
+	}
+	exposed := 0
+	for _, ch := range checks {
+		line(ch.Result + "  " + ch.Path + "  " + ch.Note)
+		if ch.Result == "exposed" {
+			exposed++
+		}
+	}
+	if exposed > 0 {
+		return fmt.Errorf("%d %s served publicly", exposed, plural(exposed, "file is", "files are"))
+	}
+	line(fmt.Sprintf("nothing exposed (%d checked)", len(checks)))
+	return nil
 }
 
 // releaseStatus describes the live release for the target card.
@@ -545,7 +554,7 @@ func (a *App) pushRelease(ctx context.Context, pl *planned, po PushOptions, save
 	o.spec.Commit = src.commit
 	o.baseLabel = "live release"
 	tr := a.newTaskRun(hooks, releaseEnv(t, src.commit, src.branch, id), o.backupDir)
-	tr.internal = a.doctorTask(pl.sess, c)
+	tr.internal = a.internalTask(pl.sess, c)
 	rp := &deploy.ReleasePlan{ID: id, Partial: src.partial, Shared: t.Shared, Keep: t.Keep(), Tasks: tr.remoteTasks(c),
 		Record: meta.ReleaseRecord{Commit: src.commit, Branch: src.branch, Uncommitted: src.uncommitted(), Overlay: slices.Sorted(maps.Keys(src.overlay)),
 			CreatedAt: now, User: a.localUser(), HoistVersion: a.RT.Version, Target: t.Name}}
@@ -849,7 +858,7 @@ func (a *App) rollbackRelease(ctx context.Context, p *config.Project, t *config.
 		o.spec.RollsBack = m.ID
 	}
 	tr := a.newTaskRun(hooks, releaseEnv(t, trec.Commit, trec.Branch, target), o.backupDir)
-	tr.internal = a.doctorTask(s, c)
+	tr.internal = a.internalTask(s, c)
 	o.spec.Release = &deploy.ReleasePlan{SwitchTo: target, Shared: t.Shared, Keep: t.Keep(), Tasks: tr.remoteTasks(c)}
 	marker := releaseMarker(trec, m, a.RT.now())
 	o.spec.Marker = func(deploy.MarkerInput) ([]byte, bool) { return marker, false }
@@ -1032,7 +1041,7 @@ func (a *App) fileHooks(s *Session, c remote.Client, o *op, before, after, commi
 	}
 	o.tasks = &ReleaseInfo{Before: taskRows(hooks[before]), After: taskRows(hooks[after]), Rollback: before == "" && after != ""}
 	tr := a.newTaskRun(hooks, releaseEnv(t, commit, branch, ""), o.backupDir)
-	tr.internal = a.doctorTask(s, c)
+	tr.internal = a.internalTask(s, c)
 	run := tr.remoteTasks(c)
 	dir := t.LiveRoot()
 	return &deploy.Hooks{Before: before, After: after, Run: func(ctx context.Context, hook string) []task.Result { return run(ctx, hook, dir) }}, nil

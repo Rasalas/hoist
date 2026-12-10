@@ -23,7 +23,8 @@ var builtins = map[string]func(t *config.Target, local bool) string{
 	"laravel:cache:clear":   artisan("optimize:clear"),
 	"laravel:storage:link":  artisan("storage:link --relative"),
 	"laravel:queue:restart": artisan("queue:restart"),
-	// The CLI's opcache_reset() does not reach PHP-FPM, so the target names the command.
+	// The CLI's opcache_reset() does not reach PHP-FPM: the target names a command, or
+	// hoist requests a single-use script through url (ADR 042).
 	"opcache:reset": func(t *config.Target, _ bool) string { return t.OpcacheReset },
 	// hoist probes the site itself.
 	"doctor": func(*config.Target, bool) string { return "" },
@@ -118,7 +119,7 @@ func resolve(t *config.Target, defs map[string]*config.Task, hook, name string) 
 		}
 		s.Builtin, s.Destructive, s.Command = true, b.Destructive, cmd(t, s.Local)
 		if name == "opcache:reset" && s.Command == "" && t.SiteURL == "" {
-			return s, fmt.Errorf("%s runs opcache:reset, which needs opcache_reset (a command that resets PHP-FPM's OPcache) or url", hook)
+			return s, fmt.Errorf("%s runs opcache:reset, which needs opcache_reset (a command that resets PHP-FPM, e.g. \"cachetool opcache:reset\") or url (hoist then requests a single-use script in the web root)", hook)
 		}
 		if name == "doctor" && t.SiteURL == "" {
 			return s, fmt.Errorf("%s runs doctor, which needs url", hook)

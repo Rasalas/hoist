@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -133,6 +135,59 @@ func TestTaskRunRefusals(t *testing.T) {
 	for task, want := range map[string]string{"nope": "neither a built-in", "fmt": "on this machine"} {
 		if _, errOut, code := run(t, dir, "task", "run", task, "--yes"); code != exitUsage || !strings.Contains(errOut, want) {
 			t.Errorf("%s: %d %s", task, code, errOut)
+		}
+	}
+}
+
+// phpServer answers the OPcache script like PHP would: the token in the
+// script must match the header.
+func phpServer(t *testing.T, mem *remotetest.ShellMem, web string, fail *bool) (*httptest.Server, *[]string) {
+	var seen []string
+	tokenRE := regexp.MustCompile(`hash_equals\('([0-9a-f]{64})'`)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.URL.Path, "hoist-opcache-") {
+			http.NotFound(w, r)
+			return
+		}
+		seen = append(seen, r.URL.Path)
+		body, ok := mem.Get(web + r.URL.Path)
+		m := tokenRE.FindStringSubmatch(body)
+		switch {
+		case *fail:
+			http.Error(w, "boom", http.StatusInternalServerError)
+		case !ok || m == nil || r.Header.Get("X-Hoist-Token") != m[1] || r.URL.RawQuery != "":
+			http.NotFound(w, r)
+		default:
+			_, _ = w.Write([]byte("hoist-opcache-ok"))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	testRuntime(t).HTTP = srv.Client()
+	return srv, &seen
+}
+
+func TestOpcacheResetThroughURL(t *testing.T) {
+	t.Parallel()
+	dir, mem, _, _ := liveReleaseProject(t, "", nil)
+	fail := false
+	srv, seen := phpServer(t, mem, "/www/current", &fail)
+	write(t, dir, ".hoist/config.toml", strings.Replace(readFile(t, dir, ".hoist/config.toml"), "[targets.web]\n", "[targets.web]\nurl = \""+srv.URL+"/\"\n", 1)+"[targets.web.tasks]\nafter_switch = [\"opcache:reset\"]\n")
+	commitChange(t, dir, "index.php", "v3")
+	out, errOut, code := run(t, dir, "push", "--yes")
+	if code != 0 || len(*seen) != 1 || !strings.Contains(out, "OPcache reset through") {
+		t.Fatalf("code %d %v\n%s\n%s", code, *seen, out, errOut)
+	}
+	out, errOut, code = run(t, dir, "task", "run", "opcache:reset", "--yes")
+	if code != 0 || len(*seen) != 2 || (*seen)[0] == (*seen)[1] {
+		t.Fatalf("code %d %v\n%s\n%s", code, *seen, out, errOut)
+	}
+	fail = true
+	if out, errOut, code := run(t, dir, "task", "run", "opcache:reset", "--yes"); code != exitInconsistent || !strings.Contains(out+errOut, "500 Internal Server Error") {
+		t.Errorf("failing script: code %d\n%s\n%s", code, out, errOut)
+	}
+	for _, p := range mem.Paths() {
+		if strings.Contains(p, "hoist-opcache-") {
+			t.Errorf("script left on the server: %s", p)
 		}
 	}
 }

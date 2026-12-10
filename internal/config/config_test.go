@@ -479,7 +479,6 @@ func TestSSHTargetErrors(t *testing.T) {
 		"warn before switch":   {sshBase + "[targets.app.tasks]\nbefore_switch = [\"x\"]\n[tasks.x]\nrun = \"make\"\non_failure = \"warn\"\n", "only after_switch"},
 		"builtin before swap":  {sshBase + "strategy = \"filephase\"\n[targets.app.tasks]\nbefore_switch = [\"laravel:migrate\"]\n", "not in place yet"},
 		"opcache without way":  {sshBase + "[targets.app.tasks]\nafter_switch = [\"opcache:reset\"]\n", "needs opcache_reset"},
-		"opcache with url":     {sshBase + "url = \"https://shop.example.invalid\"\n[targets.app.tasks]\nafter_switch = [\"opcache:reset\"]\n", "needs opcache_reset"},
 		"twice":                {sshBase + "[targets.app.tasks]\nafter_switch = [\"laravel:optimize\", \"laravel:optimize\"]\n", "twice"},
 		"task without run":     {sshBase + "[tasks.x]\nwhere = \"local\"\n", "run is required"},
 		"task colon":           {sshBase + "[tasks.\"npm:build\"]\nrun = \"x\"\n", "reserved"},
@@ -494,5 +493,9 @@ func TestSSHTargetErrors(t *testing.T) {
 		if _, err := ParseTOML([]byte(c.cfg)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want %q", name, err, c.want)
 		}
+	}
+	// With url, hoist resets OPcache through a single-use script (ADR 042).
+	if _, err := ParseTOML([]byte(sshBase + "url = \"https://shop.example.invalid\"\n[targets.app.tasks]\nafter_switch = [\"opcache:reset\"]\n")); err != nil {
+		t.Errorf("opcache with url: %v", err)
 	}
 }

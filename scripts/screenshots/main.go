@@ -154,6 +154,9 @@ var (
 // normalize pins what the wall clock put on screen and rewrites SGR codes,
 // since freeze ignores 49 (default background).
 func (r *renderer) normalize(s, pinKey, from string, trim bool) (string, error) {
+	if m := regexp.MustCompile(`(?m)^(bash|zsh|sh): .*`).FindString(plainRE.ReplaceAllString(s, "")); m != "" {
+		return "", fmt.Errorf("the shell printed %q into the screen", m)
+	}
 	pin := r.clock.UTC()
 	s = stampRE.ReplaceAllStringFunc(s, func(m string) string {
 		if t, err := time.Parse("20060102T150405Z", m); err == nil && t.After(pin) {

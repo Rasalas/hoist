@@ -56,7 +56,8 @@ demo() {
   tm kill-server 2>/dev/null || true
   tm new-session -d -s s -x "$2" -y "$3" "hoist demo $1 --norc --fast --clock $clock"
   wait_for 'exit leaves the demo'
-  tm send-keys -t s -l "PS1='\$ '; clear"
+  # set +m: without job control bash cannot race its children for the process group ("child setpgid").
+  tm send-keys -t s -l "set +m; PS1='\$ '; clear"
   tm send-keys -t s Enter
   sleep 0.5
   tm clear-history -t s

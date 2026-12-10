@@ -15,11 +15,21 @@ hoist push
 
 ## Install
 
+macOS and Linux:
+
 ```bash
-go install github.com/rasalas/hoist@latest
+curl -fsSL https://raw.githubusercontent.com/Rasalas/hoist/main/install.sh | sh
 ```
 
-Or build from source: `go build -o hoist .`. Release binaries for macOS, Linux and Windows are built by goreleaser on tags.
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Rasalas/hoist/main/install.ps1 | iex
+```
+
+Both download the release archive for your system, check it against the release's `checksums.txt` and install without admin rights: `install.sh` into `~/.local/bin` (`--dir DIR` for another folder, `--version X.Y.Z` for an older release; pass them after `sh -s --`), `install.ps1` into `%LOCALAPPDATA%\Programs\hoist`, which it adds to your user PATH (`$env:HOIST_VERSION` and `$env:HOIST_INSTALL_DIR` choose the release and folder). They ask GitHub's API for the latest release without a token; if your network has used up its hourly limit, name the version.
+
+With Go: `go install github.com/rasalas/hoist@latest`. Or download an archive from the [releases page](https://github.com/Rasalas/hoist/releases), or build from source: `go build -o hoist .`.
 
 Optional tools: `security` (macOS Keychain, built in) and the Proton Pass CLI `pass-cli` for `pass://` references.
 

@@ -17,7 +17,7 @@ dark='{ "name": "hoist-dark", "background": "#0d1017", "foreground": "#d6dae3", 
 # One vhs run per variant and width: start-up dominates the time.
 for variant in light dark nocolor plain; do
   for cols in 80 120; do
-    files=$(ls "$golden"/${filter}*."$variant.$cols".ansi 2>/dev/null || true)
+    files=$(ls "$golden"/"${filter}"*."$variant.$cols".ansi 2>/dev/null || true)
     [ -n "$files" ] || continue
     rows=0
     for f in $files; do n=$(wc -l <"$f"); [ "$n" -gt "$rows" ] && rows=$n; done
@@ -62,7 +62,7 @@ rm -f "$out/.discard.gif"
   echo '<style>body{font:14px system-ui;margin:24px;background:#f4f4f5;color:#18181b}h2{margin:32px 0 8px;font-size:16px}'
   echo '.row{display:flex;gap:12px;overflow-x:auto}.row figure{margin:0}figcaption{font-size:12px;color:#52525b}img{max-width:720px;border:1px solid #d4d4d8}</style>'
   echo '<h1>hoist screens</h1><p>Rendered from internal/ui/tui/testdata/golden by scripts/gallery.sh.</p>'
-  for screen in $(ls "$out"/*.png | xargs -n1 basename | sed 's/\.[a-z]*\.[0-9]*\.png$//' | sort -u); do
+  for screen in $(for f in "$out"/*.png; do basename "$f"; done | sed 's/\.[a-z]*\.[0-9]*\.png$//' | sort -u); do
     echo "<h2 id=\"$screen\">$screen</h2>"
     for cols in 80 120; do
       echo '<div class="row">'

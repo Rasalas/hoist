@@ -34,11 +34,15 @@ func (a *App) Status(ctx context.Context, o StatusOptions) error {
 	}
 	status := offlineStatus(pl)
 	if connected != nil {
-		status = append(connected, markerNotes(pl.marker, pl.markerRead)...)
+		status = append(append(connected, markerNotes(pl.marker, pl.markerRead)...), a.foreignLock(pl.state.Lock)...)
 	}
 	a.targetCard(pl.sess, status)
 	a.emit(PlanCard{Plan: offlinePlan(pl, false, planNotes(pl, nil))})
-	a.emit(Report{Doc: &StatusReport{PlanReport: pl.report("status")}})
+	rep := pl.report("status")
+	if l := pl.state.Lock; l != nil && !l.Expired(a.RT.now()) {
+		rep.Lock = l
+	}
+	a.emit(Report{Doc: &StatusReport{PlanReport: rep}})
 	return nil
 }
 

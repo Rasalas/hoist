@@ -28,6 +28,8 @@ type App struct {
 	// Interactive is true when a person answers on a styled terminal:
 	// hoist init asks its questions, hoist browse runs.
 	Interactive bool
+
+	held *lockHold // the deploy lock this run holds
 }
 
 func (a *App) emit(e Event) { a.Out.Emit(e) }

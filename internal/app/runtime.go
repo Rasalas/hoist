@@ -33,6 +33,9 @@ type Runtime struct {
 	YesNo   func(question string, def bool) (bool, error)
 	Secrets Secrets
 	Version string
+	// Host and PID name this run in the deploy lock; "" and 0 mean the process's own.
+	Host string
+	PID  int
 }
 
 // Getenv reads one variable of the runtime's environment.
@@ -61,4 +64,19 @@ func (rt *Runtime) now() time.Time {
 		return time.Now()
 	}
 	return rt.Now()
+}
+
+func (rt *Runtime) host() string {
+	if rt.Host != "" {
+		return rt.Host
+	}
+	h, _ := os.Hostname()
+	return h
+}
+
+func (rt *Runtime) pid() int {
+	if rt.PID != 0 {
+		return rt.PID
+	}
+	return os.Getpid()
 }

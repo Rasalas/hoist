@@ -75,6 +75,15 @@ func (a *App) Mark(ctx context.Context, o MarkOptions) error {
 		return a.fail(rep, Failure(err))
 	}
 	defer c.Close()
+	if !o.Plan {
+		release, err := a.lockRun(ctx, s, c, "mark")
+		if err != nil {
+			a.emit(Idle{})
+			a.targetCard(s, c.status())
+			return a.lockedOut(rep, err)
+		}
+		defer release()
+	}
 	a.emit(Busy{Text: "Reading the deploy marker"})
 	current, raw, err := meta.Store{C: c, Root: t.RemoteRoot}.ReadMarker(ctx)
 	a.emit(Idle{})
@@ -107,7 +116,7 @@ func (a *App) Mark(ctx context.Context, o MarkOptions) error {
 		return a.done(rep, nil)
 	}
 
-	run := newOp(s, c, deploy.KindMark)
+	run := a.newOp(s, c, deploy.KindMark)
 	run.spec.Commit, run.spec.PrevMarker = commit, raw
 	mark := "verified"
 	if !matched {

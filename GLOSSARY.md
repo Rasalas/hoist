@@ -75,6 +75,10 @@ The state in which delete candidates will actually be removed from the server.
 
 ## Deploying
 
+**Deploy lock**:
+`.hoist/lock.json` on the server: which run (user, machine, pid, command) is changing the server, until when. Expires 5 minutes after its last renewal; `hoist unlock` removes it.
+_Avoid_: mutex, lease
+
 **Deploy marker**:
 The file on the server that records which commit was last deployed completely, by whom and when.
 _Avoid_: stamp, revision file, lock

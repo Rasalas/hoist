@@ -51,6 +51,7 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | `hoist backup [paths...] [--exclude PATTERN]... [--full] [--jobs N] [--archive] [--to DIR] [--list] [--prune --keep N] [--json]` | Copy the server into a local snapshot. |
 | `hoist restore [snapshot-id] [paths...] [--delete] [--exclude PATTERN]... [--fast] [-n] [--yes] [--plan \| --apply ID] [--from DIR] [--json]` | Put the server back to a snapshot. |
 | `hoist clean [remote-dir] [-n] [--yes] [--plan \| --apply ID]` | Remove temp files that interrupted runs left on the server. |
+| `hoist unlock [--yes]` | Show who holds the deploy lock and remove it. |
 | `hoist ls [remote-path]` | List a remote directory (paths are relative to the remote root unless they start with `/`). |
 | `hoist edit [remote-path] [--max-size SIZE] [--yes]` | Edit one server file in your editor; uploads it with a backup after a diff and confirmation. Without a path, pick the file on the server. |
 | `hoist browse [remote-path]` | Navigate the server: `g` downloads, `e` edits, `n` creates a folder. |
@@ -165,6 +166,15 @@ If putting files back fails as well, hoist lists those files and exits with 4; t
 
 Killed runs can leave `.hoist-*.tmp` or `.tmp.bak` files behind. `push` notices them next to the files it plans to upload and offers to remove them (`--clean` does it without asking); `hoist clean` searches the whole remote root and is confirmed like a push (`--yes` on staging and dev, `--plan` and `--apply` on LIVE without a terminal). With `use_temp_file = false` hoist uploads directly in phase 2 and still restores on failure.
 
+### The deploy lock
+
+Runs that change the server hold a lock in `.hoist/lock.json` with your user name, your machine's name, the process id, the command and when it expires. `push` (also `--apply`), `rollback`, `restore`, `mark`, `clean` and new folders take it right after connecting and keep it until they finish; `hoist edit` takes it once the editor has closed. A second run on the same server stops with exit 1 and says who holds the lock, since when and for what (`--json`: `"result": "locked"`); the server is unchanged.
+
+- The lock expires 5 minutes after it was last renewed. Runs renew it as they go, including while you look at the review. A lock left by a killed run is taken over by the next run once it has expired, with a warning.
+- `hoist status` and `--plan` show a lock someone else holds; read-only commands (`status`, `verify`, `backup`, `ls`, `browse`) never lock.
+- `hoist unlock` shows the holder and removes the lock after you confirm (`--yes` on staging and dev). On a LIVE target without a terminal it refuses; wait for the lock to expire.
+- The lock is best effort: FTP cannot create a file only if it does not exist, so hoist writes the lock, then reads it back to check it won.
+
 ### Verify
 
 `hoist verify` compares the server with the committed files at HEAD (`--ref` picks another commit) and lists files that are missing or differ. Sizes come from one directory listing per folder. Files of equal size are downloaded and compared by content unless `--fast`. Files deployed through `include` are compared with the working tree.
@@ -190,7 +200,7 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
 | Code | Meaning |
 | --- | --- |
 | 0 | Success, or nothing to do. |
-| 1 | Transfer, connection or auth failure. The server is unchanged or was restored. For `backup`: the snapshot is incomplete. |
+| 1 | Transfer, connection or auth failure, or another run holds the deploy lock. The server is unchanged or was restored. For `backup`: the snapshot is incomplete. |
 | 2 | Config, git range, missing marker or missing confirmation. |
 | 3 | Drift found by push or rollback, or a verify mismatch. Nothing changed. |
 | 4 | The server is inconsistent: a failed run could not put every file back. See the listed files and the backup. |
@@ -299,8 +309,9 @@ Target names: the slugged `name` (or `default`), `config-N` for unnamed array en
 - In a terminal: colors; everything is printed into the normal scrollback and only the question or progress at the bottom is redrawn. Nothing switches to a full-screen view.
 - Piped, `TERM=dumb` or `--plain`: plain lines without escape codes, ASCII symbols; prompts fall back to the terminal (`/dev/tty`) when one exists.
 - `NO_COLOR` (even empty) removes colors but keeps bold/reverse. `HOIST_COLOR_SCHEME=light|dark` overrides detection. `HOIST_ASCII=1` forces ASCII symbols.
+- `hoist status --json` adds `lock` (owner, operation, acquired and expiry time) while another run holds the deploy lock.
 - `hoist status --porcelain` prints `KIND<TAB>PATH` (renames: `R<TAB>OLD<TAB>NEW`).
-- `--json` on `status`, `push`, `verify`, `rollback`, `backup` and `restore` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; their entries and those in `files` and `deletes` carry `"include": true`), `include_check` (`mode`: `manifest`, `compare` or `off`, `unchanged`, `folders_listed`, `tampered`) and `includes_written`; verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`. New fields may appear; existing ones keep their names and meaning within a schema version.
+- `--json` on `status`, `push`, `verify`, `rollback`, `backup` and `restore` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `locked`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; their entries and those in `files` and `deletes` carry `"include": true`), `include_check` (`mode`: `manifest`, `compare` or `off`, `unchanged`, `folders_listed`, `tampered`) and `includes_written`; verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`. New fields may appear; existing ones keep their names and meaning within a schema version.
 
 ## CI
 

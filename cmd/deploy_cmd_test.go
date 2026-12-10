@@ -293,7 +293,8 @@ func TestCleanRemovesLeftovers(t *testing.T) {
 	if _, _, code = run(t, dir, "clean", "--yes"); code != 0 {
 		t.Fatal(code)
 	}
-	if got := mem.Paths(); len(got) != 1 || got[0] != "/www/index.php" {
+	// The deploy lock protects the existing .hoist/ folder with .htaccess.
+	if got := strings.Join(mem.Paths(), ","); got != "/www/.hoist/.htaccess,/www/index.php" {
 		t.Errorf("server after clean: %v", got)
 	}
 }

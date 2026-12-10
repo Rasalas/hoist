@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
+	"github.com/rasalas/hoist/internal/ui/presenter"
 )
 
 // planned saves a plan with push --plan --json and returns its id.
@@ -181,7 +183,7 @@ func TestCreatedFolderIsRemovedByRollbackWhileEmpty(t *testing.T) {
 		dir := project(t, "staging")
 		mem := fakeServer(t, atBase())
 		s := &app.Session{Project: &config.Project{Root: dir}, Target: &config.Target{Name: "web", RemoteRoot: "/www"}}
-		id, err := app.CreateFolder(context.Background(), s, mem, "/www/new/sub")
+		id, err := testApp(t).CreateFolder(context.Background(), s, mem, "/www/new/sub")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,11 +213,20 @@ func TestRollingBackTheRemoteRootFolderWarns(t *testing.T) {
 	dir := project(t, "staging")
 	mem := fakeServer(t, map[string]string{})
 	s := &app.Session{Project: &config.Project{Root: dir}, Target: &config.Target{Name: "web", RemoteRoot: "/www"}}
-	if _, err := app.CreateFolder(context.Background(), s, mem, "/www"); err != nil {
+	if _, err := testApp(t).CreateFolder(context.Background(), s, mem, "/www"); err != nil {
 		t.Fatal(err)
 	}
 	out, errOut, code := run(t, dir, "rollback", "--yes")
 	if code != 0 || !strings.Contains(out, "remote_root of web is /www") {
 		t.Fatalf("rollback: %d\n%s\n%s", code, out, errOut)
 	}
+}
+
+// testApp is an App on the test's runtime with plain output.
+func testApp(t *testing.T) *app.App {
+	rt := *testRuntime(t)
+	var out, errb bytes.Buffer
+	rt.Stdout, rt.Stderr = &out, &errb
+	o, ix := presenter.New(&rt, presenter.Options{})
+	return &app.App{RT: &rt, Out: o, Ask: ix}
 }

@@ -120,7 +120,9 @@ func (f *flow) confirm(ctx context.Context) (deploy.Approval, error) {
 		req.Armed = true // the list shows deletes selected only once armed
 		return req
 	}
+	stop := f.a.held.keepAlive()
 	a, err := Confirm(ctx, f.o.prep, f.request(ups, dels, f.clean), f.yes, f.a.Ask, f.review(), pick, f, f.question(len(ups), len(dels), 0))
+	stop()
 	switch {
 	case errors.Is(err, ErrDeclined):
 		return a, ErrCancelled

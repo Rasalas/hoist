@@ -212,7 +212,7 @@ func (e *editSession) prepareOp(ctx context.Context) (*op, error) {
 	if err != nil && raw == nil {
 		return nil, err
 	}
-	o := newOp(e.sess, e.client, deploy.KindEdit)
+	o := e.a.newOp(e.sess, e.client, deploy.KindEdit)
 	o.spec.Uploads = []deploy.Item{e.item(len(content))}
 	o.spec.Base = func(deploy.Item) (deploy.Expect, error) { return deploy.ExpectContent(e.orig), nil }
 	o.baseLabel = "when you started editing"
@@ -299,6 +299,14 @@ func (e *editSession) review(ctx context.Context, preconfirmed bool) (string, er
 			return "", err
 		}
 	}
+	release, err := a.lockRun(ctx, e.sess, e.client, "edit")
+	if err != nil {
+		a.emit(Idle{})
+		e.keep = true
+		a.emit(Remark{Text: "your edited copy is kept at " + e.file})
+		return "", a.lockedOut(nil, err)
+	}
+	defer release()
 	a.emit(Busy{Text: "Backing up and checking " + e.remote})
 	o, err := e.prepareOp(ctx)
 	a.emit(Idle{})

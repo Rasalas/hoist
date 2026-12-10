@@ -96,7 +96,7 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 	if err := pl.checkIncludes(ctx, c); err != nil {
 		return nil, Failure(err)
 	}
-	o := newOp(pl.sess, c, deploy.KindDeploy)
+	o := a.newOp(pl.sess, c, deploy.KindDeploy)
 	o.spec.Uploads = append(append([]deploy.Item{}, pl.plan.Uploads...), pl.includes...)
 	o.spec.Deletes = append(append([]deploy.Item{}, pl.plan.Deletes...), pl.includeDeletes...)
 	o.spec.PrevMarker = pl.markerRaw
@@ -175,10 +175,19 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 		return a.fail(rep, Failure(err))
 	}
 	defer c.Close()
+	if !po.Plan { // --plan changes nothing; --apply takes the lock
+		release, err := a.lockRun(ctx, pl.sess, c, "push")
+		if err != nil {
+			a.emit(Idle{})
+			a.targetCard(pl.sess, c.status())
+			return a.lockedOut(rep, err)
+		}
+		defer release()
+	}
 	a.emit(Busy{Text: "Reading the deploy marker"})
 	o, err := a.pushOp(ctx, pl, c)
 	a.emit(Idle{})
-	a.targetCard(pl.sess, append(c.status(), markerNotes(pl.marker, pl.markerRead)...))
+	a.targetCard(pl.sess, append(append(c.status(), markerNotes(pl.marker, pl.markerRead)...), a.foreignLock(pl.state.Lock)...))
 	if saved != nil && pl.markerRead && deploy.MarkerSum(pl.markerRaw) != saved.Marker {
 		// A new marker moves the base, so check it before the plan is compared.
 		return a.planDrifted(rep, saved, "the deploy marker changed")

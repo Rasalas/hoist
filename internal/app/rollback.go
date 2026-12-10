@@ -140,7 +140,7 @@ func (a *App) rollbackOp(ctx context.Context, s *Session, c remote.Client, force
 			return nil, current, err
 		}
 	}
-	o := newOp(s, c, deploy.KindRollback)
+	o := a.newOp(s, c, deploy.KindRollback)
 	o.spec.Uploads, o.spec.Deletes = rp.Uploads, rp.Deletes
 	o.spec.Base = func(it deploy.Item) (deploy.Expect, error) { return rp.Expect[it.Remote], nil }
 	o.baseLabel = "as pushed"
@@ -198,6 +198,17 @@ func (a *App) rollbackRun(ctx context.Context, s *Session, ro RollbackOptions, m
 		return a.fail(rep, Failure(err))
 	}
 	defer c.Close()
+	// Undoing new folders only removes empty ones; the lock's own .hoist/
+	// would keep a removed remote root from being empty.
+	if !ro.Plan && m.Kind != deploy.KindMkdir {
+		release, err := a.lockRun(ctx, s, c, "rollback")
+		if err != nil {
+			a.emit(Idle{})
+			a.targetCard(s, c.status())
+			return a.lockedOut(rep, err)
+		}
+		defer release()
+	}
 	a.emit(Busy{Text: "Reading the deploy marker"})
 	o, current, err := a.rollbackOp(ctx, s, c, ro.Force, m, rp)
 	a.emit(Idle{})

@@ -163,12 +163,13 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool) err
 			Content: func() ([]byte, error) { return os.ReadFile(local) }})
 	}
 	checks, err := deploy.Verify(ctx, c, wants, r.opts.Fast, func(done, total int) {
+		r.a.held.touch()
 		busy(fmt.Sprintf("Comparing with the server  %d of %d", done, total))
 	})
 	if err != nil {
 		return err
 	}
-	run := newOp(r.sess, c, deploy.KindRestore)
+	run := r.a.newOp(r.sess, c, deploy.KindRestore)
 	for _, ch := range checks {
 		kind := gitdiff.Modified
 		switch ch.Status {
@@ -271,6 +272,15 @@ func (r *restoreRun) run(ctx context.Context, saved *SavedPlan) error {
 		return a.fail(rep, Failure(err))
 	}
 	defer c.Close()
+	if !dry && !r.opts.Plan {
+		release, err := a.lockRun(ctx, r.sess, c, "restore")
+		if err != nil {
+			a.emit(Idle{})
+			a.targetCard(r.sess, c.status())
+			return a.lockedOut(rep, err)
+		}
+		defer release()
+	}
 	err = r.prepare(ctx, c, dry)
 	a.emit(Idle{})
 	status := c.status()

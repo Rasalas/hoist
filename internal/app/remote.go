@@ -93,7 +93,7 @@ func (a *App) pickInput(ctx context.Context, s *Session, c remote.Client, mode P
 	t := s.Target
 	return Pick{Mode: mode, Start: start, Target: t.Name, Live: t.IsLive(),
 		List:  func(dir string) ([]remote.Entry, error) { return c.List(ctx, dir) },
-		Mkdir: func(dir string) (string, error) { return CreateFolder(ctx, s, c, dir) }}
+		Mkdir: func(dir string) (string, error) { return a.CreateFolder(ctx, s, c, dir) }}
 }
 
 // pickRemote lets the user choose a remote path, starting at the remote root.

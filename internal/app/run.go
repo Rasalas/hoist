@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,16 +27,25 @@ type op struct {
 	marked    bool   // the run wrote or removed the deploy marker
 }
 
-func newOp(s *Session, c remote.Client, kind string) *op {
+// newOp starts a run; the deploy lock, if held, renews between its steps.
+func (a *App) newOp(s *Session, c remote.Client, kind string) *op {
 	t := s.Target
 	return &op{sess: s, client: c, spec: deploy.Spec{Strategy: s.Strategy, Kind: kind, Target: t.Name, Live: t.IsLive(), RemoteRoot: t.RemoteRoot, Temp: t.TempFile(),
-		Backups: deploy.Backups{Dir: filepath.Join(s.Project.Root, config.BackupsDir)}}}
+		Backups: deploy.Backups{Dir: filepath.Join(s.Project.Root, config.BackupsDir)}, Between: a.held.between()}}
 }
 
 // inspect backs up the remote files the candidates touch into a new backup
 // folder and drops uploads the server already has.
 func (o *op) inspect(ctx context.Context, progress func(done, total int)) error {
-	prep, err := deploy.Prepare(ctx, o.client, o.spec, progress)
+	between := o.spec.Between
+	prep, err := deploy.Prepare(ctx, o.client, o.spec, func(done, total int) {
+		if between != nil {
+			between(ctx)
+		}
+		if progress != nil {
+			progress(done, total)
+		}
+	})
 	if err != nil {
 		return err
 	}
@@ -246,8 +256,21 @@ func failedCount(out deploy.Outcome) int {
 
 // CreateFolder creates dir on the server through the gate; the person
 // confirmed it in the picker. It returns the backup id, so hoist rollback removes it again.
-func CreateFolder(ctx context.Context, s *Session, c remote.Client, dir string) (string, error) {
-	o := newOp(s, c, deploy.KindMkdir)
+func (a *App) CreateFolder(ctx context.Context, s *Session, c remote.Client, dir string) (string, error) {
+	// Before the remote root exists (hoist init picks it, or this creates
+	// it) there is no .hoist/ to lock.
+	if root := s.Target.RemoteRoot; root != "" && rootExists(ctx, c, root) {
+		release, err := a.lockRun(ctx, s, c, "mkdir")
+		if err != nil {
+			var le *meta.LockedError
+			if errors.As(err, &le) {
+				return "", fmt.Errorf("%v; nothing was created", le)
+			}
+			return "", err
+		}
+		defer release()
+	}
+	o := a.newOp(s, c, deploy.KindMkdir)
 	o.spec.Mkdirs = []string{dir}
 	if _, raw, err := (meta.Store{C: c, Root: s.Target.RemoteRoot}).ReadMarker(ctx); err == nil || raw != nil {
 		o.spec.PrevMarker = raw
@@ -258,13 +281,18 @@ func CreateFolder(ctx context.Context, s *Session, c remote.Client, dir string) 
 	}
 	o.prep = prep
 	defer o.discard()
-	a, err := deploy.Authorize(prep, deploy.Request{Confirm: deploy.ConfirmInteractive})
+	appr, err := deploy.Authorize(prep, deploy.Request{Confirm: deploy.ConfirmInteractive})
 	if err != nil {
 		return "", err
 	}
-	out := o.execute(ctx, a, nil)
+	out := o.execute(ctx, appr, nil)
 	if out.State != deploy.Complete {
 		return "", fmt.Errorf("create %s: %v", dir, out.Err)
 	}
 	return o.backupID(), nil
+}
+
+func rootExists(ctx context.Context, c remote.Client, root string) bool {
+	e, err := c.Stat(ctx, root)
+	return err == nil && e.IsDir
 }

@@ -36,6 +36,8 @@ type PlanReport struct {
 	IncludeChanges int
 	// IncludeCheck says how include files were compared; nil when they were not.
 	IncludeCheck *IncludeCheck
+	// Lock is the deploy lock another run holds, nil when there is none.
+	Lock *meta.Lock
 }
 
 // StatusReport is the result of hoist status.

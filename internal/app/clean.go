@@ -88,8 +88,17 @@ func (a *App) Clean(ctx context.Context, o CleanOptions) error {
 		return Failure(err)
 	}
 	defer c.Close()
+	if !o.Plan && !o.DryRun {
+		release, err := a.lockRun(ctx, s, c, "clean")
+		if err != nil {
+			a.emit(Idle{})
+			a.targetCard(s, c.status())
+			return a.lockedOut(nil, err)
+		}
+		defer release()
+	}
 	a.emit(Busy{Text: "Looking for leftover temp files"})
-	run := newOp(s, c, "")
+	run := a.newOp(s, c, "")
 	run.prep, err = deploy.PrepareLeftovers(ctx, c, run.spec, dir, skip)
 	a.emit(Idle{})
 	a.targetCard(s, c.status())

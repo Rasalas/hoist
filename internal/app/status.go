@@ -44,7 +44,7 @@ func (a *App) Status(ctx context.Context, o StatusOptions) error {
 	if connected != nil {
 		marker := markerNotes(pl.marker, pl.markerRead)
 		if t.IsReleases() {
-			marker = liveNotes(pl.marker, pl.live)
+			marker = append(liveNotes(pl.marker, pl.live), pl.docroot...)
 		}
 		status = append(append(connected, marker...), a.foreignLock(pl.state.Lock)...)
 	}
@@ -85,7 +85,7 @@ func (a *App) readMarker(ctx context.Context, pl *planned, trust bool) ([]Note, 
 		if err != nil {
 			return nil, releaseErr(t, err)
 		}
-		pl.live = rs
+		pl.live, pl.docroot = rs, docrootNotes(ctx, c, t)
 	}
 	return c.status(), nil
 }

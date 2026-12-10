@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -274,6 +275,11 @@ func (a *App) cleanReleases(ctx context.Context, s *Session, o CleanOptions, sav
 	if releases > 0 {
 		plan.Meta = append(plan.Meta, fmt.Sprintf("%d old %s beyond keep_releases = %d", releases, plural(releases, "release"), t.Keep()))
 	}
+	for _, e := range found {
+		if t.Docroot != "" && meta.IsDocrootAside(path.Base(t.DocrootPath()), e.Name) {
+			plan.Notes = append(plan.Notes, warnNote(e.Path+" is the web folder hoist docroot replaced; once removed, hoist rollback cannot put it back"))
+		}
+	}
 	if !o.Prune && len(rs.Releases) > t.Keep() {
 		plan.Notes = append(plan.Notes, muted(fmt.Sprintf("%d releases on the server, keep_releases = %d; --prune removes the oldest", len(rs.Releases), t.Keep())))
 	}
@@ -355,6 +361,17 @@ func (a *App) releaseExtras(ctx context.Context, c remote.Client, t *config.Targ
 		for _, e := range es {
 			if !e.IsDir && meta.IsOpcacheScript(e.Name) {
 				out = append(out, e)
+			}
+		}
+	}
+	if t.Docroot != "" {
+		d := t.DocrootPath()
+		if es, err := c.List(ctx, path.Dir(d)); err == nil {
+			for _, e := range es {
+				if e.IsDir && !e.IsLink && meta.IsDocrootAside(path.Base(d), e.Name) {
+					e.Path = remote.Join(path.Dir(d), e.Name)
+					out = append(out, e)
+				}
 			}
 		}
 	}

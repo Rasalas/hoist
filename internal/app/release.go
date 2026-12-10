@@ -476,7 +476,7 @@ func (a *App) releaseFailure(rep *RunReport, t *config.Target, err error) error 
 	case errors.As(err, &cd):
 		a.emit(Message{Kind: MessageFail, Title: []string{cd.Path + " is a folder, not a link to a release"}, Notes: []Note{
 			muted("the site was deployed in place there; hoist changed nothing"),
-			textNote("either point the web server at a new folder and let hoist manage " + t.RemoteRoot + " (docroot),"),
+			textNote("either deploy releases to a new remote_root and set docroot = \"" + t.RemoteRoot + "\": hoist docroot then links this folder to the live release,"),
 			textNote("or keep deploying in place: strategy = \"filephase\" on target " + t.Name)}})
 		rep.Result = "error"
 		rep.Error = err.Error()

@@ -49,6 +49,7 @@ type SavedPlan struct {
 	ConfigDigest   string `json:"config_digest,omitempty"`
 	CurrentRelease string `json:"current_release,omitempty"`
 	Release        string `json:"release,omitempty"`
+	Docroot        string `json:"docroot,omitempty"` // what hoist docroot found at the docroot
 
 	Path string `json:"-"` // the file it was saved to or loaded from
 }
@@ -97,7 +98,7 @@ func planErr(f string, a ...any) error { return &PlanError{Msg: fmt.Sprintf(f, a
 // Gate is what the gate re-validates at --apply.
 func (p *SavedPlan) Gate() *deploy.SavedPlan {
 	return &deploy.SavedPlan{ID: p.ID, Uploads: p.Uploads, Deletes: p.Deletes, Identical: p.Identical, Armed: p.Armed, Marker: p.Marker, Includes: p.Includes,
-		CurrentRelease: p.CurrentRelease}
+		CurrentRelease: p.CurrentRelease, Docroot: p.Docroot}
 }
 
 // CheckTarget refuses a plan made for another target or server.
@@ -134,7 +135,7 @@ func (s PlanStore) New(command string, t *config.Target, p *deploy.Prepared, arm
 	spec := p.Spec()
 	return &SavedPlan{Schema: 1, ID: hex.EncodeToString(id), Command: command, CreatedAt: now, ExpiresAt: now.Add(PlanTTL),
 		Target: PlanTargetOf(t), Armed: armed, Marker: snap.Marker, Includes: snap.Includes, RollsBack: spec.RollsBack, Snapshot: spec.Snapshot,
-		Uploads: snap.Uploads, Deletes: snap.Deletes, Identical: snap.Identical, CurrentRelease: snap.CurrentRelease}, nil
+		Uploads: snap.Uploads, Deletes: snap.Deletes, Identical: snap.Identical, CurrentRelease: snap.CurrentRelease, Docroot: snap.Docroot}, nil
 }
 
 // Save writes the plan and prunes expired ones.

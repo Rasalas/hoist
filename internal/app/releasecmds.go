@@ -47,7 +47,7 @@ func needLive(ctx context.Context, c remote.Client, t *config.Target, command st
 func releaseErr(t *config.Target, err error) error {
 	var cd *deploy.CurrentDirError
 	if errors.As(err, &cd) {
-		return Usagef("%v; the site was deployed in place there. Point the web server at a new folder (docroot), or set strategy = \"filephase\" on target %s", err, t.Name)
+		return Usagef("%v; the site was deployed in place there. Deploy releases to a new remote_root and set docroot = %q (hoist docroot links it to the live release), or set strategy = \"filephase\" on target %s", err, t.RemoteRoot, t.Name)
 	}
 	return Failure(err)
 }

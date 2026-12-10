@@ -178,6 +178,17 @@ func OpcacheScript(dir, id string) string { return remote.Join(dir, "hoist-opcac
 // IsOpcacheScript reports whether name is such a script.
 func IsOpcacheScript(name string) bool { return opcacheRE.MatchString(name) }
 
+var docrootAsideRE = regexp.MustCompile(`^.+\.hoist-old-[0-9a-f]+$`)
+
+// DocrootAside is where hoist docroot keeps the web folder it replaced by a
+// link (ADR 041), next to it.
+func DocrootAside(docroot, runID string) string { return docroot + ".hoist-old-" + runID }
+
+// IsDocrootAside reports whether name is such a folder of docroot base.
+func IsDocrootAside(base, name string) bool {
+	return strings.HasPrefix(name, base+".hoist-old-") && docrootAsideRE.MatchString(name)
+}
+
 // IsReserved reports whether a slash-separated path belongs to hoist: it
 // lies in a .hoist folder or a staging release folder, or is a leftover
 // temp file. Runs never deploy, edit, snapshot or report such paths as the

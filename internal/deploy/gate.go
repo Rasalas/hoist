@@ -71,6 +71,8 @@ type Spec struct {
 	Hooks *Hooks
 	// Task is a task run outside a deploy (hoist task run, ADR 043).
 	Task *TaskRun
+	// Docroot is a docroot change (hoist docroot, ADR 041).
+	Docroot *DocrootChange
 }
 
 // TaskRun runs one task on the server once approved; it changes no file hoist tracks.
@@ -673,6 +675,9 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 	if s.Task != nil {
 		return runTask(ctx, s.Task)
 	}
+	if s.Docroot != nil {
+		return p.runDocroot(ctx)
+	}
 	j := &Job{RemoteRoot: s.RemoteRoot, Uploads: ch.Uploads, Deletes: ch.Deletes, Temp: s.Temp, Inspection: p.insp,
 		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs, PruneDirs: ch.PruneDirs, approved: true,
 		Includes: s.Includes, IncludesRaw: s.IncludesRaw, Identical: p.identical, Between: s.Between, RetryDelays: s.RetryDelays,
@@ -725,6 +730,7 @@ type SavedPlan struct {
 	Includes  string // sha256 of includes.json, "" without one
 	// CurrentRelease is the release current pointed at (releases).
 	CurrentRelease string
+	Docroot        string // what was at the docroot (hoist docroot)
 }
 
 // PlanItem is one file of a saved plan: its local content and the server
@@ -748,6 +754,9 @@ func (p *Prepared) Snapshot(armed bool) (SavedPlan, error) {
 	sp := SavedPlan{Armed: armed, Marker: MarkerSum(p.spec.PrevMarker), Includes: MarkerSum(p.spec.IncludesRaw)}
 	if rs := p.Release(); rs != nil {
 		sp.CurrentRelease = rs.Current
+	}
+	if p.insp != nil {
+		sp.Docroot = p.insp.Docroot
 	}
 	var err error
 	if sp.Uploads, err = p.planItems(p.uploads); err != nil {
@@ -824,6 +833,9 @@ func (p *Prepared) matchPlan(sp *SavedPlan, armed bool) (ups, dels []Item, lefto
 	}
 	if cur.CurrentRelease != sp.CurrentRelease {
 		return nil, nil, nil, &PlanDriftError{ID: sp.ID, Reason: fmt.Sprintf("current points at release %q, the plan saw %q", cur.CurrentRelease, sp.CurrentRelease)}
+	}
+	if cur.Docroot != sp.Docroot {
+		return nil, nil, nil, &PlanDriftError{ID: sp.ID, Reason: fmt.Sprintf("the docroot is %s now, the plan saw %s", cur.Docroot, sp.Docroot)}
 	}
 	if cur.Includes != sp.Includes && p.leftovers == nil {
 		return nil, nil, nil, &PlanDriftError{ID: sp.ID, Reason: "the include manifest changed"}

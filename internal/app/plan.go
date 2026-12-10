@@ -57,6 +57,8 @@ type planned struct {
 	state meta.State
 	// live is the release current points at (release targets, once read).
 	live *deploy.ReleaseState
+	// docroot describes the docroot of a release target for status.
+	docroot []Note
 
 	dirty        []string // uncommitted paths that are not part of the plan
 	dirtyPlanned int      // planned uploads whose working-tree copy differs from HEAD

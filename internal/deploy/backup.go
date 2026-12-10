@@ -29,6 +29,7 @@ const (
 	KindRestore  = "restore" // hoist restore from a snapshot
 	KindMkdir    = "mkdir"   // a folder created from the remote picker
 	KindMark     = "mark"    // hoist mark wrote the deploy marker
+	KindDocroot  = "docroot" // hoist docroot replaced the web folder by a link
 )
 
 // Manifest states.
@@ -80,6 +81,8 @@ type Manifest struct {
 	Release         string        `json:"release,omitempty"`
 	PreviousRelease string        `json:"previous_release,omitempty"`
 	Tasks           []task.Result `json:"tasks,omitempty"`
+	// Docroot is what hoist docroot changed (ADR 041).
+	Docroot *DocrootChange `json:"docroot,omitempty"`
 }
 
 // ManifestEntry is one file the run changed.

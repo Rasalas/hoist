@@ -56,6 +56,11 @@ func (a *App) Rollback(ctx context.Context, o RollbackOptions) error {
 		}
 		o.Backup, o.Force = saved.RollsBack, saved.Options.Force
 	}
+	if o.Backup != "" && !meta.IsReleaseID(o.Backup) {
+		if m, err := backups.Load(o.Backup); err == nil && m.Kind == deploy.KindDocroot {
+			return a.rollbackDocroot(ctx, p, m, o, saved)
+		}
+	}
 	if t := a.releaseTarget(p, o, saved, backups); t != nil {
 		return a.rollbackRelease(ctx, p, t, o, saved)
 	}

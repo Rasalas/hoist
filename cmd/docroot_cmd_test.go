@@ -12,7 +12,7 @@ import (
 
 func asideOf(mem *remotetest.ShellMem) string {
 	for d := range mem.Dirs {
-		if strings.HasPrefix(d, "public_html.hoist-old-") {
+		if strings.HasPrefix(d, "public_html.hoist-old-") && !strings.Contains(d, "/") {
 			return d
 		}
 	}

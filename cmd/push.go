@@ -49,7 +49,8 @@ the manifest. --no-includes leaves include files out.
 
 Risky files (database dumps, .env files, archives, logs, keys, tests/; see
 README) are marked in the plan. On LIVE targets they start deselected: r in
-the review selects them, --allow-risky keeps them selected (also in --plan).`,
+the review selects them (space selects one; folders never do), --allow-risky
+keeps them selected (also in --plan).`,
 		Example: `  hoist push
   hoist push --dry-run
   hoist push wp-content/themes/acme/style.css

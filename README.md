@@ -190,7 +190,7 @@ Some files rarely belong on a web server and leak data when it serves them. hois
 
 `*.sql`, `*.sqlite`, `*.sqlite3`, `.env*`, `*.log`, `*.bak`, `*~`, `*.zip`, `*.tar`, `*.tar.*`, `*.tgz`, `*.gz`, `phpinfo.php`, `tests/`, `docker-compose*.yml`, `docker-compose*.yaml`, `Dockerfile`, `.DS_Store`, `*.pem`, `id_*`
 
-- On LIVE targets risky files start deselected. `r` in the review selects them; `--allow-risky` keeps them selected (with `--plan` it is saved in the plan). Leaving them out does not make a push partial: the deploy marker still moves on.
+- On LIVE targets risky files start deselected. Only `r` in the review selects them (space on a risky file's own row selects that one); selecting or deselecting a folder never does. `--allow-risky` keeps them selected (with `--plan` it is saved in the plan). Leaving them out does not make a push partial: the deploy marker still moves on.
 - On staging and dev they are only marked.
 - A target's `risky` patterns add to the list, `allow_risky` patterns take files off it (`allow_risky = [".env.example"]`).
 - Files deployed through `include` patterns (vendor/, dist/) are checked only against the target's own `risky` patterns: dependency trees are full of `tests/` folders and archives, and leaving parts of them out would break them.

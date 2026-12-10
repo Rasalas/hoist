@@ -143,8 +143,9 @@ func (f *flow) confirm(ctx context.Context) (deploy.Approval, error) {
 	pick := func(sel Selection) deploy.Request {
 		ups, dels := f.selection(sel.Files, sel.Deletes)
 		req := f.request(ups, dels, sel.Clean)
-		req.Armed = true      // the list shows deletes selected only once armed
-		req.AllowRisky = true // risky rows start off; one a person selects is chosen
+		req.Armed = true // the list shows deletes selected only once armed
+		// Risky rows start off; the review selects one only through r or space on its row.
+		req.AllowRisky = true
 		return req
 	}
 	stop := f.a.held.keepAlive()

@@ -391,7 +391,8 @@ func (m *reviewModel) current() (*view.Node, bool) {
 	return m.lines[m.cursor].node, m.lines[m.cursor].del
 }
 
-// toggle flips the file or every file of the folder under the cursor.
+// toggle flips the file or every file of the folder under the cursor; a
+// folder leaves guarded risky files off.
 func (m *reviewModel) toggle() {
 	n, del := m.current()
 	if n == nil {
@@ -403,7 +404,12 @@ func (m *reviewModel) toggle() {
 	}
 	idx := []int{n.Index}
 	if n.Dir {
-		idx = n.Files
+		idx = nil
+		for _, i := range n.Files {
+			if del || sel[i] || !m.guarded(i) {
+				idx = append(idx, i)
+			}
+		}
 	}
 	all := true
 	for _, i := range idx {
@@ -412,6 +418,13 @@ func (m *reviewModel) toggle() {
 	for _, i := range idx {
 		sel[i] = !all
 	}
+}
+
+// guarded reports whether upload i is a risky file left out by default (ADR 033):
+// only r or space on its own row selects it, never a folder.
+func (m *reviewModel) guarded(i int) bool {
+	f := m.in.Plan.Files[i]
+	return f.Risky != "" && f.Off
 }
 
 func (m *reviewModel) risky() int {

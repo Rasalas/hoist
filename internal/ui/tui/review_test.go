@@ -199,6 +199,78 @@ func TestReviewLinesFitTheWidth(t *testing.T) {
 	}
 }
 
+// cursorOn focuses the list row of path (a folder without a trailing slash).
+func cursorOn(t *testing.T, m *reviewModel, path string) {
+	t.Helper()
+	m.focus = focusList
+	for i, l := range m.lines {
+		if l.node != nil && strings.TrimSuffix(l.node.Path, "/") == path {
+			m.cursor = i
+			return
+		}
+	}
+	t.Fatalf("no row %s:\n%s", path, m.View())
+}
+
+func riskyPlan() view.Plan {
+	p := view.Plan{Title: "Plan", Budget: 3} // small enough to group the folders
+	p.Files = []view.File{
+		{Path: "db/dump.sql", Sym: view.Added, Size: 9, Risky: "*.sql", Off: true},
+		{Path: "db/seed.php", Sym: view.Added, Size: 5},
+		{Path: "index.php", Sym: view.Modified, Size: 10},
+		{Path: "logs/a.log", Sym: view.Added, Size: 3, Risky: "*.log", Off: true},
+		{Path: "logs/b.log", Sym: view.Added, Size: 3, Risky: "*.log", Off: true},
+	}
+	return p
+}
+
+func TestReviewFoldersNeverSelectRiskyFiles(t *testing.T) {
+	m := ready(ReviewInput{Target: "prod", Plan: riskyPlan()})
+	sel := func() []bool { return m.result().Files }
+	cursorOn(t, m, "db")
+	send(m, "space")
+	if s := sel(); s[0] || s[1] {
+		t.Fatalf("space on db/ deselects seed.php and leaves dump.sql off: %v", s)
+	}
+	send(m, "space")
+	if s := sel(); s[0] || !s[1] {
+		t.Fatalf("space on db/ again selects seed.php only: %v", s)
+	}
+	cursorOn(t, m, "logs")
+	send(m, "space")
+	if s := sel(); s[3] || s[4] {
+		t.Fatalf("a folder of risky files is not selected by space: %v", s)
+	}
+	send(m, "r")
+	if s := sel(); !s[0] || !s[3] || !s[4] {
+		t.Fatalf("r selects every risky file: %v", s)
+	}
+	cursorOn(t, m, "db")
+	send(m, "space", "space")
+	if s := sel(); s[0] || !s[1] {
+		t.Fatalf("deselecting and selecting db/ drops the opt-in for dump.sql: %v", s)
+	}
+	send(m, "right")
+	cursorOn(t, m, "db/dump.sql")
+	send(m, "space")
+	if s := sel(); !s[0] {
+		t.Fatalf("space on the risky row itself selects it: %v", s)
+	}
+}
+
+func TestReviewFoldersSelectRiskyFilesThatStartSelected(t *testing.T) {
+	p := riskyPlan()
+	for i := range p.Files {
+		p.Files[i].Off = false // staging, or --allow-risky
+	}
+	m := ready(ReviewInput{Target: "stage", Plan: p})
+	cursorOn(t, m, "logs")
+	send(m, "space", "space")
+	if s := m.result().Files; !s[3] || !s[4] {
+		t.Fatalf("risky files that start selected toggle with their folder: %v", s)
+	}
+}
+
 func TestReviewRTogglesRiskyFiles(t *testing.T) {
 	p := sample(0)
 	p.Files = append(p.Files, view.File{Path: "dump.sql", Sym: view.Added, Size: 9, Risky: "*.sql", Off: true})

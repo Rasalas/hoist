@@ -296,7 +296,9 @@ var screens = []struct {
 			Notes: []view.Part{view.Muted("the deploy marker goes back to commit 3f9c2a1")}}
 		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl, Verb: "Roll back", Target: "production", Env: "LIVE", Armed: true,
-			Ask: func(n, d int, _ int64) string { return fmt.Sprintf("Roll back %d files and delete %d on production?", n, d) }}))
+			Ask: func(n, d int, _ int64) string {
+				return fmt.Sprintf("Roll back %d files and delete %d on production?", n, d)
+			}}))
 	}},
 	{"restore-confirm", func(p *page) {
 		p.header("restore", "acme-shop"+p.sep()+"production")

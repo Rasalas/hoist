@@ -216,3 +216,10 @@ func Failure(rt *app.Runtime, o Options, msg string) {
 	th := theme.New(theme.Options{Plain: !au.Styled, Output: rt.Stdout, LookupEnv: rt.Env()})
 	failLines(th, rt.Stderr, app.Fail{Text: msg})
 }
+
+// UpdateNotice prints the daily update notice on stderr, after a blank line.
+func UpdateNotice(rt *app.Runtime, o Options, msg string) {
+	au := AudienceOf(rt, o)
+	th := theme.New(theme.Options{Plain: !au.Styled, Output: rt.Stdout, LookupEnv: rt.Env()})
+	io.WriteString(rt.Stderr, "\n"+th.Styles.Muted.Render(th.Glyphs.Info+" "+msg)+"\n")
+}

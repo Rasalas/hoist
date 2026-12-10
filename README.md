@@ -23,6 +23,18 @@ Or build from source: `go build -o hoist .`. Release binaries for macOS, Linux a
 
 Optional tools: `security` (macOS Keychain, built in) and the Proton Pass CLI `pass-cli` for `pass://` references.
 
+## Update
+
+```bash
+hoist update            # the latest release
+hoist update --check    # only say whether there is one
+hoist update --version 0.3.1
+```
+
+hoist update downloads the archive for your system from the GitHub release, checks its SHA-256 against the release's `checksums.txt` and swaps the binary in place. A hoist installed with Homebrew or `go install` is updated by that tool; hoist update prints the command. If the binary sits in a folder you cannot write, it says so instead of asking for sudo.
+
+After a command in a terminal, a release build mentions a newer release at most once a day, on stderr. It never does in CI (`CI` set), with `--json` or `--porcelain`, without a terminal or in `hoist demo`; `HOIST_NO_UPDATE_CHECK=1` turns it off.
+
 ## Quick start
 
 ```bash
@@ -88,6 +100,8 @@ hoist demo push               # a sample project and a simulated server, and a s
 | `hoist docroot --remove-old [name] [--force]` | Delete the folder `hoist docroot` set aside, for good; a person types its name. |
 | `hoist init [--from-vscode]` | Create `.hoist/config.toml` (asking for the server and letting you pick the remote folder) and add the private files to `.gitignore`. |
 | `hoist demo [scenario] [--fast] [--keep] [--norc]` | Try hoist on a sample project and a simulated server, in a shell; without a scenario, list them. |
+| `hoist update [--check] [--version X]` | Replace hoist with the latest release (or X) after checking it against the release's checksums. |
+| `hoist version` | Print the version, commit and build date (also `--version`). |
 
 Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that connect over SFTP also take `--trust-host-key`.
 

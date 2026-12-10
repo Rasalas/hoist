@@ -40,6 +40,8 @@ type cli struct {
 	// demo is the hoist demo session HOIST_DEMO names; demoErr a broken one.
 	demo    *demo.Session
 	demoErr error
+	// update is the daily check for a newer release, nil when off.
+	update *app.UpdateCheck
 }
 
 // newRootCmd builds the command tree for one run.
@@ -63,7 +65,11 @@ and can browse the remote side.`,
 		Version:       version.Get().Version,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			c.ready = true
-			return c.demoGuard(cmd)
+			if err := c.demoGuard(cmd); err != nil {
+				return err
+			}
+			c.startUpdateCheck(cmd)
+			return nil
 		},
 	}
 	pf := root.PersistentFlags()
@@ -75,7 +81,7 @@ and can browse the remote side.`,
 	root.SetOut(rt.Stdout)
 	root.SetErr(rt.Stderr)
 	root.AddCommand(newStatusCmd(c), newPushCmd(c), newRollbackCmd(c), newMarkCmd(c), newVerifyCmd(c), newPullCmd(c), newRestoreCmd(c),
-		newBackupCmd(c), newCleanCmd(c), newUnlockCmd(c), newDoctorCmd(c), newEditCmd(c), newInitCmd(c), newLsCmd(c), newBrowseCmd(c), newTaskCmd(c), newDocrootCmd(c), newDemoCmd(c), newVersionCmd(c))
+		newBackupCmd(c), newCleanCmd(c), newUnlockCmd(c), newDoctorCmd(c), newEditCmd(c), newInitCmd(c), newLsCmd(c), newBrowseCmd(c), newTaskCmd(c), newDocrootCmd(c), newDemoCmd(c), newVersionCmd(c), newUpdateCmd(c))
 	return c, root
 }
 
@@ -179,7 +185,8 @@ func systemRuntime() *app.Runtime {
 			}
 			return w, h
 		},
-		Line: prompt.Line, YesNo: prompt.YesNo, Secrets: prompt.Terminal{}, SecretStore: secret.PlatformStore(), Version: version.Get().Short(),
+		Line: prompt.Line, YesNo: prompt.YesNo, Secrets: prompt.Terminal{}, SecretStore: secret.PlatformStore(),
+		Version: version.Get().Short(), Release: version.Get().Release,
 		Attached: func(c *exec.Cmd) error {
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 			return c.Run()
@@ -204,9 +211,11 @@ func exitCodeOf(err error) int { return app.ExitCode(err) }
 
 // Execute runs the root command.
 func Execute() {
+	cleanOldBinary()
 	rt := systemRuntime()
 	c, root := newCLI(rt)
 	err := root.Execute()
+	c.updateNotice(err, 300*time.Millisecond)
 	if err == nil {
 		return
 	}

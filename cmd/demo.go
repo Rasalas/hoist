@@ -65,6 +65,9 @@ func (c *cli) demoGuard(cmd *cobra.Command) error {
 	if c.demo == nil {
 		return nil
 	}
+	if cmd.Name() == "update" {
+		return usagef("hoist update is not available in the demo; exit the demo shell first")
+	}
 	cfg := c.flags.config
 	if cfg != "" {
 		cfg = (&app.App{RT: c.rt}).AbsPath(cfg)

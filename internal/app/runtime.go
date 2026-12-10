@@ -41,6 +41,10 @@ type Runtime struct {
 	// and saved passwords; nil means none (tests, the demo).
 	SecretStore secret.Store
 	Version     string
+	// Release marks a binary from a release archive, which hoist update may replace.
+	Release bool
+	// Executable finds the running binary; nil means os.Executable.
+	Executable func() (string, error)
 	// Host and PID name this run in the deploy lock; "" and 0 mean the process's own.
 	Host string
 	PID  int

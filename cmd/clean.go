@@ -18,7 +18,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var cleanFlags struct {
+type cleanOptions struct {
 	yes       bool
 	dryRun    bool
 	trustHost bool
@@ -26,10 +26,12 @@ var cleanFlags struct {
 	apply     string
 }
 
-var cleanCmd = &cobra.Command{
-	Use:   "clean [remote-dir]",
-	Short: "Remove temp files that interrupted runs left on the server",
-	Long: `Find and remove files named .NAME.hoist-ID.tmp and .NAME.hoist-ID.tmp.bak
+func newCleanCmd(c *cli) *cobra.Command {
+	o := &cleanOptions{}
+	cmd := &cobra.Command{
+		Use:   "clean [remote-dir]",
+		Short: "Remove temp files that interrupted runs left on the server",
+		Long: `Find and remove files named .NAME.hoist-ID.tmp and .NAME.hoist-ID.tmp.bak
 below the remote root, or below remote-dir (relative to the remote root).
 They are left behind when a connection drops mid-upload. Directories that are
 never deployed (ignored, e.g. uploads or cache) are not searched unless named.
@@ -37,42 +39,40 @@ never deployed (ignored, e.g. uploads or cache) are not searched unless named.
 Removing is confirmed like a push: on a terminal in the action row; without
 one, staging and dev targets accept --yes and LIVE targets need --plan and
 --apply.`,
-	Example: `  hoist clean --dry-run
+		Example: `  hoist clean --dry-run
   hoist clean -t staging --yes
   hoist clean --plan && hoist clean --apply 3f9c2a1b
   hoist clean wp-content/themes`,
-	Args: cobra.MaximumNArgs(1),
-	RunE: runClean,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error { return c.runClean(cmd, args, o) },
+	}
+	f := cmd.Flags()
+	f.BoolVarP(&o.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
+	f.BoolVarP(&o.dryRun, "dry-run", "n", false, "only list the files")
+	f.BoolVar(&o.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
+	addPlanApplyFlags(cmd, &o.plan, &o.apply)
+	return cmd
 }
 
-func init() {
-	f := cleanCmd.Flags()
-	f.BoolVarP(&cleanFlags.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
-	f.BoolVarP(&cleanFlags.dryRun, "dry-run", "n", false, "only list the files")
-	f.BoolVar(&cleanFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
-	addPlanApplyFlags(cleanCmd, &cleanFlags.plan, &cleanFlags.apply)
-	rootCmd.AddCommand(cleanCmd)
-}
-
-func runClean(cmd *cobra.Command, args []string) error {
-	p, err := loadProject()
+func (c *cli) runClean(cmd *cobra.Command, args []string, o *cleanOptions) error {
+	p, err := c.loadProject()
 	if err != nil {
 		return err
 	}
 	var saved *savedPlan
-	if cleanFlags.apply != "" {
+	if o.apply != "" {
 		if err := applyConflicts(cmd, args); err != nil {
 			return err
 		}
-		if saved, err = loadPlan(p.Root, cleanFlags.apply, "clean"); err != nil {
+		if saved, err = c.loadPlan(p.Root, o.apply, "clean"); err != nil {
 			return err
 		}
 		args = saved.Options.Paths
-		if flags.target == "" {
-			flags.target = saved.Target.Name
+		if c.flags.target == "" {
+			c.flags.target = saved.Target.Name
 		}
 	}
-	s, err := loadSession()
+	s, err := c.loadSession()
 	if err != nil {
 		return err
 	}
@@ -101,29 +101,29 @@ func runClean(cmd *cobra.Command, args []string) error {
 		}
 		return isDir && m.SkipsDir(filepath.Join(m.LocalDir, filepath.FromSlash(rel)))
 	}
-	yes := cleanFlags.yes && !t.IsLive()
+	yes := o.yes && !t.IsLive()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	scr := newScreen("clean", projectMeta(s))
+	scr := c.newScreen("clean", projectMeta(s))
 	defer scr.stop()
-	c, conn, err := scr.connect(ctx, t, cleanFlags.trustHost)
+	client, conn, err := scr.connect(ctx, t, o.trustHost)
 	if err != nil {
 		return failure(err)
 	}
-	defer c.Close()
+	defer client.Close()
 	scr.spin("Looking for leftover temp files")
-	o := newOp(s, c, "")
-	o.prep, err = deploy.PrepareLeftovers(ctx, c, o.spec, dir, skip)
+	run := newOp(s, client, "")
+	run.prep, err = deploy.PrepareLeftovers(ctx, client, run.spec, dir, skip)
 	scr.stop()
-	scr.print(scr.targetCard(s, connStatus(c, conn)))
+	scr.print(scr.targetCard(s, connStatus(client, conn)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return usagef("%s does not exist on the server", dir)
 	}
 	if err != nil {
 		return failure(err)
 	}
-	found := o.prep.LeftoverEntries()
+	found := run.prep.LeftoverEntries()
 	plan := view.Plan{Title: "Leftovers", Meta: []string{"below " + dir}, Flat: true,
 		Empty: "No leftover temp files below " + dir + "."}
 	for _, e := range found {
@@ -135,17 +135,17 @@ func runClean(cmd *cobra.Command, args []string) error {
 	req := deploy.Request{Armed: true, Clean: true}
 	if saved != nil {
 		req.Confirm, req.Plan = deploy.ConfirmPlan, saved.gate()
-		a, err := deploy.Authorize(o.prep, req)
+		a, err := deploy.Authorize(run.prep, req)
 		var drift *deploy.PlanDriftError
 		if errors.As(err, &drift) {
-			return saved.drifted(&flow{scr: scr, rep: newRunReport("clean", nil)}, drift.Reason)
+			return saved.drifted(&flow{scr: scr, rep: c.newRunReport("clean", nil)}, drift.Reason)
 		}
 		if err != nil {
 			return failure(err)
 		}
 		scr.print(view.PlanCard(term.T, plan, term.Width))
 		err = cleanRun(ctx, scr, a, len(found))
-		if o.prep.Executed() {
+		if run.prep.Executed() {
 			_ = os.Remove(saved.path)
 		}
 		return err
@@ -154,17 +154,17 @@ func runClean(cmd *cobra.Command, args []string) error {
 	if len(found) == 0 {
 		return nil
 	}
-	if cleanFlags.dryRun {
+	if o.dryRun {
 		fmt.Fprintln(term.W, "Dry run: nothing was removed.")
 		return nil
 	}
-	if cleanFlags.plan {
-		return saveCleanPlan(scr, o, named)
+	if o.plan {
+		return saveCleanPlan(scr, run, named)
 	}
 	switch {
 	case yes:
 		req.Confirm = deploy.ConfirmYes
-	case ui.interactive:
+	case c.ui.interactive:
 		res, err := tui.RunReview(tui.ReviewInput{Theme: term.T, Verb: "Remove", Target: t.Name, Env: envLabel(t), Plan: plan, Armed: true,
 			Ask: func(_, d int, _ int64) string {
 				return fmt.Sprintf("Remove %d leftover %s on %s?", d, plural(d, "file"), t.Name)
@@ -181,8 +181,8 @@ func runClean(cmd *cobra.Command, args []string) error {
 			}
 		}
 		req.Confirm = deploy.ConfirmInteractive
-	case ui.stdinTTY:
-		ok, err := promptYesNo("Remove them?", false)
+	case c.ui.stdinTTY:
+		ok, err := c.rt.YesNo("Remove them?", false)
 		if err != nil {
 			return err
 		}
@@ -191,7 +191,7 @@ func runClean(cmd *cobra.Command, args []string) error {
 		}
 		req.Confirm = deploy.ConfirmInteractive
 	}
-	a, err := deploy.Authorize(o.prep, req)
+	a, err := deploy.Authorize(run.prep, req)
 	if errors.Is(err, deploy.ErrUnconfirmed) || errors.Is(err, deploy.ErrYesOnLive) {
 		return refuseUnconfirmed("clean", t.IsLive(), yes)
 	}
@@ -222,7 +222,7 @@ func cleanRun(ctx context.Context, scr *screen, a deploy.Approval, n int) error 
 
 // saveCleanPlan stores the leftovers found as a plan for --apply.
 func saveCleanPlan(scr *screen, o *op, named string) error {
-	f := &flow{scr: scr, o: o, rep: newRunReport("clean", nil), armed: true}
+	f := &flow{scr: scr, o: o, rep: scr.c.newRunReport("clean", nil), armed: true}
 	sp, err := newSavedPlan("clean", f)
 	if err != nil {
 		return failure(err)

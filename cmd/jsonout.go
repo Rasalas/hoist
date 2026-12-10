@@ -3,7 +3,6 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
@@ -15,18 +14,15 @@ import (
 // jsonSchema versions the --json output. Fields are only ever added.
 const jsonSchema = 1
 
-// jsonW receives the JSON document while human output moves to stderr.
-var jsonW io.Writer
-
 // startJSON routes line output to stderr and disables prompts and the TUI.
-func startJSON() {
-	jsonW = term.W
+func (c *cli) startJSON() {
+	c.jsonW = c.rt.Stdout
 	term.W = term.E
-	ui.interactive, ui.stdinTTY = false, false
+	c.ui.interactive, c.ui.stdinTTY = false, false
 }
 
-func emitJSON(v any) {
-	enc := json.NewEncoder(jsonW)
+func (c *cli) emitJSON(v any) {
+	enc := json.NewEncoder(c.jsonW)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(v)
 }

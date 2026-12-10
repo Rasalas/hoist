@@ -22,7 +22,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var restoreFlags struct {
+type restoreOptions struct {
 	from        string
 	excludes    []string
 	delete      bool
@@ -36,10 +36,12 @@ var restoreFlags struct {
 	apply       string
 }
 
-var restoreCmd = &cobra.Command{
-	Use:   "restore [snapshot-id] [paths...]",
-	Short: "Put the server back to a snapshot taken with hoist backup",
-	Long: `Upload the files of a snapshot that are missing on the server or differ
+func newRestoreCmd(c *cli) *cobra.Command {
+	o := &restoreOptions{}
+	cmd := &cobra.Command{
+		Use:   "restore [snapshot-id] [paths...]",
+		Short: "Put the server back to a snapshot taken with hoist backup",
+		Long: `Upload the files of a snapshot that are missing on the server or differ
 from it. Without an id, hoist uses the newest complete snapshot of the target.
 Paths (relative to the remote root) limit the restore to those files or
 folders.
@@ -59,37 +61,34 @@ restore leaves the marker alone.
 --dry-run connects to compare the snapshot with the server, but changes
 nothing. Snapshots stored with --archive are unpacked into a temporary folder
 first.`,
-	Example: `  hoist restore --dry-run
+		Example: `  hoist restore --dry-run
   hoist restore
   hoist restore 20261210T093000Z-production wp-content/themes
   hoist restore --plan && hoist restore --apply 3f9c2a1b
   hoist restore --delete -t staging --yes
   hoist restore --json --yes -t staging`,
-	RunE: runRestore,
-}
-
-func init() {
-	f := restoreCmd.Flags()
-	f.StringVar(&restoreFlags.from, "from", "", "snapshot folder (default: .hoist/snapshots in the project)")
-	f.StringArrayVar(&restoreFlags.excludes, "exclude", nil, "leave paths matching this gitignore-style pattern alone (repeatable)")
-	f.BoolVar(&restoreFlags.delete, "delete", false, "also delete server files that are not in the snapshot")
-	f.BoolVar(&restoreFlags.fast, "fast", false, "compare by size only")
-	f.BoolVarP(&restoreFlags.dryRun, "dry-run", "n", false, "compare and show the plan without changing anything (connects)")
-	f.BoolVarP(&restoreFlags.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
-	f.StringVar(&restoreFlags.confirmHost, "confirm-host", "", "removed; use --plan and --apply")
+		RunE: func(cmd *cobra.Command, args []string) error { return c.runRestore(cmd, args, o) },
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.from, "from", "", "snapshot folder (default: .hoist/snapshots in the project)")
+	f.StringArrayVar(&o.excludes, "exclude", nil, "leave paths matching this gitignore-style pattern alone (repeatable)")
+	f.BoolVar(&o.delete, "delete", false, "also delete server files that are not in the snapshot")
+	f.BoolVar(&o.fast, "fast", false, "compare by size only")
+	f.BoolVarP(&o.dryRun, "dry-run", "n", false, "compare and show the plan without changing anything (connects)")
+	f.BoolVarP(&o.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
+	f.StringVar(&o.confirmHost, "confirm-host", "", "removed; use --plan and --apply")
 	_ = f.MarkHidden("confirm-host")
-	f.BoolVar(&restoreFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
-	f.BoolVar(&restoreFlags.json, "json", false, "print the result as JSON (no prompts, no TUI)")
-	addPlanApplyFlags(restoreCmd, &restoreFlags.plan, &restoreFlags.apply)
-	rootCmd.AddCommand(restoreCmd)
+	f.BoolVar(&o.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
+	f.BoolVar(&o.json, "json", false, "print the result as JSON (no prompts, no TUI)")
+	addPlanApplyFlags(cmd, &o.plan, &o.apply)
+	return cmd
 }
-
-// restoreArgs are the path arguments, saved with --plan.
-var restoreArgs []string
 
 // restoreRun compares one snapshot with the server and puts it back.
 type restoreRun struct {
 	sess  *session
+	opts  *restoreOptions
+	args  []string // path arguments, saved with --plan
 	m     *snapshot.Manifest
 	dir   string // folder with files/
 	paths []string
@@ -110,29 +109,29 @@ func inScope(rel string, paths []string) bool {
 	return false
 }
 
-func runRestore(cmd *cobra.Command, args []string) error {
-	if err := confirmHostRemoved("restore", restoreFlags.confirmHost); err != nil {
+func (c *cli) runRestore(cmd *cobra.Command, args []string, o *restoreOptions) error {
+	if err := confirmHostRemoved("restore", o.confirmHost); err != nil {
 		return err
 	}
-	if restoreFlags.json {
-		startJSON()
+	if o.json {
+		c.startJSON()
 	}
-	p, err := loadProject()
+	p, err := c.loadProject()
 	if err != nil {
 		return err
 	}
 	var saved *savedPlan
-	if restoreFlags.apply != "" {
+	if o.apply != "" {
 		if err := applyConflicts(cmd, args, "from"); err != nil {
 			return err
 		}
-		if saved, err = loadPlan(p.Root, restoreFlags.apply, "restore"); err != nil {
+		if saved, err = c.loadPlan(p.Root, o.apply, "restore"); err != nil {
 			return err
 		}
 		args = append([]string{saved.Snapshot}, saved.Options.Paths...)
-		restoreFlags.excludes, restoreFlags.delete, restoreFlags.fast = saved.Options.Excludes, saved.Armed, saved.Options.Fast
+		o.excludes, o.delete, o.fast = saved.Options.Excludes, saved.Armed, saved.Options.Fast
 	}
-	store, err := snapshotStore(p, restoreFlags.from)
+	store, err := c.snapshotStore(p, o.from)
 	if err != nil {
 		return usageErr(err)
 	}
@@ -142,7 +141,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 			m, args = mm, args[1:]
 		}
 	}
-	name := flags.target
+	name := c.flags.target
 	if m != nil {
 		if name != "" && name != m.Target {
 			return usagef("snapshot %s belongs to target %q, not %q", m.ID, m.Target, name)
@@ -164,7 +163,6 @@ func runRestore(cmd *cobra.Command, args []string) error {
 	if m.RemoteRoot != t.RemoteRoot {
 		return usagef("snapshot %s was taken from %s, but target %s now points at %s", m.ID, m.RemoteRoot, t.Name, t.RemoteRoot)
 	}
-	restoreArgs = args
 	paths, err := remoteRels(t.RemoteRoot, args)
 	if err != nil {
 		return usageErr(err)
@@ -175,7 +173,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		}
 	}
 	if !m.Complete {
-		if restoreFlags.delete {
+		if o.delete {
 			return usagef("snapshot %s is incomplete; --delete would remove files it failed to copy", m.ID)
 		}
 		term.Warn(fmt.Sprintf("snapshot %s is incomplete: files that failed to copy are not restored", m.ID))
@@ -188,15 +186,15 @@ func runRestore(cmd *cobra.Command, args []string) error {
 	for _, w := range p.Warnings {
 		term.Warn(w)
 	}
-	r := &restoreRun{sess: &session{project: p, target: t}, m: m, dir: store.Path(m.ID), paths: paths}
+	r := &restoreRun{sess: &session{cli: c, project: p, target: t}, opts: o, args: args, m: m, dir: store.Path(m.ID), paths: paths}
 	if m.Archive {
 		if r.dir, err = store.Extract(m.ID); err != nil {
 			return failure(err)
 		}
 		defer os.RemoveAll(r.dir)
 	}
-	if saved == nil && !restoreFlags.dryRun {
-		if err := confirmable("restore", t.IsLive(), restoreFlags.yes, restoreFlags.plan); err != nil {
+	if saved == nil && !o.dryRun {
+		if err := c.confirmable("restore", t.IsLive(), o.yes, o.plan); err != nil {
 			return err
 		}
 	}
@@ -207,7 +205,7 @@ func runRestore(cmd *cobra.Command, args []string) error {
 // up the server files the restore would change.
 func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, progress func(string)) error {
 	t := r.sess.target
-	skip := excluder(append(append([]string{}, r.m.Excludes...), restoreFlags.excludes...))
+	skip := excluder(append(append([]string{}, r.m.Excludes...), r.opts.excludes...))
 	var wants []deploy.Want
 	locals := map[string]string{}
 	for _, f := range r.m.Files {
@@ -219,13 +217,13 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, pro
 		wants = append(wants, deploy.Want{Rel: f.Path, Remote: remote.Join(t.RemoteRoot, f.Path), Size: f.Size,
 			Content: func() ([]byte, error) { return os.ReadFile(local) }})
 	}
-	checks, err := deploy.Verify(ctx, c, wants, restoreFlags.fast, func(done, total int) {
+	checks, err := deploy.Verify(ctx, c, wants, r.opts.fast, func(done, total int) {
 		progress(fmt.Sprintf("Comparing with the server  %d of %d", done, total))
 	})
 	if err != nil {
 		return err
 	}
-	o := newOp(r.sess, c, deploy.KindRestore)
+	run := newOp(r.sess, c, deploy.KindRestore)
 	for _, ch := range checks {
 		kind := gitdiff.Modified
 		switch ch.Status {
@@ -234,9 +232,9 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, pro
 		case deploy.VerifyMissing:
 			kind = gitdiff.Added
 		}
-		o.spec.Uploads = append(o.spec.Uploads, deploy.Item{Op: deploy.Upload, Kind: kind, Rel: ch.Rel, Local: locals[ch.Rel], Remote: ch.Remote, Size: ch.LocalSize})
+		run.spec.Uploads = append(run.spec.Uploads, deploy.Item{Op: deploy.Upload, Kind: kind, Rel: ch.Rel, Local: locals[ch.Rel], Remote: ch.Remote, Size: ch.LocalSize})
 	}
-	if restoreFlags.delete {
+	if r.opts.delete {
 		scope := r.paths
 		if len(scope) == 0 {
 			scope = r.m.Paths
@@ -250,7 +248,7 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, pro
 		}
 		for _, e := range files {
 			if _, ok := r.m.File(e.Rel); !ok {
-				o.spec.Deletes = append(o.spec.Deletes, deploy.Item{Op: deploy.Delete, Kind: gitdiff.Deleted, Rel: e.Rel, Remote: e.Path})
+				run.spec.Deletes = append(run.spec.Deletes, deploy.Item{Op: deploy.Delete, Kind: gitdiff.Deleted, Rel: e.Rel, Remote: e.Path})
 			}
 		}
 	}
@@ -258,16 +256,16 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, pro
 	if err != nil && raw == nil {
 		return err
 	}
-	r.current, o.spec.PrevMarker, o.spec.Snapshot = cur, raw, r.m.ID
+	r.current, run.spec.PrevMarker, run.spec.Snapshot = cur, raw, r.m.ID
 	if mk, err := meta.ParseMarker(r.m.Marker); err == nil {
-		o.spec.Commit = mk.Commit
+		run.spec.Commit = mk.Commit
 	}
-	o.spec.Marker = r.marker
-	r.o = o
-	if dry || len(o.spec.Uploads)+len(o.spec.Deletes) == 0 {
+	run.spec.Marker = r.marker
+	r.o = run
+	if dry || len(run.spec.Uploads)+len(run.spec.Deletes) == 0 {
 		return nil
 	}
-	return o.inspect(ctx, func(done, total int) {
+	return run.inspect(ctx, func(done, total int) {
 		progress(fmt.Sprintf("Backing up and checking server files  %d of %d", done, total))
 	})
 }
@@ -280,7 +278,7 @@ func (r *restoreRun) hasMarker() bool {
 // restore puts back the snapshot's marker (or removes the current one).
 func (r *restoreRun) marker(in deploy.MarkerInput) ([]byte, bool) {
 	prev := r.o.spec.PrevMarker
-	full := len(r.paths) == 0 && r.m.Full() && len(restoreFlags.excludes) == 0 && len(in.Uploads) == len(in.Planned)
+	full := len(r.paths) == 0 && r.m.Full() && len(r.opts.excludes) == 0 && len(in.Uploads) == len(in.Planned)
 	if !full || sameJSON(prev, r.m.Marker) {
 		return nil, false
 	}
@@ -298,7 +296,7 @@ func (r *restoreRun) marker(in deploy.MarkerInput) ([]byte, bool) {
 }
 
 func (r *restoreRun) markerNote() string {
-	if len(r.paths) > 0 || !r.m.Full() || len(restoreFlags.excludes) > 0 {
+	if len(r.paths) > 0 || !r.m.Full() || len(r.opts.excludes) > 0 {
 		return "partial restore: the deploy marker stays as it is"
 	}
 	if sameJSON(r.o.spec.PrevMarker, r.m.Marker) {
@@ -315,7 +313,7 @@ func (r *restoreRun) markerNote() string {
 
 func (r *restoreRun) report() *runReport {
 	t := r.sess.target
-	rep := newRunReport("restore", nil)
+	rep := r.sess.cli.newRunReport("restore", nil)
 	rep.jsonPlan = jsonPlan{Schema: jsonSchema, Command: "restore", Target: targetJSON(t), Uploads: []jsonFile{}, Deletes: []jsonFile{}, Skipped: []jsonSkip{}, Includes: []jsonFile{}}
 	rep.Snapshot = r.m.ID
 	return rep
@@ -327,13 +325,13 @@ func (r *restoreRun) run(saved *savedPlan) error {
 	t := r.sess.target
 	rep := r.report()
 	meta := projectMeta(r.sess)
-	dry := restoreFlags.dryRun
+	dry := r.opts.dryRun
 	if dry {
 		meta += " " + term.T.Glyphs.Sep + " dry run"
 	}
-	scr := newScreen("restore", meta)
+	scr := r.sess.cli.newScreen("restore", meta)
 	defer scr.stop()
-	client, conn, err := scr.connect(ctx, t, restoreFlags.trustHost)
+	client, conn, err := scr.connect(ctx, t, r.opts.trustHost)
 	if err != nil {
 		return rep.fail(failure(err))
 	}
@@ -359,7 +357,7 @@ func (r *restoreRun) run(saved *savedPlan) error {
 		rep.Identical = append(rep.Identical, it.Rel)
 	}
 	// Deletes exist only with --delete, which arms them (ADR 017).
-	f := &flow{scr: scr, o: o, rep: rep, verb: "Restore", prep: "on", armed: restoreFlags.delete, yes: restoreFlags.yes && !t.IsLive(),
+	f := &flow{scr: scr, o: o, rep: rep, verb: "Restore", prep: "on", armed: r.opts.delete, yes: r.opts.yes && !t.IsLive(),
 		plan: view.Plan{Title: "Restore", Meta: []string{"snapshot " + r.m.ID}}}
 	if n := r.markerNote(); n != "" {
 		f.plan.Notes = append(f.plan.Notes, view.Muted(n))
@@ -383,9 +381,9 @@ func (r *restoreRun) run(saved *savedPlan) error {
 		rep.Result = "dry-run"
 		return rep.done(nil)
 	}
-	if restoreFlags.plan {
-		err := savePlanFor(f, "restore", nil)
-		return err
+	if r.opts.plan {
+		f.planOpts = &planOptions{Paths: r.args, Excludes: r.opts.excludes, Fast: r.opts.fast}
+		return savePlanFor(f, "restore", nil)
 	}
 	a, err := f.confirm("restore")
 	if err != nil {

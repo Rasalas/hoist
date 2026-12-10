@@ -34,6 +34,7 @@ type flow struct {
 	extra    int                               // changes that are not files (folders, the marker)
 	done     string                            // what a run of only such changes did, for the result card
 	ask      func(n, d int, size int64) string // overrides the question
+	planOpts *planOptions                      // what --plan records besides the files (restore)
 }
 
 // maxCountSize keeps line counting away from large files.
@@ -179,12 +180,12 @@ func (f *flow) request(ups, dels []deploy.Item, clean bool) deploy.Request {
 
 // confirm shows the plan and asks. It returns the approval to run.
 func (f *flow) confirm(command string) (deploy.Approval, error) {
-	t := f.o.sess.target
+	c, t := f.scr.c, f.o.sess.target
 	f.prepare()
 	f.scr.print(view.PlanCard(term.T, f.card(), term.Width))
 	leftovers := len(f.o.prep.Leftovers())
 	f.rep.Leftovers = append(f.rep.Leftovers, f.o.prep.Leftovers()...)
-	if ui.interactive && !f.yes && jsonW == nil {
+	if c.ui.interactive && !f.yes && c.jsonW == nil {
 		res, err := tui.RunReview(tui.ReviewInput{Theme: term.T, Verb: f.verb, Target: t.Name, Env: envLabel(t), Plan: f.card(),
 			Armed: f.armed, Force: f.force, Leftovers: leftovers, Clean: f.clean, Ask: f.question, Extra: f.extra,
 			Diff: func(del bool, i int) string {
@@ -215,8 +216,8 @@ func (f *flow) confirm(command string) (deploy.Approval, error) {
 	switch {
 	case f.yes:
 		req.Confirm = deploy.ConfirmYes
-	case ui.stdinTTY && jsonW == nil:
-		ok, err := promptYesNo(f.question(len(ups), len(dels), 0), false)
+	case c.ui.stdinTTY && c.jsonW == nil:
+		ok, err := c.rt.YesNo(f.question(len(ups), len(dels), 0), false)
 		if err != nil {
 			return deploy.Approval{}, err
 		}
@@ -262,8 +263,8 @@ func (f *flow) gateErr(err error) error {
 }
 
 // confirmable refuses before connecting when nobody can confirm the run.
-func confirmable(command string, live, yes, plan bool) error {
-	if plan || ui.interactive || ui.stdinTTY {
+func (c *cli) confirmable(command string, live, yes, plan bool) error {
+	if plan || c.ui.interactive || c.ui.stdinTTY {
 		return nil
 	}
 	kind := deploy.ConfirmNone

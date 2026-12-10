@@ -16,19 +16,20 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var planFlags struct {
+// rangeFlags select what a plan compares: --since, --since-date, -u, --all.
+type rangeFlags struct {
 	since       string
 	sinceDate   string
 	uncommitted bool
 	all         bool
 }
 
-func addPlanFlags(c *cobra.Command) {
+func addPlanFlags(c *cobra.Command, rf *rangeFlags) {
 	f := c.Flags()
-	f.StringVar(&planFlags.since, "since", "", "git ref to compare HEAD with, or \"remote\" for the commit in the server's deploy marker")
-	f.StringVar(&planFlags.sinceDate, "since-date", "", "compare with the last commit on this branch before DATE (e.g. 2026-11-01 or \"2 weeks ago\")")
-	f.BoolVarP(&planFlags.uncommitted, "uncommitted", "u", false, "include staged, unstaged and untracked files")
-	f.BoolVar(&planFlags.all, "all", false, "every deployable file below the local root, not just changes")
+	f.StringVar(&rf.since, "since", "", "git ref to compare HEAD with, or \"remote\" for the commit in the server's deploy marker")
+	f.StringVar(&rf.sinceDate, "since-date", "", "compare with the last commit on this branch before DATE (e.g. 2026-11-01 or \"2 weeks ago\")")
+	f.BoolVarP(&rf.uncommitted, "uncommitted", "u", false, "include staged, unstaged and untracked files")
+	f.BoolVar(&rf.all, "all", false, "every deployable file below the local root, not just changes")
 }
 
 // Base modes, as shown to the user and in JSON.
@@ -43,13 +44,16 @@ const (
 
 // planned is a plan plus the context needed to describe, check and run it.
 type planned struct {
-	sess   *session
-	mapper *deploy.Mapper
-	repo   *gitdiff.Repo // nil outside a git repository (explicit paths only)
-	plan   deploy.Plan
-	paths  []string
-	mode   string
-	rng    *gitdiff.Range // nil for explicit paths and --all
+	rf rangeFlags
+	// withIncludes and fast are push's --with-includes and --fast.
+	withIncludes, fast bool
+	sess               *session
+	mapper             *deploy.Mapper
+	repo               *gitdiff.Repo // nil outside a git repository (explicit paths only)
+	plan               deploy.Plan
+	paths              []string
+	mode               string
+	rng                *gitdiff.Range // nil for explicit paths and --all
 
 	marker     *meta.Marker
 	markerRaw  []byte
@@ -64,14 +68,14 @@ type planned struct {
 	includeChanges int
 }
 
-func newPlanned(paths []string) (*planned, error) {
-	if planFlags.since != "" && planFlags.sinceDate != "" {
+func (c *cli) newPlanned(rf rangeFlags, paths []string) (*planned, error) {
+	if rf.since != "" && rf.sinceDate != "" {
 		return nil, usagef("use either --since or --since-date")
 	}
-	if planFlags.all && (planFlags.since != "" || planFlags.sinceDate != "" || planFlags.uncommitted || len(paths) > 0) {
+	if rf.all && (rf.since != "" || rf.sinceDate != "" || rf.uncommitted || len(paths) > 0) {
 		return nil, usagef("--all uploads everything below the local root; it does not combine with --since, --since-date, -u or paths")
 	}
-	s, err := loadSession()
+	s, err := c.loadSession()
 	if err != nil {
 		return nil, err
 	}
@@ -79,24 +83,33 @@ func newPlanned(paths []string) (*planned, error) {
 	if err != nil {
 		return nil, usageErr(err)
 	}
-	pl := &planned{sess: s, mapper: m, paths: paths}
+	pl := &planned{rf: rf, sess: s, mapper: m, paths: paths}
 	if repo, err := gitdiff.Open(s.project.Root); err == nil {
 		pl.repo = repo
 	}
 	return pl, nil
 }
 
+// localPaths are the path arguments resolved against the working directory.
+func (pl *planned) localPaths() []string {
+	var out []string
+	for _, p := range pl.paths {
+		out = append(out, pl.sess.cli.absPath(p))
+	}
+	return out
+}
+
 // pathsOnly is true when explicit paths are uploaded as they are.
 func (pl *planned) pathsOnly() bool {
-	return len(pl.paths) > 0 && planFlags.since == "" && planFlags.sinceDate == "" && !planFlags.uncommitted
+	return len(pl.paths) > 0 && pl.rf.since == "" && pl.rf.sinceDate == "" && !pl.rf.uncommitted
 }
 
 // wantsMarker reports whether the base depends on the server's marker.
 func (pl *planned) wantsMarker() bool {
-	if planFlags.since == "remote" {
+	if pl.rf.since == "remote" {
 		return true
 	}
-	return planFlags.since == "" && planFlags.sinceDate == "" && !pl.pathsOnly() && !planFlags.all
+	return pl.rf.since == "" && pl.rf.sinceDate == "" && !pl.pathsOnly() && !pl.rf.all
 }
 
 // readMarker fetches .hoist/deployed.json from the server.
@@ -113,7 +126,7 @@ func (pl *planned) readMarker(ctx context.Context, c remote.Client) error {
 func (pl *planned) build() error {
 	m := pl.mapper
 	switch {
-	case planFlags.all:
+	case pl.rf.all:
 		p, err := m.All()
 		if err != nil {
 			return usageErr(err)
@@ -122,7 +135,7 @@ func (pl *planned) build() error {
 		pl.countDirty()
 		return nil
 	case pl.pathsOnly():
-		p, err := m.FromPaths(pl.paths)
+		p, err := m.FromPaths(pl.localPaths())
 		if err != nil {
 			return usageErr(err)
 		}
@@ -139,7 +152,7 @@ func (pl *planned) build() error {
 		err error
 	)
 	switch {
-	case planFlags.since == "remote":
+	case pl.rf.since == "remote":
 		if !pl.markerRead {
 			return usagef("--since remote needs to read the server's deploy marker; it does not work offline")
 		}
@@ -148,13 +161,13 @@ func (pl *planned) build() error {
 		}
 		rng, err = pl.markerRange()
 		pl.mode = modeMarker
-	case planFlags.since != "":
-		rng, err = repo.Resolve(planFlags.since)
+	case pl.rf.since != "":
+		rng, err = repo.Resolve(pl.rf.since)
 		pl.mode = modeRef
-	case planFlags.sinceDate != "":
+	case pl.rf.sinceDate != "":
 		var sha string
-		if sha, err = repo.CommitBefore(planFlags.sinceDate); err == nil {
-			rng, err = repo.ResolveExact(sha, "before "+planFlags.sinceDate)
+		if sha, err = repo.CommitBefore(pl.rf.sinceDate); err == nil {
+			rng, err = repo.ResolveExact(sha, "before "+pl.rf.sinceDate)
 		}
 		pl.mode = modeDate
 	case pl.marker != nil:
@@ -167,14 +180,14 @@ func (pl *planned) build() error {
 	if err != nil {
 		return usageErr(err)
 	}
-	changes, err := repo.Changes(rng, planFlags.uncommitted)
+	changes, err := repo.Changes(rng, pl.rf.uncommitted)
 	if err != nil {
 		return usageErr(err)
 	}
 	pl.rng = &rng
 	pl.plan = m.FromChanges(repo.Root, changes)
 	if len(pl.paths) > 0 {
-		if pl.plan, err = m.Restrict(pl.plan, pl.paths); err != nil {
+		if pl.plan, err = m.Restrict(pl.plan, pl.localPaths()); err != nil {
 			return usageErr(err)
 		}
 	}
@@ -194,7 +207,7 @@ func (pl *planned) checkIncludes(ctx context.Context, c remote.Client, upload, f
 	if pl.rng == nil || len(pl.sess.target.Include) == 0 {
 		return nil
 	}
-	files, err := pl.mapper.Includes(pl.paths)
+	files, err := pl.mapper.Includes(pl.localPaths())
 	if err != nil {
 		return err
 	}
@@ -263,7 +276,7 @@ func (pl *planned) countDirty() {
 		case inPlan[abs]:
 			pl.dirtyPlanned++
 		case err != nil || strings.HasPrefix(rel, ".."), m.Excluded(abs, false):
-		case !planFlags.uncommitted && pl.mode != modeAll && pl.mode != modePaths:
+		case !pl.rf.uncommitted && pl.mode != modeAll && pl.mode != modePaths:
 			pl.dirty = append(pl.dirty, d)
 		}
 	}
@@ -350,7 +363,7 @@ func (pl *planned) newMarker(backupID string) ([]byte, bool) {
 	if head == "" {
 		return nil, false
 	}
-	dirty := planFlags.uncommitted || pl.dirtyPlanned > 0
+	dirty := pl.rf.uncommitted || pl.dirtyPlanned > 0
 	m := &meta.Marker{
 		Schema: meta.MarkerSchema, Commit: head, Branch: pl.repo.Branch(), DeployedAt: time.Now().UTC().Truncate(time.Second),
 		User: localUser(), HoistVersion: Version, Target: pl.sess.target.Name, Uncommitted: dirty, Backup: backupID,

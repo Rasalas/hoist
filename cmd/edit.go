@@ -21,7 +21,6 @@ import (
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
 	"github.com/rasalas/hoist/internal/ui/format"
-	"github.com/rasalas/hoist/internal/ui/prompt"
 	"github.com/rasalas/hoist/internal/ui/tui"
 	"github.com/rasalas/hoist/internal/ui/view"
 	"github.com/spf13/cobra"
@@ -29,17 +28,19 @@ import (
 
 const defaultMaxEditSize = "5MiB"
 
-var editFlags struct {
+type editOptions struct {
 	maxSize     string
 	yes         bool
 	confirmHost string
 	trustHost   bool
 }
 
-var editCmd = &cobra.Command{
-	Use:   "edit <remote-path>",
-	Short: "Edit one server file in your editor and upload it with a backup",
-	Long: `Download one file from the target, open it in your editor and, once you
+func newEditCmd(c *cli) *cobra.Command {
+	o := &editOptions{}
+	cmd := &cobra.Command{
+		Use:   "edit <remote-path>",
+		Short: "Edit one server file in your editor and upload it with a backup",
+		Long: `Download one file from the target, open it in your editor and, once you
 close the editor, show the changes and upload them. The path is relative to
 the remote root unless it starts with a slash.
 
@@ -57,30 +58,22 @@ the editor again, esc cancels); staging and dev targets accept --yes. hoist
 edit needs a terminal and has no --json or --plan mode. Without a path it
 opens the remote file picker. Directories, binary files, files above --max-size, files
 below .hoist/ and files that do not exist yet are refused.`,
-	Example: `  hoist edit .htaccess
+		Example: `  hoist edit .htaccess
   hoist edit
   hoist edit wp-config.php
   hoist edit /etc/php/conf.d/custom.ini
   VISUAL="nano" hoist edit -t staging robots.txt --yes`,
-	Args: cobra.MaximumNArgs(1),
-	RunE: runEdit,
-}
-
-func init() {
-	f := editCmd.Flags()
-	f.StringVar(&editFlags.maxSize, "max-size", defaultMaxEditSize, "refuse files larger than this (e.g. 512K, 5MiB)")
-	f.BoolVarP(&editFlags.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
-	f.StringVar(&editFlags.confirmHost, "confirm-host", "", "removed; confirm in the action row")
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error { return c.runEdit(cmd, args, o) },
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.maxSize, "max-size", defaultMaxEditSize, "refuse files larger than this (e.g. 512K, 5MiB)")
+	f.BoolVarP(&o.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
+	f.StringVar(&o.confirmHost, "confirm-host", "", "removed; confirm in the action row")
 	_ = f.MarkHidden("confirm-host")
-	f.BoolVar(&editFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
-	rootCmd.AddCommand(editCmd)
+	f.BoolVar(&o.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
+	return cmd
 }
-
-// Swapped in tests.
-var (
-	promptLine  = prompt.Line
-	promptYesNo = prompt.YesNo
-)
 
 var (
 	errEditDrift = errors.New("the server file changed since you started editing")
@@ -101,27 +94,27 @@ type editSession struct {
 	keep   bool   // leave the temp folder behind (drift)
 }
 
-func runEdit(cmd *cobra.Command, args []string) error {
-	if editFlags.confirmHost != "" {
+func (c *cli) runEdit(cmd *cobra.Command, args []string, o *editOptions) error {
+	if o.confirmHost != "" {
 		return usagef("--confirm-host was removed: hoist no longer asks for the host name; confirm in the action row (staging and dev also accept --yes)")
 	}
-	if !ui.stdinTTY || !isTerminal(os.Stdout.Fd()) {
+	if !c.ui.stdinTTY || !c.rt.StdoutTTY {
 		return usagef("hoist edit needs a terminal for the editor; there is no --json or CI mode")
 	}
-	limit, err := format.ParseSize(editFlags.maxSize)
+	limit, err := format.ParseSize(o.maxSize)
 	if err != nil {
 		return usagef("--max-size: %v", err)
 	}
-	s, err := loadSession()
+	s, err := c.loadSession()
 	if err != nil {
 		return err
 	}
 	t := s.target
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	scr := newScreen("edit", projectMeta(s))
+	scr := c.newScreen("edit", projectMeta(s))
 	defer scr.stop()
-	client, conn, err := scr.connect(ctx, t, editFlags.trustHost)
+	client, conn, err := scr.connect(ctx, t, o.trustHost)
 	if err != nil {
 		return failure(err)
 	}
@@ -144,7 +137,7 @@ func runEdit(cmd *cobra.Command, args []string) error {
 	if err := e.runEditor(ctx); err != nil {
 		return err
 	}
-	_, err = e.review(ctx, scr, editFlags.yes && !t.IsLive())
+	_, err = e.review(ctx, scr, o.yes && !t.IsLive())
 	return err
 }
 
@@ -293,13 +286,9 @@ func (e *editSession) offerWorkingTree() {
 	if e.local == "" {
 		return
 	}
-	shown := e.local
-	if wd, err := os.Getwd(); err == nil {
-		if r, err := filepath.Rel(wd, e.local); err == nil && !strings.HasPrefix(r, "..") {
-			shown = r
-		}
-	}
-	ok, err := promptYesNo("Also write the new content to "+shown+" in the working tree?", false)
+	c := e.sess.cli
+	shown := c.relPath(e.local)
+	ok, err := c.rt.YesNo("Also write the new content to "+shown+" in the working tree?", false)
 	if err != nil || !ok {
 		return
 	}
@@ -319,14 +308,14 @@ func (e *editSession) offerWorkingTree() {
 }
 
 // askLine prompts on the terminal and gives up when ctx ends.
-func askLine(ctx context.Context, q string) (string, error) {
+func (c *cli) askLine(ctx context.Context, q string) (string, error) {
 	type answer struct {
 		s   string
 		err error
 	}
 	ch := make(chan answer, 1)
 	go func() {
-		s, err := promptLine(q)
+		s, err := c.rt.Line(q)
 		ch <- answer{s, err}
 	}()
 	select {
@@ -362,8 +351,8 @@ func (e *editSession) review(ctx context.Context, scr *screen, preconfirmed bool
 		if preconfirmed {
 			break
 		}
-		if !ui.interactive {
-			a, err := askLine(ctx, "[u]pload, [e]dit again or [q]uit? ")
+		if !e.sess.cli.ui.interactive {
+			a, err := e.sess.cli.askLine(ctx, "[u]pload, [e]dit again or [q]uit? ")
 			if err != nil {
 				return "", tui.ErrCancelled
 			}
@@ -415,7 +404,7 @@ func (e *editSession) review(ctx context.Context, scr *screen, preconfirmed bool
 	if err != nil {
 		return "", usageErr(err)
 	}
-	f := &flow{scr: scr, o: o, rep: newRunReport("edit", nil), verb: "Upload", prep: "to"}
+	f := &flow{scr: scr, o: o, rep: scr.c.newRunReport("edit", nil), verb: "Upload", prep: "to"}
 	if err := f.execute(ctx, a); err != nil {
 		return "", err
 	}
@@ -424,7 +413,8 @@ func (e *editSession) review(ctx context.Context, scr *screen, preconfirmed bool
 }
 
 // browseEdit runs hoist edit from hoist browse, with the TUI suspended.
-func browseEdit(s *session, c remote.Client) func(string) (string, error) {
+func browseEdit(s *session, client remote.Client) func(string) (string, error) {
+	c := s.cli
 	return func(p string) (string, error) {
 		limit, _ := format.ParseSize(defaultMaxEditSize)
 		ctx := context.Background()
@@ -433,13 +423,13 @@ func browseEdit(s *session, c remote.Client) func(string) (string, error) {
 			if errors.As(err, &ee) && ee.err != nil {
 				term.Fail(ee.err.Error())
 			}
-			_, _ = promptLine("Press enter to return to hoist browse. ")
+			_, _ = c.rt.Line("Press enter to return to hoist browse. ")
 			if ee != nil && ee.err == nil {
 				return "", fmt.Errorf("%s: nothing uploaded (exit %d)", p, ee.code)
 			}
 			return "", err
 		}
-		e, err := openEdit(ctx, s, c, p, limit)
+		e, err := openEdit(ctx, s, client, p, limit)
 		if err != nil {
 			return pause(err)
 		}
@@ -452,7 +442,7 @@ func browseEdit(s *session, c remote.Client) func(string) (string, error) {
 		} else if bytes.Equal(content, e.orig) {
 			return "No changes to " + path.Base(p), nil
 		}
-		note, err := e.review(ctx, &screen{anim: ui.interactive}, false)
+		note, err := e.review(ctx, &screen{c: c, anim: c.ui.interactive}, false)
 		if err != nil {
 			return pause(err)
 		}

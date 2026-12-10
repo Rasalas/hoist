@@ -26,9 +26,6 @@ import (
 // planTTL is how long a saved plan can be applied.
 const planTTL = 24 * time.Hour
 
-// now is swapped in tests.
-var now = time.Now
-
 // savedPlan is what --plan stores and --apply runs: the selection, the local
 // content and the server state it was checked against (ADR 019).
 type savedPlan struct {
@@ -106,14 +103,14 @@ func newSavedPlan(command string, f *flow) (*savedPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := now().UTC().Truncate(time.Second)
+	t := f.scr.c.rt.Now().UTC().Truncate(time.Second)
 	return &savedPlan{Schema: 1, ID: hex.EncodeToString(id), Command: command, CreatedAt: t, ExpiresAt: t.Add(planTTL),
 		Target: planTargetOf(o.sess.target), Armed: f.armed, Marker: snap.Marker, RollsBack: o.spec.RollsBack, Snapshot: o.spec.Snapshot,
 		Uploads: snap.Uploads, Deletes: snap.Deletes, Identical: snap.Identical}, nil
 }
 
 // save writes the plan owner-only below .hoist/plans and prunes expired ones.
-func (sp *savedPlan) save(root string) error {
+func (sp *savedPlan) save(root string, now time.Time) error {
 	dir := plansDir(root)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -123,7 +120,7 @@ func (sp *savedPlan) save(root string) error {
 	if _, err := os.Stat(ignore); errors.Is(err, fs.ErrNotExist) {
 		_ = os.WriteFile(ignore, []byte("*\n"), 0o600)
 	}
-	prunePlans(dir)
+	prunePlans(dir, now)
 	b, err := json.MarshalIndent(sp, "", "  ")
 	if err != nil {
 		return err
@@ -132,7 +129,7 @@ func (sp *savedPlan) save(root string) error {
 	return os.WriteFile(sp.path, append(b, '\n'), 0o600)
 }
 
-func prunePlans(dir string) {
+func prunePlans(dir string, now time.Time) {
 	es, _ := os.ReadDir(dir)
 	for _, e := range es {
 		if !strings.HasSuffix(e.Name(), ".json") {
@@ -140,7 +137,7 @@ func prunePlans(dir string) {
 		}
 		p := filepath.Join(dir, e.Name())
 		var sp savedPlan
-		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &sp) == nil && now().After(sp.ExpiresAt) {
+		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &sp) == nil && now.After(sp.ExpiresAt) {
 			_ = os.Remove(p)
 		}
 	}
@@ -149,7 +146,7 @@ func prunePlans(dir string) {
 var planIDPattern = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
 // loadPlan reads a plan for command; unknown, expired and foreign plans are usage errors.
-func loadPlan(root, id, command string) (*savedPlan, error) {
+func (c *cli) loadPlan(root, id, command string) (*savedPlan, error) {
 	if !planIDPattern.MatchString(id) {
 		return nil, usagef("%q is not a plan id (8 hex digits, printed by --plan)", id)
 	}
@@ -167,7 +164,7 @@ func loadPlan(root, id, command string) (*savedPlan, error) {
 	}
 	sp.path = p
 	switch {
-	case now().After(sp.ExpiresAt):
+	case c.rt.Now().After(sp.ExpiresAt):
 		_ = os.Remove(p)
 		return nil, usagef("plan %s expired at %s; run --plan again", id, sp.ExpiresAt.Local().Format("2006-01-02 15:04"))
 	case sp.Command != command:
@@ -239,11 +236,11 @@ func savePlanFor(f *flow, command string, pl *planned) error {
 	if err != nil {
 		return f.rep.done(failure(err))
 	}
-	if command == "restore" {
-		sp.Options.Paths, sp.Options.Excludes, sp.Options.Fast = restoreArgs, restoreFlags.excludes, restoreFlags.fast
+	if f.planOpts != nil {
+		sp.Options = *f.planOpts
 	}
 	if pl != nil {
-		sp.Options = currentOptions(pl.paths)
+		sp.Options = currentOptions(pl)
 		sp.Base, sp.Head = pl.baseCommit(), pl.head()
 		if pl.rng == nil && pl.mode != modeAll {
 			sp.Head = ""
@@ -258,7 +255,7 @@ func savePlanFor(f *flow, command string, pl *planned) error {
 
 // storePlan saves sp and prints how to apply it.
 func storePlan(f *flow, command string, sp *savedPlan) error {
-	if err := sp.save(f.o.sess.project.Root); err != nil {
+	if err := sp.save(f.o.sess.project.Root, f.scr.c.rt.Now()); err != nil {
 		return f.rep.done(failure(fmt.Errorf("save the plan: %w", err)))
 	}
 	f.o.discard()
@@ -276,15 +273,15 @@ func storePlan(f *flow, command string, sp *savedPlan) error {
 
 // targetFlag repeats -t when the plan is not for the default target.
 func targetFlag(s *session) string {
-	if flags.target != "" {
+	if s.cli.flags.target != "" {
 		return " -t " + s.target.Name
 	}
 	return ""
 }
 
-func currentOptions(paths []string) planOptions {
-	return planOptions{Paths: paths, Since: planFlags.since, SinceDate: planFlags.sinceDate, Uncommitted: planFlags.uncommitted, All: planFlags.all,
-		WithIncludes: pushFlags.withIncludes, Fast: pushFlags.fast}
+func currentOptions(pl *planned) planOptions {
+	return planOptions{Paths: pl.paths, Since: pl.rf.since, SinceDate: pl.rf.sinceDate, Uncommitted: pl.rf.uncommitted, All: pl.rf.all,
+		WithIncludes: pl.withIncludes, Fast: pl.fast}
 }
 
 // applyConflicts rejects flags that would change a saved plan.
@@ -309,33 +306,33 @@ func applyConflicts(cmd *cobra.Command, args []string, allowed ...string) error 
 }
 
 // applyPush runs a plan saved by hoist push --plan.
-func applyPush(cmd *cobra.Command, args []string) error {
-	p, err := loadProject()
+func (c *cli) applyPush(cmd *cobra.Command, args []string, po *pushOptions) error {
+	p, err := c.loadProject()
 	if err != nil {
 		return err
 	}
 	if err := applyConflicts(cmd, args); err != nil {
 		return err
 	}
-	sp, err := loadPlan(p.Root, pushFlags.apply, "push")
+	sp, err := c.loadPlan(p.Root, po.apply, "push")
 	if err != nil {
 		return err
 	}
 	o := sp.Options
-	planFlags.since, planFlags.sinceDate, planFlags.uncommitted, planFlags.all = o.Since, o.SinceDate, o.Uncommitted, o.All
-	pushFlags.withIncludes, pushFlags.fast, pushFlags.force, pushFlags.clean, pushFlags.delete = o.WithIncludes, o.Fast, o.Force, o.Clean, sp.Armed
-	if flags.target == "" {
-		flags.target = sp.Target.Name
+	po.force, po.clean, po.delete = o.Force, o.Clean, sp.Armed
+	if c.flags.target == "" {
+		c.flags.target = sp.Target.Name
 	}
-	pl, err := newPlanned(o.Paths)
+	pl, err := c.newPlanned(rangeFlags{since: o.Since, sinceDate: o.SinceDate, uncommitted: o.Uncommitted, all: o.All}, o.Paths)
 	if err != nil {
 		return err
 	}
+	pl.withIncludes, pl.fast = o.WithIncludes, o.Fast
 	if err := sp.checkTarget(pl.sess.target); err != nil {
 		return err
 	}
 	if head := pl.head(); sp.Head != "" && head != sp.Head {
 		return sp.stale("HEAD moved from %s to %s", gitdiff.Short(sp.Head), gitdiff.Short(head))
 	}
-	return pushRun(pl, sp)
+	return c.pushRun(pl, po, sp)
 }

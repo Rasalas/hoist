@@ -18,7 +18,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var initFlags struct {
+type initOptions struct {
 	fromVSCode bool
 	force      bool
 	name       string
@@ -31,10 +31,12 @@ var initFlags struct {
 	password   string
 }
 
-var initCmd = &cobra.Command{
-	Use:   "init",
-	Short: "Create .hoist/config.toml in the current directory",
-	Long: `Create .hoist/config.toml in the current directory and add
+func newInitCmd(c *cli) *cobra.Command {
+	o := &initOptions{}
+	cmd := &cobra.Command{
+		Use:   "init",
+		Short: "Create .hoist/config.toml in the current directory",
+		Long: `Create .hoist/config.toml in the current directory and add
 .hoist/config.local.toml, .hoist/backups/, .hoist/snapshots/ and .hoist/plans/
 to .gitignore.
 
@@ -46,41 +48,36 @@ n creates a missing folder, backed up so hoist rollback removes it again.
 With --from-vscode, convert .vscode/sftp.json. Plaintext passwords are not
 copied: the target gets password = "keychain:hoist/<user>@<host>" and, when run
 in a terminal on macOS, hoist offers to move the password into the Keychain.`,
-	Example: `  hoist init --from-vscode
+		Example: `  hoist init --from-vscode
   hoist init --protocol sftp --host example.com --user deploy --remote-root /var/www/html
   hoist init --name staging --env staging --protocol ftps --host stage.example.com --user web`,
-	Args: cobra.NoArgs,
-	RunE: runInit,
-}
-
-func init() {
-	f := initCmd.Flags()
-	f.BoolVar(&initFlags.fromVSCode, "from-vscode", false, "convert .vscode/sftp.json")
-	f.BoolVar(&initFlags.force, "force", false, "overwrite an existing .hoist/config.toml")
-	f.StringVar(&initFlags.name, "name", "production", "target name")
-	f.StringVar(&initFlags.env, "env", "", "live (default), staging or dev")
-	f.StringVar(&initFlags.protocol, "protocol", "sftp", "ftp, ftps, ftps-implicit or sftp")
-	f.StringVar(&initFlags.host, "host", "", "server host name")
-	f.IntVar(&initFlags.port, "port", 0, "port (default: 22 for sftp, 21 for ftp/ftps)")
-	f.StringVar(&initFlags.user, "user", "", "login name")
-	f.StringVar(&initFlags.remoteRoot, "remote-root", "", "remote directory that matches the project root")
-	f.StringVar(&initFlags.password, "password-ref", "", "password reference: keychain:<service>/<account>, pass://..., env:VAR")
-	rootCmd.AddCommand(initCmd)
-}
-
-func runInit(cmd *cobra.Command, args []string) error {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return err
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error { return c.runInit(cmd, args, o) },
 	}
+	f := cmd.Flags()
+	f.BoolVar(&o.fromVSCode, "from-vscode", false, "convert .vscode/sftp.json")
+	f.BoolVar(&o.force, "force", false, "overwrite an existing .hoist/config.toml")
+	f.StringVar(&o.name, "name", "production", "target name")
+	f.StringVar(&o.env, "env", "", "live (default), staging or dev")
+	f.StringVar(&o.protocol, "protocol", "sftp", "ftp, ftps, ftps-implicit or sftp")
+	f.StringVar(&o.host, "host", "", "server host name")
+	f.IntVar(&o.port, "port", 0, "port (default: 22 for sftp, 21 for ftp/ftps)")
+	f.StringVar(&o.user, "user", "", "login name")
+	f.StringVar(&o.remoteRoot, "remote-root", "", "remote directory that matches the project root")
+	f.StringVar(&o.password, "password-ref", "", "password reference: keychain:<service>/<account>, pass://..., env:VAR")
+	return cmd
+}
+
+func (c *cli) runInit(cmd *cobra.Command, args []string, o *initOptions) error {
+	cwd := c.rt.Dir
 	dest := filepath.Join(cwd, config.FileName)
-	if _, err := os.Stat(dest); err == nil && !initFlags.force {
+	if _, err := os.Stat(dest); err == nil && !o.force {
 		return usagef("%s already exists (use --force to overwrite)", config.FileName)
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
-	if err := initConfig(cwd, dest); err != nil {
+	if err := c.initConfig(cwd, dest, o); err != nil {
 		return err
 	}
 	if err := ensureGitignore(cwd); err != nil {
@@ -89,14 +86,14 @@ func runInit(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func initConfig(cwd, dest string) error {
-	if initFlags.fromVSCode {
-		return initFromVSCode(cwd, dest)
+func (c *cli) initConfig(cwd, dest string, o *initOptions) error {
+	if o.fromVSCode {
+		return c.initFromVSCode(cwd, dest)
 	}
-	if ui.interactive && (initFlags.host == "" || initFlags.user == "" || initFlags.remoteRoot == "") {
-		return initInteractive(cwd, dest)
+	if c.ui.interactive && (o.host == "" || o.user == "" || o.remoteRoot == "") {
+		return c.initInteractive(cwd, dest, o)
 	}
-	if initFlags.host == "" || initFlags.user == "" {
+	if o.host == "" || o.user == "" {
 		if err := os.WriteFile(dest, []byte(initTemplate), 0o644); err != nil {
 			return err
 		}
@@ -104,9 +101,9 @@ func initConfig(cwd, dest string) error {
 		return nil
 	}
 	t := &config.Target{
-		Name: initFlags.name, Env: initFlags.env, Protocol: strings.ToLower(initFlags.protocol),
-		Host: initFlags.host, Port: initFlags.port, User: initFlags.user,
-		RemoteRoot: initFlags.remoteRoot, Password: initFlags.password,
+		Name: o.name, Env: o.env, Protocol: strings.ToLower(o.protocol),
+		Host: o.host, Port: o.port, User: o.user,
+		RemoteRoot: o.remoteRoot, Password: o.password,
 	}
 	if t.Password == "" {
 		t.Password = config.DefaultKeychainRef(t)
@@ -118,11 +115,11 @@ func initConfig(cwd, dest string) error {
 }
 
 // ask asks one question with a default.
-func ask(q, def string) (string, error) {
+func (c *cli) ask(q, def string) (string, error) {
 	if def != "" {
 		q += " [" + def + "]"
 	}
-	a, err := promptLine("  " + q + ": ")
+	a, err := c.rt.Line("  " + q + ": ")
 	if err != nil {
 		return "", err
 	}
@@ -133,10 +130,10 @@ func ask(q, def string) (string, error) {
 }
 
 // initInteractive asks for the connection, connects and picks remote_root.
-func initInteractive(cwd, dest string) error {
-	scr := newScreen("init", filepath.Base(cwd))
-	t := &config.Target{Name: initFlags.name, Env: initFlags.env, Protocol: strings.ToLower(initFlags.protocol),
-		Host: initFlags.host, Port: initFlags.port, User: initFlags.user, Password: initFlags.password}
+func (c *cli) initInteractive(cwd, dest string, o *initOptions) error {
+	scr := c.newScreen("init", filepath.Base(cwd))
+	t := &config.Target{Name: o.name, Env: o.env, Protocol: strings.ToLower(o.protocol),
+		Host: o.host, Port: o.port, User: o.user, Password: o.password}
 	var err error
 	questions := []struct {
 		label string
@@ -151,7 +148,7 @@ func initInteractive(cwd, dest string) error {
 			def = config.EnvLive
 		}
 		for {
-			if *q.v, err = ask(q.label, def); err != nil {
+			if *q.v, err = c.ask(q.label, def); err != nil {
 				return err
 			}
 			if *q.v != "" {
@@ -166,7 +163,7 @@ func initInteractive(cwd, dest string) error {
 		t.Password = config.DefaultKeychainRef(t)
 	}
 	if questions != nil {
-		if t.Password, err = ask("Password reference (keychain:..., pass://..., env:VAR)", t.Password); err != nil {
+		if t.Password, err = c.ask("Password reference (keychain:..., pass://..., env:VAR)", t.Password); err != nil {
 			return err
 		}
 	}
@@ -175,7 +172,7 @@ func initInteractive(cwd, dest string) error {
 		return usageErr(err)
 	}
 	fmt.Fprintln(term.W)
-	sess := &session{project: &config.Project{Root: cwd, Source: config.FileName}, target: t}
+	sess := &session{cli: c, project: &config.Project{Root: cwd, Source: config.FileName}, target: t}
 	ctx := context.Background()
 	client, conn, err := scr.connect(ctx, t, false)
 	if err != nil {
@@ -200,7 +197,7 @@ func initInteractive(cwd, dest string) error {
 	return writeConfig(dest, &config.File{Targets: map[string]*config.Target{t.Name: t}})
 }
 
-func initFromVSCode(cwd, dest string) error {
+func (c *cli) initFromVSCode(cwd, dest string) error {
 	src := filepath.Join(cwd, config.VSCodeFile)
 	if _, err := os.Stat(src); err != nil {
 		return usagef("%s not found in %s", config.VSCodeFile, cwd)
@@ -220,7 +217,7 @@ func initFromVSCode(cwd, dest string) error {
 		}
 		ref := f.Targets[t.Name].Password
 		store := false
-		if runtime.GOOS == "darwin" && ui.stdinTTY {
+		if runtime.GOOS == "darwin" && c.ui.stdinTTY {
 			var err error
 			if store, err = prompt.YesNo(fmt.Sprintf("Move the password for %s (%s@%s) from sftp.json into the macOS Keychain?", t.Name, t.User, t.Host), true); err != nil {
 				return err

@@ -19,18 +19,14 @@ import (
 func fakeServer(t *testing.T, files map[string]string) *remotetest.Mem {
 	t.Helper()
 	mem := remotetest.NewMem(files)
-	old := dialRemote
-	dialRemote = func(context.Context, remote.Options) (remote.Client, error) { return mem, nil }
-	t.Cleanup(func() { dialRemote = old })
+	testRuntime(t).Dial = func(context.Context, remote.Options) (remote.Client, error) { return mem, nil }
 	return mem
 }
 
 // fakeServerClient routes every connection to c.
 func fakeServerClient(t *testing.T, c remote.Client) {
 	t.Helper()
-	old := dialRemote
-	dialRemote = func(context.Context, remote.Options) (remote.Client, error) { return c, nil }
-	t.Cleanup(func() { dialRemote = old })
+	testRuntime(t).Dial = func(context.Context, remote.Options) (remote.Client, error) { return c, nil }
 }
 
 // atBase is the server as it looked at the project's base commit.
@@ -215,8 +211,7 @@ func (p *scriptedPrompter) PromptSecret(req secret.Request, checked []secret.Che
 func TestRejectedPasswordIsAskedOnce(t *testing.T) {
 	t.Setenv("HOIST_TEST_PW", "stale")
 	var got []string
-	old := dialRemote
-	dialRemote = func(_ context.Context, o remote.Options) (remote.Client, error) {
+	dial := func(_ context.Context, o remote.Options) (remote.Client, error) {
 		pw, err := o.Password()
 		if err != nil {
 			return nil, err
@@ -227,11 +222,10 @@ func TestRejectedPasswordIsAskedOnce(t *testing.T) {
 		}
 		return remotetest.NewMem(nil), nil
 	}
-	t.Cleanup(func() { dialRemote = old })
 
 	p := &scriptedPrompter{}
 	tg := &config.Target{Name: "web", Protocol: "ftp", Host: "h.example.invalid", User: "u", Password: "env:HOIST_TEST_PW"}
-	c := &connector{target: tg, prompter: p, warn: func(string) {}}
+	c := &connector{dialer: dial, target: tg, prompter: p, warn: func(string) {}}
 	if _, err := c.dial(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +235,7 @@ func TestRejectedPasswordIsAskedOnce(t *testing.T) {
 
 	// Without anyone to ask, the rejection is final.
 	got = nil
-	c = &connector{target: tg, warn: func(string) {}}
+	c = &connector{dialer: dial, target: tg, warn: func(string) {}}
 	if _, err := c.dial(context.Background()); err == nil || len(got) != 1 {
 		t.Errorf("non-interactive: err %v, tries %v", err, got)
 	}

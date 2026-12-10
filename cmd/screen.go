@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -23,6 +22,7 @@ import (
 // --json it prints nothing; without a terminal it prints the cards without
 // the spinner.
 type screen struct {
+	c     *cli
 	quiet bool
 	anim  bool
 	live  *tui.Live
@@ -30,8 +30,8 @@ type screen struct {
 }
 
 // newScreen prints the header of command.
-func newScreen(command, meta string) *screen {
-	s := &screen{quiet: jsonW != nil, anim: ui.interactive}
+func (c *cli) newScreen(command, meta string) *screen {
+	s := &screen{c: c, quiet: c.jsonW != nil, anim: c.ui.interactive}
 	if !s.quiet {
 		fmt.Fprintln(term.W, view.Header(term.T, command, meta, term.Width))
 		fmt.Fprintln(term.W)
@@ -130,7 +130,7 @@ func (p pausingPrompter) gap() {
 
 // connector returns a connector whose prompts and warnings go through the screen.
 func (s *screen) connector(t *config.Target, trust bool) *connector {
-	c := newConnector(t, trust)
+	c := s.c.newConnector(t, trust)
 	c.warn, c.info = s.warn, s.info
 	if c.prompter != nil {
 		pp := pausingPrompter{s: s}
@@ -202,11 +202,9 @@ func (s *screen) notice(title string, parts ...view.Part) {
 }
 
 // relPath shows a path relative to the working directory when it lies below it.
-func relPath(p string) string {
-	if wd, err := os.Getwd(); err == nil {
-		if r, err := filepath.Rel(wd, p); err == nil && !strings.HasPrefix(r, "..") {
-			return r
-		}
+func (c *cli) relPath(p string) string {
+	if r, err := filepath.Rel(c.rt.Dir, p); err == nil && !strings.HasPrefix(r, "..") {
+		return r
 	}
 	return p
 }

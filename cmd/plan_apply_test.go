@@ -95,9 +95,7 @@ func TestApplyRefusesWhatChanged(t *testing.T) {
 			write(t, dir, ".hoist/config.toml", strings.Replace(string(cfg), `"/www"`, `"/www2"`, 1))
 		}, exitUsage, "was made for target"},
 		{"expired", func(t *testing.T, _ string, _ *remotetest.Mem) {
-			old := now
-			now = func() time.Time { return old().Add(planTTL + time.Minute) }
-			t.Cleanup(func() { now = old })
+			testRuntime(t).Now = func() time.Time { return time.Now().Add(planTTL + time.Minute) }
 		}, exitUsage, "expired"},
 	}
 	for _, c := range cases {

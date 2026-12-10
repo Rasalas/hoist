@@ -176,8 +176,9 @@ func TestLiveEdit(t *testing.T) {
 
 		// Someone else saves the file while the editor is open.
 		downloads := 0
-		old := dialRemote
-		dialRemote = func(ctx context.Context, o remote.Options) (remote.Client, error) {
+		rt := testRuntime(t)
+		old := rt.Dial
+		rt.Dial = func(ctx context.Context, o remote.Options) (remote.Client, error) {
 			c, err := remote.Dial(ctx, o)
 			if err != nil {
 				return nil, err
@@ -191,7 +192,7 @@ func TestLiveEdit(t *testing.T) {
 				return nil
 			}}, nil
 		}
-		defer func() { dialRemote = old }()
+		defer func() { rt.Dial = old }()
 		tmp = editEnv(t, `echo mine >> "$1"`)
 		out, errOut, code = run(t, dir, "--plain", "edit", "sub dir/.htaccess", "--yes", h)
 		if code != exitDrift || !strings.Contains(out, "+# theirs") {

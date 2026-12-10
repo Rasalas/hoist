@@ -18,35 +18,38 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var remoteFlags struct {
+type remoteOptions struct {
 	trustHost bool
 }
 
-var lsCmd = &cobra.Command{
-	Use:   "ls [remote-path]",
-	Short: "List a remote directory",
-	Long: `List a directory on the target. Paths are relative to the target's remote
+func newLsCmd(c *cli) *cobra.Command {
+	o := &remoteOptions{}
+	cmd := &cobra.Command{
+		Use:   "ls [remote-path]",
+		Short: "List a remote directory",
+		Long: `List a directory on the target. Paths are relative to the target's remote
 root unless they start with a slash. To navigate, download and edit
 interactively, use hoist browse.`,
-	Example: `  hoist ls
+		Example: `  hoist ls
   hoist ls wp-content/themes
   hoist ls /`,
-	Args: cobra.MaximumNArgs(1),
-	RunE: runLs,
-}
-
-var browseCmd = &cobra.Command{
-	Use:   "browse [remote-path]",
-	Short: "Browse the remote side: navigate, download, edit",
-	Args:  cobra.MaximumNArgs(1),
-	RunE:  runBrowse,
-}
-
-func init() {
-	for _, c := range []*cobra.Command{lsCmd, browseCmd} {
-		c.Flags().BoolVar(&remoteFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
-		rootCmd.AddCommand(c)
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error { return c.runLs(cmd, args, o) },
 	}
+	cmd.Flags().BoolVar(&o.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
+	return cmd
+}
+
+func newBrowseCmd(c *cli) *cobra.Command {
+	o := &remoteOptions{}
+	cmd := &cobra.Command{
+		Use:   "browse [remote-path]",
+		Short: "Browse the remote side: navigate, download, edit",
+		Args:  cobra.MaximumNArgs(1),
+		RunE:  func(cmd *cobra.Command, args []string) error { return c.runBrowse(cmd, args, o) },
+	}
+	cmd.Flags().BoolVar(&o.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
+	return cmd
 }
 
 // remoteDir resolves a user-supplied path against the remote root.
@@ -63,14 +66,14 @@ func remoteDir(root string, args []string) string {
 	return remote.Join(root, args[0])
 }
 
-func runLs(cmd *cobra.Command, args []string) error {
-	s, err := loadSession()
+func (c *cli) runLs(cmd *cobra.Command, args []string, o *remoteOptions) error {
+	s, err := c.loadSession()
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	client, err := newConnector(s.target, remoteFlags.trustHost).dial(ctx)
+	client, err := c.newConnector(s.target, o.trustHost).dial(ctx)
 	if err != nil {
 		return failure(err)
 	}
@@ -111,20 +114,20 @@ func sortEntries(es []remote.Entry) {
 	})
 }
 
-func runBrowse(cmd *cobra.Command, args []string) error {
-	if !ui.interactive {
+func (c *cli) runBrowse(cmd *cobra.Command, args []string, o *remoteOptions) error {
+	if !c.ui.interactive {
 		return usagef("hoist browse needs an interactive terminal; use hoist ls for plain output")
 	}
-	s, err := loadSession()
+	s, err := c.loadSession()
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	scr := newScreen("browse", projectMeta(s))
+	scr := c.newScreen("browse", projectMeta(s))
 	defer scr.stop()
 	t := s.target
-	client, conn, err := scr.connect(ctx, t, remoteFlags.trustHost)
+	client, conn, err := scr.connect(ctx, t, o.trustHost)
 	if err != nil {
 		return failure(err)
 	}
@@ -147,7 +150,7 @@ func runBrowse(cmd *cobra.Command, args []string) error {
 		if !ok {
 			return ""
 		}
-		return relPath(filepath.Join(local, filepath.FromSlash(rel)))
+		return c.relPath(filepath.Join(local, filepath.FromSlash(rel)))
 	}
 	in.Download = func(e remote.Entry, dest string) (string, error) { return download(ctx, client, e, dest) }
 	in.Edit = browseEdit(s, client)

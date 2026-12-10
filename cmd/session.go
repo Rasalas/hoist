@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"path/filepath"
 	"strconv"
 
 	"github.com/rasalas/hoist/internal/config"
@@ -16,16 +16,17 @@ import (
 
 // session is a loaded config with one selected target.
 type session struct {
+	cli     *cli
 	project *config.Project
 	target  *config.Target
 }
 
-func loadProject() (*config.Project, error) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return nil, err
+func (c *cli) loadProject() (*config.Project, error) {
+	explicit := c.flags.config
+	if explicit != "" {
+		explicit = c.absPath(explicit)
 	}
-	p, err := config.Load(cwd, flags.config)
+	p, err := config.Load(c.rt.Dir, explicit)
 	if errors.Is(err, config.ErrNotFound) {
 		return nil, usagef("%v\n\nCreate one with `hoist init` (or `hoist init --from-vscode`), or pass --config", err)
 	}
@@ -35,19 +36,28 @@ func loadProject() (*config.Project, error) {
 	return p, nil
 }
 
-func loadSession() (*session, error) {
-	p, err := loadProject()
+// absPath resolves a local path argument against the working directory.
+func (c *cli) absPath(p string) string {
+	p = expandTilde(p)
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return filepath.Join(c.rt.Dir, p)
+}
+
+func (c *cli) loadSession() (*session, error) {
+	p, err := c.loadProject()
 	if err != nil {
 		return nil, err
 	}
-	t, err := p.Target(flags.target)
+	t, err := p.Target(c.flags.target)
 	if err != nil {
 		return nil, usageErr(err)
 	}
 	for _, w := range p.Warnings {
 		term.Warn(w)
 	}
-	return &session{project: p, target: t}, nil
+	return &session{cli: c, project: p, target: t}, nil
 }
 
 // envLabel is LIVE unless the target is marked staging or dev.
@@ -68,6 +78,7 @@ func authLabel(t *config.Target) string {
 // connector dials the target. Prompter, host key confirmation and warnings are
 // pluggable so the TUI can show them as modals.
 type connector struct {
+	dialer    func(context.Context, remote.Options) (remote.Client, error)
 	target    *config.Target
 	prompter  secret.Prompter
 	confirmHK func(remote.HostKeyQuestion) (bool, error)
@@ -81,12 +92,9 @@ type connector struct {
 	retried  bool
 }
 
-// dialRemote is swapped in tests for an in-memory server.
-var dialRemote = remote.Dial
-
-func newConnector(t *config.Target, trustNew bool) *connector {
-	c := &connector{target: t, warn: term.Warn, info: term.Info, trustNew: trustNew}
-	if ui.stdinTTY {
+func (cl *cli) newConnector(t *config.Target, trustNew bool) *connector {
+	c := &connector{dialer: cl.rt.Dial, target: t, warn: term.Warn, info: term.Info, trustNew: trustNew}
+	if cl.ui.stdinTTY {
 		c.prompter = prompt.Terminal{}
 		c.confirmHK = prompt.Terminal{}.ConfirmHostKey
 	}
@@ -143,14 +151,14 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 		})
 	}
 	used := len(c.sources)
-	client, err := dialRemote(ctx, opts)
+	client, err := c.dialer(ctx, opts)
 	var ae *remote.AuthError
 	if err != nil && errors.As(err, &ae) && c.prompter != nil && !c.retried && len(c.sources) > used {
 		c.retried = true
 		c.saves = nil
 		c.resolver.Reject(pwKey, "rejected the password from "+c.sources[len(c.sources)-1])
 		c.sources = c.sources[:used]
-		client, err = dialRemote(ctx, opts)
+		client, err = c.dialer(ctx, opts)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("connect to %s: %w", t.Host, err)

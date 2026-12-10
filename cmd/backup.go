@@ -24,7 +24,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var backupFlags struct {
+type backupOptions struct {
 	to        string
 	excludes  []string
 	full      bool
@@ -37,10 +37,12 @@ var backupFlags struct {
 	trustHost bool
 }
 
-var backupCmd = &cobra.Command{
-	Use:   "backup [paths...]",
-	Short: "Copy the server's files into a local snapshot",
-	Long: `Copy every file below the target's remote root (or only the given paths,
+func newBackupCmd(c *cli) *cobra.Command {
+	o := &backupOptions{}
+	cmd := &cobra.Command{
+		Use:   "backup [paths...]",
+		Short: "Copy the server's files into a local snapshot",
+		Long: `Copy every file below the target's remote root (or only the given paths,
 relative to it) into .hoist/snapshots/<UTC time>-<target>/. A manifest.json
 records the target, the time, the deploy marker on the server and, per file,
 its size, modification time, permissions and SHA-256. hoist restore puts a
@@ -60,37 +62,34 @@ as caches. Files are copied over --jobs connections in parallel.
 If files fail to copy, the snapshot is kept, marked incomplete, and hoist exits
 with 1. Snapshots contain the server's secrets (.env, config files): the folder
 is readable by your user only and has a .gitignore that ignores everything.`,
-	Example: `  hoist backup
+		Example: `  hoist backup
   hoist backup --exclude /wp-content/cache/ --exclude '*.log'
   hoist backup wp-content/uploads --jobs 8
   hoist backup --archive --to ~/Backups/example
   hoist backup --list
   hoist backup --prune --keep 5`,
-	RunE: runBackup,
-}
-
-func init() {
-	f := backupCmd.Flags()
-	f.StringVar(&backupFlags.to, "to", "", "snapshot folder (default: .hoist/snapshots in the project)")
-	f.StringArrayVar(&backupFlags.excludes, "exclude", nil, "leave out paths matching this gitignore-style pattern (repeatable)")
-	f.BoolVar(&backupFlags.full, "full", false, "download every file instead of reusing unchanged ones from the previous snapshot")
-	f.IntVarP(&backupFlags.jobs, "jobs", "j", 4, "parallel connections")
-	f.BoolVar(&backupFlags.archive, "archive", false, "store the snapshot as <id>.tar.gz")
-	f.BoolVar(&backupFlags.list, "list", false, "list snapshots instead of taking one")
-	f.BoolVar(&backupFlags.prune, "prune", false, "remove old snapshots of the target (with --keep)")
-	f.IntVar(&backupFlags.keep, "keep", 0, "with --prune: complete snapshots to keep")
-	f.BoolVar(&backupFlags.json, "json", false, "print the result as JSON (no TUI)")
-	f.BoolVar(&backupFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
-	rootCmd.AddCommand(backupCmd)
+		RunE: func(cmd *cobra.Command, args []string) error { return c.runBackup(cmd, args, o) },
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.to, "to", "", "snapshot folder (default: .hoist/snapshots in the project)")
+	f.StringArrayVar(&o.excludes, "exclude", nil, "leave out paths matching this gitignore-style pattern (repeatable)")
+	f.BoolVar(&o.full, "full", false, "download every file instead of reusing unchanged ones from the previous snapshot")
+	f.IntVarP(&o.jobs, "jobs", "j", 4, "parallel connections")
+	f.BoolVar(&o.archive, "archive", false, "store the snapshot as <id>.tar.gz")
+	f.BoolVar(&o.list, "list", false, "list snapshots instead of taking one")
+	f.BoolVar(&o.prune, "prune", false, "remove old snapshots of the target (with --keep)")
+	f.IntVar(&o.keep, "keep", 0, "with --prune: complete snapshots to keep")
+	f.BoolVar(&o.json, "json", false, "print the result as JSON (no TUI)")
+	f.BoolVar(&o.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
+	return cmd
 }
 
 // snapshotStore is --to/--from, or .hoist/snapshots.
-func snapshotStore(p *config.Project, dir string) (snapshot.Store, error) {
+func (c *cli) snapshotStore(p *config.Project, dir string) (snapshot.Store, error) {
 	if dir == "" {
 		return snapshot.Store{Dir: filepath.Join(p.Root, config.SnapshotsDir)}, nil
 	}
-	abs, err := filepath.Abs(expandTilde(dir))
-	return snapshot.Store{Dir: abs}, err
+	return snapshot.Store{Dir: c.absPath(dir)}, nil
 }
 
 func expandTilde(p string) string {
@@ -179,47 +178,48 @@ func orEmpty(s []string) []string {
 	return s
 }
 
-func runBackup(cmd *cobra.Command, args []string) error {
-	if backupFlags.json {
-		startJSON()
+func (c *cli) runBackup(cmd *cobra.Command, args []string, o *backupOptions) error {
+	if o.json {
+		c.startJSON()
 	}
-	p, err := loadProject()
+	p, err := c.loadProject()
 	if err != nil {
 		return err
 	}
-	store, err := snapshotStore(p, backupFlags.to)
+	store, err := c.snapshotStore(p, o.to)
 	if err != nil {
 		return usageErr(err)
 	}
 	switch {
-	case backupFlags.list:
-		return listSnapshots(store, flags.target)
-	case backupFlags.prune:
-		return pruneSnapshots(p, store)
-	case backupFlags.keep != 0:
+	case o.list:
+		return c.listSnapshots(store, c.flags.target)
+	case o.prune:
+		return c.pruneSnapshots(p, store, o)
+	case o.keep != 0:
 		return usagef("--keep only works with --prune")
-	case backupFlags.jobs < 1 || backupFlags.jobs > 32:
+	case o.jobs < 1 || o.jobs > 32:
 		return usagef("--jobs must be between 1 and 32")
 	}
-	t, err := p.Target(flags.target)
+	t, err := p.Target(c.flags.target)
 	if err != nil {
 		return usageErr(err)
 	}
 	for _, w := range p.Warnings {
 		term.Warn(w)
 	}
-	s := &session{project: p, target: t}
+	s := &session{cli: c, project: p, target: t}
 	paths, err := remoteRels(t.RemoteRoot, args)
 	if err != nil {
 		return usageErr(err)
 	}
-	b := &backupRun{sess: s, store: store, paths: paths}
+	b := &backupRun{sess: s, o: o, store: store, paths: paths}
 	return b.start()
 }
 
 // backupRun takes one snapshot.
 type backupRun struct {
 	sess  *session
+	o     *backupOptions
 	store snapshot.Store
 	paths []string
 	conn  *connector
@@ -250,7 +250,7 @@ func (b *backupRun) run(ctx context.Context, c remote.Client, report func(listin
 		return err
 	}
 	var base *snapshot.Manifest
-	if !backupFlags.full {
+	if !b.o.full {
 		all, _ := b.store.List(t.Name)
 		for i := len(all) - 1; i >= 0; i-- {
 			if !all[i].Archive && all[i].RemoteRoot == t.RemoteRoot {
@@ -259,7 +259,7 @@ func (b *backupRun) run(ctx context.Context, c remote.Client, report func(listin
 			}
 		}
 	}
-	skip := excluder(backupFlags.excludes)
+	skip := excluder(b.o.excludes)
 	files, links, errs := snapshot.Scan(ctx, c, t.RemoteRoot, b.paths, skip, func(n int, bytes int64) {
 		report(true, snapshot.Progress{Total: n, TotalBytes: bytes})
 	})
@@ -272,11 +272,11 @@ func (b *backupRun) run(ctx context.Context, c remote.Client, report func(listin
 	}
 	b.dir, b.where = dir, dir
 	b.m = &snapshot.Manifest{ID: id, Target: t.Name, RemoteRoot: t.RemoteRoot, CreatedAt: time.Now().UTC().Truncate(time.Second), HoistVersion: Version,
-		Paths: b.paths, Excludes: backupFlags.excludes, Marker: marker, Skipped: links}
+		Paths: b.paths, Excludes: b.o.excludes, Marker: marker, Skipped: links}
 	for _, e := range errs {
 		b.m.Errors = append(b.m.Errors, e.Error())
 	}
-	opt := snapshot.Options{Paths: b.paths, Skip: skip, Jobs: backupFlags.jobs, Dial: b.dialer(), Base: base,
+	opt := snapshot.Options{Paths: b.paths, Skip: skip, Jobs: b.o.jobs, Dial: b.dialer(), Base: base,
 		Progress: func(p snapshot.Progress) { report(false, p) }, Warn: b.conn.warn}
 	if base != nil {
 		opt.BaseDir = b.store.Path(base.ID)
@@ -285,7 +285,7 @@ func (b *backupRun) run(ctx context.Context, c remote.Client, report func(listin
 	if err := snapshot.Take(ctx, c, dir, b.m, files, opt); err != nil {
 		return fmt.Errorf("write snapshot: %w", err)
 	}
-	if backupFlags.archive {
+	if b.o.archive {
 		p, err := b.store.Archive(id)
 		if err != nil {
 			return fmt.Errorf("archive %s: %w", id, err)
@@ -307,12 +307,7 @@ func (b *backupRun) linked() int {
 }
 
 func (b *backupRun) relWhere() string {
-	if wd, err := os.Getwd(); err == nil {
-		if r, err := filepath.Rel(wd, b.where); err == nil && !strings.HasPrefix(r, "..") {
-			return r
-		}
-	}
-	return b.where
+	return b.sess.cli.relPath(b.where)
 }
 
 // finish maps the result to output and an exit code.
@@ -336,7 +331,7 @@ func (b *backupRun) finish(ctx context.Context, err error) error {
 	case "error", "incomplete":
 		code = exitFailure
 	}
-	if jsonW != nil {
+	if c := b.sess.cli; c.jsonW != nil {
 		doc := map[string]any{"schema": jsonSchema, "command": "backup", "target": targetJSON(b.sess.target), "result": result, "exit_code": code}
 		if b.m != nil {
 			doc["snapshot"] = snapshotJSON(b.store, b.m)
@@ -344,7 +339,7 @@ func (b *backupRun) finish(ctx context.Context, err error) error {
 		if err != nil {
 			doc["error"] = err.Error()
 		}
-		emitJSON(doc)
+		c.emitJSON(doc)
 	}
 	if err != nil && b.m == nil {
 		if interrupted {
@@ -395,10 +390,10 @@ func (b *backupRun) start() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	t := b.sess.target
-	b.scr = newScreen("backup", projectMeta(b.sess))
+	b.scr = b.sess.cli.newScreen("backup", projectMeta(b.sess))
 	scr := b.scr
 	defer scr.stop()
-	client, conn, err := scr.connect(ctx, t, backupFlags.trustHost)
+	client, conn, err := scr.connect(ctx, t, b.o.trustHost)
 	if err != nil {
 		return b.finish(ctx, err)
 	}
@@ -464,17 +459,17 @@ func (b *backupRun) start() error {
 	return b.finish(ctx, err)
 }
 
-func listSnapshots(s snapshot.Store, target string) error {
+func (c *cli) listSnapshots(s snapshot.Store, target string) error {
 	all, err := s.List(target)
 	if err != nil {
 		return failure(err)
 	}
-	if jsonW != nil {
+	if c.jsonW != nil {
 		out := []jsonSnapshot{}
 		for _, m := range all {
 			out = append(out, snapshotJSON(s, m))
 		}
-		emitJSON(map[string]any{"schema": jsonSchema, "command": "backup", "snapshots": out})
+		c.emitJSON(map[string]any{"schema": jsonSchema, "command": "backup", "snapshots": out})
 		return nil
 	}
 	if len(all) == 0 {
@@ -508,11 +503,11 @@ func listSnapshots(s snapshot.Store, target string) error {
 
 // pruneSnapshots keeps the newest --keep complete full snapshots of the
 // target and removes every snapshot older than the oldest one kept.
-func pruneSnapshots(p *config.Project, s snapshot.Store) error {
-	if backupFlags.keep < 1 {
+func (c *cli) pruneSnapshots(p *config.Project, s snapshot.Store, o *backupOptions) error {
+	if o.keep < 1 {
 		return usagef("--prune needs --keep N (N >= 1)")
 	}
-	t, err := p.Target(flags.target)
+	t, err := p.Target(c.flags.target)
 	if err != nil {
 		return usageErr(err)
 	}
@@ -523,7 +518,7 @@ func pruneSnapshots(p *config.Project, s snapshot.Store) error {
 	kept, cut := 0, ""
 	for i := len(all) - 1; i >= 0; i-- {
 		if m := all[i]; m.Complete && m.Full() {
-			if kept++; kept == backupFlags.keep {
+			if kept++; kept == o.keep {
 				cut = m.ID
 				break
 			}
@@ -541,13 +536,13 @@ func pruneSnapshots(p *config.Project, s snapshot.Store) error {
 			removed = append(removed, m.ID)
 		}
 	}
-	if jsonW != nil {
-		emitJSON(map[string]any{"schema": jsonSchema, "command": "backup", "target": t.Name, "removed": removed})
+	if c.jsonW != nil {
+		c.emitJSON(map[string]any{"schema": jsonSchema, "command": "backup", "target": t.Name, "removed": removed})
 		return nil
 	}
 	for _, id := range removed {
 		fmt.Fprintln(term.W, "removed "+id)
 	}
-	fmt.Fprintf(term.W, "Removed %d %s of %s; kept the newest %d complete ones and everything after them.\n", len(removed), plural(len(removed), "snapshot"), t.Name, backupFlags.keep)
+	fmt.Fprintf(term.W, "Removed %d %s of %s; kept the newest %d complete ones and everything after them.\n", len(removed), plural(len(removed), "snapshot"), t.Name, o.keep)
 	return nil
 }

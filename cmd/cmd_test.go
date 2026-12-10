@@ -2,74 +2,48 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
-	"github.com/rasalas/hoist/internal/term"
-	"github.com/spf13/pflag"
+	"github.com/rasalas/hoist/internal/app"
+	"github.com/rasalas/hoist/internal/remote"
 )
 
-// fakeTTY makes run look like a terminal session (for hoist edit).
-var fakeTTY bool
+// runtimes holds each test's fake process. Helpers such as fakeServer and
+// editEnv adjust it; run builds a fresh command tree from it.
+var runtimes sync.Map // *testing.T → *app.Runtime
+
+func testRuntime(t *testing.T) *app.Runtime {
+	if rt, ok := runtimes.Load(t); ok {
+		return rt.(*app.Runtime)
+	}
+	noTerminal := errors.New("no terminal in tests")
+	rt := &app.Runtime{Getenv: os.Getenv, Dial: remote.Dial, Now: time.Now,
+		Line:  func(string) (string, error) { return "", noTerminal },
+		YesNo: func(string, bool) (bool, error) { return false, noTerminal }}
+	runtimes.Store(t, rt)
+	t.Cleanup(func() { runtimes.Delete(t) })
+	return rt
+}
 
 // run executes hoist with args in dir, as a non-interactive process would.
 func run(t *testing.T, dir string, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
-	wd, _ := os.Getwd()
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(wd)
-
 	var out, errb bytes.Buffer
-	term.W, term.E = &out, &errb
-	defer func() { term.W, term.E = os.Stdout, os.Stderr }()
-	flags = struct {
-		target string
-		config string
-		plain  bool
-	}{}
-	planFlags.since, planFlags.sinceDate, planFlags.uncommitted, planFlags.all = "", "", false, false
-	pushFlags.delete, pushFlags.dryRun, pushFlags.yes, pushFlags.confirmHost, pushFlags.trustHost = false, false, false, "", false
-	pushFlags.force, pushFlags.showDiff, pushFlags.clean, pushFlags.json = false, false, false, false
-	pushFlags.withIncludes, pushFlags.fast, pushFlags.plan, pushFlags.apply = false, false, false, ""
-	statusFlags.porcelain, statusFlags.offline, statusFlags.json = false, false, false
-	rollbackFlags = struct {
-		list        bool
-		dryRun      bool
-		yes         bool
-		confirmHost string
-		trustHost   bool
-		force       bool
-		showDiff    bool
-		json        bool
-		plan        bool
-		apply       string
-	}{}
-	jsonW = nil
-	verifyFlags.ref, verifyFlags.extra, verifyFlags.fast, verifyFlags.json = "", false, false, false
-	cleanFlags.yes, cleanFlags.dryRun, cleanFlags.plan, cleanFlags.apply = false, false, false, ""
-	markFlags.yes, markFlags.force, markFlags.trustHost, markFlags.json, markFlags.plan, markFlags.apply = false, false, false, false, false, ""
-	initFlags.fromVSCode, initFlags.force = false, false
-	initFlags.host, initFlags.user, initFlags.name, initFlags.protocol = "", "", "production", "sftp"
-
-	editFlags.maxSize, editFlags.yes, editFlags.confirmHost, editFlags.trustHost = defaultMaxEditSize, false, "", false
-	backupFlags.to, backupFlags.excludes, backupFlags.full, backupFlags.jobs, backupFlags.archive = "", nil, false, 4, false
-	backupFlags.list, backupFlags.prune, backupFlags.keep, backupFlags.json, backupFlags.trustHost = false, false, 0, false, false
-	restoreFlags.from, restoreFlags.excludes, restoreFlags.delete, restoreFlags.fast, restoreFlags.dryRun = "", nil, false, false, false
-	restoreFlags.yes, restoreFlags.confirmHost, restoreFlags.trustHost, restoreFlags.json = false, "", false, false
-	restoreFlags.plan, restoreFlags.apply, restoreArgs = false, "", nil
-	initFlags.remoteRoot, initFlags.env, initFlags.password, initFlags.port = "", "", "", 0
-	for _, c := range rootCmd.Commands() {
-		c.Flags().VisitAll(func(f *pflag.Flag) { f.Changed = false })
+	rt := *testRuntime(t)
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real // as os.Getwd reports it (macOS: /var is /private/var)
 	}
-	tty := fakeTTY
-	isTerminal = func(uintptr) bool { return tty }
-	rootCmd.SetArgs(args)
-	err := rootCmd.Execute()
+	rt.Stdout, rt.Stderr, rt.Dir = &out, &errb, dir
+	root := newRootCmd(&rt)
+	root.SetArgs(args)
+	err := root.Execute()
 	code = 0
 	if err != nil {
 		code = exitCodeOf(err)

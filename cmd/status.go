@@ -16,58 +16,60 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var statusFlags struct {
+type statusOptions struct {
+	rng       rangeFlags
+	trustHost bool
 	porcelain bool
 	offline   bool
 	json      bool
 }
 
-var statusCmd = &cobra.Command{
-	Use:   "status [paths...]",
-	Short: "List files that changed since the deployed commit or a git ref",
-	Long: `List added, modified, deleted and renamed files between the base and HEAD,
+func newStatusCmd(c *cli) *cobra.Command {
+	o := &statusOptions{}
+	cmd := &cobra.Command{
+		Use:   "status [paths...]",
+		Short: "List files that changed since the deployed commit or a git ref",
+		Long: `List added, modified, deleted and renamed files between the base and HEAD,
 after applying ignore rules.
 
 The base is the commit in the server's deploy marker (.hoist/deployed.json)
 when there is one, so status connects to read it. Without a marker it is the
 merge-base with origin/main or origin/master (falling back to local main or
 master). --since, --since-date and --offline skip the connection.`,
-	Example: `  hoist status
+		Example: `  hoist status
   hoist status --since v1.4.0
   hoist status --since-date 2026-11-01
   hoist status --uncommitted
   hoist status --porcelain | cut -f2`,
-	RunE: runStatus,
-}
-
-func init() {
-	addPlanFlags(statusCmd)
-	f := statusCmd.Flags()
-	f.BoolVar(&statusFlags.porcelain, "porcelain", false, "tab-separated output for scripts: KIND<TAB>PATH[<TAB>NEW PATH]")
-	f.BoolVar(&statusFlags.offline, "offline", false, "do not connect to read the deploy marker; use the merge-base default")
-	f.BoolVar(&statusFlags.json, "json", false, "print the result as JSON")
-	f.BoolVar(&remoteFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
-	rootCmd.AddCommand(statusCmd)
-}
-
-func runStatus(cmd *cobra.Command, args []string) error {
-	if statusFlags.json {
-		startJSON()
+		RunE: func(cmd *cobra.Command, args []string) error { return c.runStatus(cmd, args, o) },
 	}
-	pl, err := newPlanned(args)
+	addPlanFlags(cmd, &o.rng)
+	f := cmd.Flags()
+	f.BoolVar(&o.porcelain, "porcelain", false, "tab-separated output for scripts: KIND<TAB>PATH[<TAB>NEW PATH]")
+	f.BoolVar(&o.offline, "offline", false, "do not connect to read the deploy marker; use the merge-base default")
+	f.BoolVar(&o.json, "json", false, "print the result as JSON")
+	f.BoolVar(&o.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
+	return cmd
+}
+
+func (c *cli) runStatus(cmd *cobra.Command, args []string, o *statusOptions) error {
+	if o.json {
+		c.startJSON()
+	}
+	pl, err := c.newPlanned(o.rng, args)
 	if err != nil {
 		return err
 	}
-	scr := &screen{quiet: true}
-	if !statusFlags.json && !statusFlags.porcelain {
-		scr = newScreen("status", projectMeta(pl.sess))
+	scr := &screen{c: c, quiet: true}
+	if !o.json && !o.porcelain {
+		scr = c.newScreen("status", projectMeta(pl.sess))
 	}
 	var conn []view.Part
-	if pl.wantsMarker() && !statusFlags.offline {
+	if pl.wantsMarker() && !o.offline {
 		var err error
-		conn, err = scr.withClient(pl.sess.target, remoteFlags.trustHost, pl.readMarker)
+		conn, err = scr.withClient(pl.sess.target, o.trustHost, pl.readMarker)
 		if err != nil {
-			if planFlags.since == "remote" {
+			if pl.rf.since == "remote" {
 				return failure(err)
 			}
 			term.Warn("could not read the deploy marker (" + err.Error() + "); falling back to the merge-base. --offline skips the connection.")
@@ -77,9 +79,9 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	switch {
-	case statusFlags.json:
-		emitJSON(planJSON("status", pl))
-	case statusFlags.porcelain:
+	case o.json:
+		c.emitJSON(planJSON("status", pl))
+	case o.porcelain:
 		printPorcelain(pl.plan)
 	default:
 		status := offlineStatus(pl)
@@ -130,7 +132,7 @@ func rangeLabel(pl *planned) string {
 		return "all files below the local root"
 	}
 	what := "HEAD"
-	if planFlags.uncommitted {
+	if pl.rf.uncommitted {
 		what = "uncommitted"
 	}
 	n := fmt.Sprintf("%d %s", r.Commits, plural(r.Commits, "commit"))

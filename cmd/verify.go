@@ -17,7 +17,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var verifyFlags struct {
+type verifyOptions struct {
+	rng       rangeFlags
 	ref       string
 	extra     bool
 	fast      bool
@@ -25,10 +26,12 @@ var verifyFlags struct {
 	trustHost bool
 }
 
-var verifyCmd = &cobra.Command{
-	Use:   "verify [paths...]",
-	Short: "Check that the server has the files of HEAD",
-	Long: `Compare the server with the committed files at HEAD (or --ref) and report
+func newVerifyCmd(c *cli) *cobra.Command {
+	o := &verifyOptions{}
+	cmd := &cobra.Command{
+		Use:   "verify [paths...]",
+		Short: "Check that the server has the files of HEAD",
+		Long: `Compare the server with the committed files at HEAD (or --ref) and report
 files that are missing or differ. Files deployed through include patterns are
 compared with the working tree, since git has no copy of them.
 
@@ -41,24 +44,22 @@ content unless --fast is given. --extra also lists files that exist only on
 the server, skipping ignored directories and .hoist/.
 
 Exit code 0 means everything matches, 3 means a difference was found.`,
-	Example: `  hoist verify
+		Example: `  hoist verify
   hoist verify --fast --extra
   hoist verify --since remote
   hoist verify wp-content/themes/shop
   hoist verify -t staging --json`,
-	RunE: runVerify,
-}
-
-func init() {
-	f := verifyCmd.Flags()
-	f.StringVar(&planFlags.since, "since", "", "check only files changed since this ref (\"remote\" for the deploy marker)")
-	f.StringVar(&planFlags.sinceDate, "since-date", "", "check only files changed since the last commit before DATE")
-	f.StringVar(&verifyFlags.ref, "ref", "", "commit to compare with (default HEAD)")
-	f.BoolVar(&verifyFlags.extra, "extra", false, "also list files that exist only on the server")
-	f.BoolVar(&verifyFlags.fast, "fast", false, "compare sizes only, without downloading")
-	f.BoolVar(&verifyFlags.json, "json", false, "print the result as JSON")
-	f.BoolVar(&verifyFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
-	rootCmd.AddCommand(verifyCmd)
+		RunE: func(cmd *cobra.Command, args []string) error { return c.runVerify(cmd, args, o) },
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.rng.since, "since", "", "check only files changed since this ref (\"remote\" for the deploy marker)")
+	f.StringVar(&o.rng.sinceDate, "since-date", "", "check only files changed since the last commit before DATE")
+	f.StringVar(&o.ref, "ref", "", "commit to compare with (default HEAD)")
+	f.BoolVar(&o.extra, "extra", false, "also list files that exist only on the server")
+	f.BoolVar(&o.fast, "fast", false, "compare sizes only, without downloading")
+	f.BoolVar(&o.json, "json", false, "print the result as JSON")
+	f.BoolVar(&o.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
+	return cmd
 }
 
 type jsonVerify struct {
@@ -79,37 +80,37 @@ type jsonVerify struct {
 	Error     string         `json:"error,omitempty"`
 }
 
-func runVerify(cmd *cobra.Command, args []string) error {
-	if verifyFlags.json {
-		startJSON()
+func (c *cli) runVerify(cmd *cobra.Command, args []string, o *verifyOptions) error {
+	if o.json {
+		c.startJSON()
 	}
-	ranged := planFlags.since != "" || planFlags.sinceDate != ""
-	if ranged && verifyFlags.ref != "" {
+	ranged := o.rng.since != "" || o.rng.sinceDate != ""
+	if ranged && o.ref != "" {
 		return usagef("--since and --since-date always end at HEAD; --ref does not combine with them")
 	}
-	if ranged && verifyFlags.extra {
+	if ranged && o.extra {
 		return usagef("--extra looks at whole directories; use it without --since")
 	}
-	pl, err := newPlanned(args)
+	pl, err := c.newPlanned(o.rng, args)
 	if err != nil {
 		return err
 	}
 	t := pl.sess.target
-	rep := jsonVerify{Schema: jsonSchema, Command: "verify", Target: targetJSON(t), Fast: verifyFlags.fast,
+	rep := jsonVerify{Schema: jsonSchema, Command: "verify", Target: targetJSON(t), Fast: o.fast,
 		Problems: []deploy.Check{}, Extra: []deploy.Check{}, Scope: "all"}
 	fail := func(err error) error {
 		rep.Result, rep.Error = "error", err.Error()
-		if jsonW != nil {
+		if c.jsonW != nil {
 			rep.ExitCode = exitFailure
 			if ee, ok := err.(*exitError); ok {
 				rep.ExitCode = ee.code
 			}
-			emitJSON(rep)
+			c.emitJSON(rep)
 		}
 		return err
 	}
 
-	ref := verifyFlags.ref
+	ref := o.ref
 	if ref == "" {
 		ref = "HEAD"
 	}
@@ -121,24 +122,24 @@ func runVerify(cmd *cobra.Command, args []string) error {
 			return fail(usageErr(err))
 		}
 		commit = rg.Base // ResolveExact names the ref Base; Head is always HEAD
-	} else if len(args) == 0 || verifyFlags.ref != "" {
+	} else if len(args) == 0 || o.ref != "" {
 		return fail(usagef("not a git repository; pass the paths to verify"))
 	}
 	rep.Commit = commit
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	scr := newScreen("verify", projectMeta(pl.sess))
+	scr := c.newScreen("verify", projectMeta(pl.sess))
 	defer scr.stop()
-	c, conn, err := scr.connect(ctx, t, verifyFlags.trustHost)
+	client, conn, err := scr.connect(ctx, t, o.trustHost)
 	if err != nil {
 		return fail(failure(err))
 	}
-	defer c.Close()
+	defer client.Close()
 	scr.stop()
-	scr.print(scr.targetCard(pl.sess, connStatus(c, conn)))
-	if planFlags.since == "remote" {
-		if err := pl.readMarker(ctx, c); err != nil {
+	scr.print(scr.targetCard(pl.sess, connStatus(client, conn)))
+	if pl.rf.since == "remote" {
+		if err := pl.readMarker(ctx, client); err != nil {
 			return fail(failure(err))
 		}
 	}
@@ -155,7 +156,7 @@ func runVerify(cmd *cobra.Command, args []string) error {
 		return fail(err)
 	}
 
-	checks, err := deploy.Verify(ctx, c, wants, verifyFlags.fast, func(done, total int) {
+	checks, err := deploy.Verify(ctx, client, wants, o.fast, func(done, total int) {
 		scr.spin(fmt.Sprintf("Comparing with the server  %d of %d", done, total))
 	})
 	scr.stop()
@@ -168,7 +169,7 @@ func runVerify(cmd *cobra.Command, args []string) error {
 			rep.Problems = append(rep.Problems, ch)
 		}
 	}
-	if verifyFlags.extra {
+	if o.extra {
 		known := map[string]bool{}
 		for _, w := range wants {
 			known[w.Remote] = true
@@ -183,7 +184,7 @@ func runVerify(cmd *cobra.Command, args []string) error {
 		}
 		scr.spin("Looking for files only on the server")
 		for _, dir := range extraDirs(pl, args) {
-			ex, err := deploy.Extra(ctx, c, t.RemoteRoot, dir, known, skip)
+			ex, err := deploy.Extra(ctx, client, t.RemoteRoot, dir, known, skip)
 			if err != nil {
 				return fail(failure(err))
 			}
@@ -199,8 +200,8 @@ func runVerify(cmd *cobra.Command, args []string) error {
 	}
 	scr.stop()
 	scr.verifyCard(pl, rep)
-	if jsonW != nil {
-		emitJSON(rep)
+	if c.jsonW != nil {
+		c.emitJSON(rep)
 	}
 	if !ok {
 		return silentExit(exitDrift)
@@ -211,7 +212,7 @@ func runVerify(cmd *cobra.Command, args []string) error {
 // verifyWants lists what the server should have for the chosen scope.
 func verifyWants(pl *planned, args []string, commit string, blobs *gitdiff.Blobs, rep *jsonVerify) ([]deploy.Want, error) {
 	m := pl.mapper
-	ranged := planFlags.since != "" || planFlags.sinceDate != ""
+	ranged := pl.rf.since != "" || pl.rf.sinceDate != ""
 	var items []deploy.Item
 	var deletes []deploy.Item
 	switch {
@@ -308,10 +309,7 @@ func extraDirs(pl *planned, args []string) []string {
 	}
 	var dirs []string
 	for _, a := range args {
-		abs, err := filepath.Abs(a)
-		if err != nil {
-			continue
-		}
+		abs := pl.sess.cli.absPath(a)
 		if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
 			continue
 		}

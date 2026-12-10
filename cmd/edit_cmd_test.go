@@ -17,8 +17,8 @@ import (
 // hoist's temp folders in a directory the test can inspect.
 func editEnv(t *testing.T, script string, answers ...string) (tmp string) {
 	t.Helper()
-	fakeTTY = true
-	t.Cleanup(func() { fakeTTY = false })
+	rt := testRuntime(t)
+	rt.StdinTTY, rt.StdoutTTY = true, true
 	tmp = t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	bin := filepath.Join(t.TempDir(), "fake-editor")
@@ -26,8 +26,7 @@ func editEnv(t *testing.T, script string, answers ...string) (tmp string) {
 		t.Fatal(err)
 	}
 	t.Setenv("VISUAL", bin)
-	oldLine, oldYN := promptLine, promptYesNo
-	promptLine = func(q string) (string, error) {
+	rt.Line = func(q string) (string, error) {
 		if len(answers) == 0 {
 			t.Errorf("unexpected prompt %q", q)
 			return "", errors.New("no answer")
@@ -36,11 +35,10 @@ func editEnv(t *testing.T, script string, answers ...string) (tmp string) {
 		answers = answers[1:]
 		return a, nil
 	}
-	promptYesNo = func(q string, def bool) (bool, error) {
-		a, err := promptLine(q)
+	rt.YesNo = func(q string, def bool) (bool, error) {
+		a, err := rt.Line(q)
 		return a == "y", err
 	}
-	t.Cleanup(func() { promptLine, promptYesNo = oldLine, oldYN })
 	return tmp
 }
 
@@ -171,9 +169,7 @@ func TestEditStopsWhenTheServerChangedMeanwhile(t *testing.T) {
 		}
 		return nil
 	}}
-	old := dialRemote
-	dialRemote = func(context.Context, remote.Options) (remote.Client, error) { return f, nil }
-	t.Cleanup(func() { dialRemote = old })
+	testRuntime(t).Dial = func(context.Context, remote.Options) (remote.Client, error) { return f, nil }
 
 	tmp := editEnv(t, `echo mine >> "$1"`)
 	out, errOut, code := run(t, dir, "--plain", "edit", ".htaccess", "--yes")

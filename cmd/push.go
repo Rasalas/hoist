@@ -16,7 +16,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var pushFlags struct {
+type pushOptions struct {
+	rng          rangeFlags
 	delete       bool
 	dryRun       bool
 	yes          bool
@@ -32,10 +33,12 @@ var pushFlags struct {
 	apply        string
 }
 
-var pushCmd = &cobra.Command{
-	Use:   "push [paths...]",
-	Short: "Upload changed files to the target",
-	Long: `Upload the files that changed since the base (see hoist status) to the target.
+func newPushCmd(c *cli) *cobra.Command {
+	o := &pushOptions{}
+	cmd := &cobra.Command{
+		Use:   "push [paths...]",
+		Short: "Upload changed files to the target",
+		Long: `Upload the files that changed since the base (see hoist status) to the target.
 
 With paths and no --since, exactly those files or directories are uploaded.
 With paths and --since, the changes are limited to those paths. --all uploads
@@ -63,32 +66,30 @@ the target) compares them with the server and uploads the missing and changed
 ones: sizes first, then the content of equal-sized files unless --fast. They
 are backed up but never drift-checked. Without it, push mentions include files
 whose size differs from the server.`,
-	Example: `  hoist push
+		Example: `  hoist push
   hoist push --dry-run
   hoist push wp-content/themes/acme/style.css
   hoist push --since remote --delete
   hoist push --plan --json && hoist push --apply 3f9c2a1b
   hoist push -t staging --yes --json`,
-	RunE: runPush,
-}
-
-func init() {
-	addPlanFlags(pushCmd)
-	f := pushCmd.Flags()
-	f.BoolVar(&pushFlags.delete, "delete", false, "also delete files on the server that were deleted or renamed in git")
-	f.BoolVarP(&pushFlags.dryRun, "dry-run", "n", false, "show what would happen without connecting")
-	f.BoolVarP(&pushFlags.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
-	f.StringVar(&pushFlags.confirmHost, "confirm-host", "", "removed; use --plan and --apply")
+		RunE: func(cmd *cobra.Command, args []string) error { return c.runPush(cmd, args, o) },
+	}
+	addPlanFlags(cmd, &o.rng)
+	f := cmd.Flags()
+	f.BoolVar(&o.delete, "delete", false, "also delete files on the server that were deleted or renamed in git")
+	f.BoolVarP(&o.dryRun, "dry-run", "n", false, "show what would happen without connecting")
+	f.BoolVarP(&o.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
+	f.StringVar(&o.confirmHost, "confirm-host", "", "removed; use --plan and --apply")
 	_ = f.MarkHidden("confirm-host")
-	f.BoolVar(&pushFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
-	f.BoolVar(&pushFlags.force, "force", false, "upload even when files were changed on the server")
-	f.BoolVar(&pushFlags.showDiff, "show-diff", false, "print a unified diff for files changed on the server")
-	f.BoolVar(&pushFlags.clean, "clean", false, "remove temp files of interrupted runs found next to the uploads")
-	f.BoolVar(&pushFlags.json, "json", false, "print the result as JSON (no prompts, no TUI)")
-	f.BoolVar(&pushFlags.withIncludes, "with-includes", false, "also upload include-pattern files that differ from the server (range pushes)")
-	f.BoolVar(&pushFlags.fast, "fast", false, "with --with-includes: compare include files by size only")
-	addPlanApplyFlags(pushCmd, &pushFlags.plan, &pushFlags.apply)
-	rootCmd.AddCommand(pushCmd)
+	f.BoolVar(&o.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
+	f.BoolVar(&o.force, "force", false, "upload even when files were changed on the server")
+	f.BoolVar(&o.showDiff, "show-diff", false, "print a unified diff for files changed on the server")
+	f.BoolVar(&o.clean, "clean", false, "remove temp files of interrupted runs found next to the uploads")
+	f.BoolVar(&o.json, "json", false, "print the result as JSON (no prompts, no TUI)")
+	f.BoolVar(&o.withIncludes, "with-includes", false, "also upload include-pattern files that differ from the server (range pushes)")
+	f.BoolVar(&o.fast, "fast", false, "with --with-includes: compare include files by size only")
+	addPlanApplyFlags(cmd, &o.plan, &o.apply)
+	return cmd
 }
 
 // confirmHostRemoved answers the flag that hoist no longer has.
@@ -101,58 +102,59 @@ func confirmHostRemoved(command, value string) error {
 		"  hoist %s --plan\n  hoist %s --apply <plan id>", command, command)
 }
 
-func runPush(cmd *cobra.Command, args []string) error {
-	if err := confirmHostRemoved("push", pushFlags.confirmHost); err != nil {
+func (c *cli) runPush(cmd *cobra.Command, args []string, o *pushOptions) error {
+	if err := confirmHostRemoved("push", o.confirmHost); err != nil {
 		return err
 	}
-	if pushFlags.json {
-		startJSON()
+	if o.json {
+		c.startJSON()
 	}
-	if pushFlags.apply != "" {
-		return applyPush(cmd, args)
+	if o.apply != "" {
+		return c.applyPush(cmd, args, o)
 	}
-	if pushFlags.plan && pushFlags.dryRun {
+	if o.plan && o.dryRun {
 		return usagef("--plan connects and checks the server; it does not combine with --dry-run")
 	}
-	pl, err := newPlanned(args)
+	pl, err := c.newPlanned(o.rng, args)
 	if err != nil {
 		return err
 	}
-	if pushFlags.dryRun {
-		return dryRun(pl)
+	pl.withIncludes, pl.fast = o.withIncludes, o.fast
+	if o.dryRun {
+		return c.dryRun(pl, o)
 	}
-	if err := confirmable("push", pl.sess.target.IsLive(), pushFlags.yes, pushFlags.plan); err != nil {
+	if err := c.confirmable("push", pl.sess.target.IsLive(), o.yes, o.plan); err != nil {
 		return err
 	}
-	return pushRun(pl, nil)
+	return c.pushRun(pl, o, nil)
 }
 
-func dryRun(pl *planned) error {
-	if planFlags.since == "remote" {
+func (c *cli) dryRun(pl *planned, o *pushOptions) error {
+	if pl.rf.since == "remote" {
 		return usagef("--dry-run never connects, so it cannot read the deploy marker; use hoist status --since remote")
 	}
 	if err := pl.build(); err != nil {
 		return err
 	}
-	if pushFlags.json {
-		emitJSON(jsonRun{jsonPlan: planJSON("push", pl), Result: "dry-run", Drift: []jsonDrift{}, Identical: []string{}, Files: []jsonOutcome{},
+	if c.jsonW != nil {
+		c.emitJSON(jsonRun{jsonPlan: planJSON("push", pl), Result: "dry-run", Drift: []jsonDrift{}, Identical: []string{}, Files: []jsonOutcome{},
 			Leftovers: []string{}, Cleaned: []string{}, Warnings: []string{}})
 		return nil
 	}
-	scr := newScreen("push", projectMeta(pl.sess)+" "+term.T.Glyphs.Sep+" dry run")
+	scr := c.newScreen("push", projectMeta(pl.sess)+" "+term.T.Glyphs.Sep+" dry run")
 	scr.print(scr.targetCard(pl.sess, offlineStatus(pl)))
 	notes := planNotes(pl, nil)
 	if withIncludes(pl) && pl.rng != nil && len(pl.sess.target.Include) > 0 {
 		notes = append(notes, view.Muted("include files are compared with the server only when hoist connects; the dry run leaves them out"))
 	}
-	scr.print(offlineCard(pl, pushFlags.delete, notes))
+	scr.print(offlineCard(pl, o.delete, notes))
 	fmt.Fprintln(term.W, term.T.Styles.Muted.Render("Dry run: nothing was uploaded or deleted."))
 	return nil
 }
 
 // withIncludes reports whether a range push also deploys include files.
 func withIncludes(pl *planned) bool {
-	return pushFlags.withIncludes || pl.sess.target.IncludeWithRanges
+	return pl.withIncludes || pl.sess.target.IncludeWithRanges
 }
 
 // pushOp prepares a push: read the marker, plan, inspect.
@@ -163,7 +165,7 @@ func pushOp(ctx context.Context, pl *planned, c remote.Client, progress func(don
 	if err := pl.build(); err != nil {
 		return nil, err
 	}
-	if err := pl.checkIncludes(ctx, c, withIncludes(pl), pushFlags.fast); err != nil {
+	if err := pl.checkIncludes(ctx, c, withIncludes(pl), pl.fast); err != nil {
 		return nil, failure(err)
 	}
 	o := newOp(pl.sess, c, deploy.KindDeploy)
@@ -214,14 +216,14 @@ func (s *screen) checkProgress(done, total int) {
 
 // pushRun connects, shows the plan and uploads. With a saved plan (apply)
 // it runs that plan without asking.
-func pushRun(pl *planned, saved *savedPlan) error {
+func (c *cli) pushRun(pl *planned, po *pushOptions, saved *savedPlan) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	t := pl.sess.target
-	rep := newRunReport("push", pl)
-	scr := newScreen("push", projectMeta(pl.sess))
+	rep := c.newRunReport("push", pl)
+	scr := c.newScreen("push", projectMeta(pl.sess))
 	defer scr.stop()
-	client, conn, err := scr.connect(ctx, t, pushFlags.trustHost)
+	client, conn, err := scr.connect(ctx, t, po.trustHost)
 	if err != nil {
 		return rep.fail(failure(err))
 	}
@@ -238,8 +240,8 @@ func pushRun(pl *planned, saved *savedPlan) error {
 		return rep.fail(err)
 	}
 	rep.refresh(pl)
-	f := &flow{scr: scr, o: o, rep: rep, verb: "Upload", prep: "to", armed: pushFlags.delete, force: pushFlags.force,
-		yes: pushFlags.yes && !t.IsLive(), clean: pushFlags.clean, showDiff: pushFlags.showDiff,
+	f := &flow{scr: scr, o: o, rep: rep, verb: "Upload", prep: "to", armed: po.delete, force: po.force,
+		yes: po.yes && !t.IsLive(), clean: po.clean, showDiff: po.showDiff,
 		plan: view.Plan{Title: "Plan", Meta: rangeMeta(pl), Notes: planNotes(pl, o)}}
 	if saved != nil && pl.empty() {
 		return rep.done(saved.stale("there is nothing to upload any more"))
@@ -267,7 +269,7 @@ func pushRun(pl *planned, saved *savedPlan) error {
 		rep.Result = "nothing"
 		return rep.done(nil)
 	}
-	if pushFlags.plan {
+	if po.plan {
 		return savePlanFor(f, "push", pl)
 	}
 	a, err := f.confirm("push")
@@ -295,7 +297,7 @@ func rangeMeta(pl *planned) []string {
 		return nil
 	}
 	what := gitdiff.Short(pl.head())
-	if planFlags.uncommitted {
+	if pl.rf.uncommitted {
 		what = "working tree"
 	}
 	return []string{gitdiff.Short(r.Base) + ".." + what, fmt.Sprintf("%d %s", r.Commits, plural(r.Commits, "commit"))}
@@ -397,10 +399,11 @@ func relBackup(o *op) string {
 // runReport collects the --json result of push and rollback.
 type runReport struct {
 	jsonRun
+	c *cli
 }
 
-func newRunReport(command string, pl *planned) *runReport {
-	r := &runReport{jsonRun{Drift: []jsonDrift{}, Identical: []string{}, Files: []jsonOutcome{}, Leftovers: []string{}, Cleaned: []string{}, Warnings: []string{}}}
+func (c *cli) newRunReport(command string, pl *planned) *runReport {
+	r := &runReport{c: c, jsonRun: jsonRun{Drift: []jsonDrift{}, Identical: []string{}, Files: []jsonOutcome{}, Leftovers: []string{}, Cleaned: []string{}, Warnings: []string{}}}
 	r.Command = command
 	if pl != nil {
 		r.jsonPlan = planJSON(command, pl)
@@ -437,7 +440,7 @@ func (r *runReport) fail(err error) error {
 
 // done prints the JSON document (in --json mode) and passes err through.
 func (r *runReport) done(err error) error {
-	if jsonW == nil {
+	if r.c.jsonW == nil {
 		return err
 	}
 	r.ExitCode = exitCodeOf(err)
@@ -447,6 +450,6 @@ func (r *runReport) done(err error) error {
 			r.Error = err.Error()
 		}
 	}
-	emitJSON(r.jsonRun)
+	r.c.emitJSON(r.jsonRun)
 	return err
 }

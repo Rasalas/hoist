@@ -3,9 +3,13 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"time"
 
 	"github.com/mattn/go-isatty"
+	"github.com/rasalas/hoist/internal/app"
+	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/term"
 	"github.com/rasalas/hoist/internal/ui/prompt"
 	"github.com/rasalas/hoist/internal/ui/tui"
@@ -15,50 +19,66 @@ import (
 // Version is set at build time by goreleaser.
 var Version = "0.1.0-dev"
 
-// isTerminal is swapped in tests so they never prompt.
-var isTerminal = func(fd uintptr) bool { return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd) }
-
-var flags struct {
-	target string
-	config string
-	plain  bool
+// cli is one invocation of hoist: the runtime it was given, the global
+// flags and the audience they select. Commands get it from their constructor.
+type cli struct {
+	rt    *app.Runtime
+	flags struct {
+		target string
+		config string
+		plain  bool
+	}
+	ui struct {
+		styled      bool // stdout is a terminal and --plain is off
+		interactive bool // styled and stdin is a terminal: TUIs and prompts allowed
+		stdinTTY    bool
+	}
+	jsonW io.Writer // set by --json: the document goes here, human output to stderr
 }
 
-// ui describes how to talk to the user for this run.
-var ui struct {
-	styled      bool // stdout is a terminal and --plain is off
-	interactive bool // styled and stdin is a terminal: TUIs and prompts allowed
-	stdinTTY    bool
-}
-
-var rootCmd = &cobra.Command{
-	Use:   "hoist",
-	Short: "Deploy git changes to FTP, FTPS and SFTP servers",
-	Long: `hoist uploads the files that changed in git to a web server you can only
+// newRootCmd builds the command tree for one run.
+func newRootCmd(rt *app.Runtime) *cobra.Command {
+	c := &cli{rt: rt}
+	root := &cobra.Command{
+		Use:   "hoist",
+		Short: "Deploy git changes to FTP, FTPS and SFTP servers",
+		Long: `hoist uploads the files that changed in git to a web server you can only
 reach over FTP, FTPS or SFTP. It reads .hoist/config.toml or an existing
 .vscode/sftp.json, shows what will change, asks before touching the server,
 and can browse the remote side.`,
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	Version:       Version,
-	PersistentPreRun: func(cmd *cobra.Command, args []string) {
-		outTTY := isTerminal(os.Stdout.Fd())
-		ui.stdinTTY = isTerminal(os.Stdin.Fd())
-		ui.styled = outTTY && !flags.plain && os.Getenv("TERM") != "dumb"
-		ui.interactive = ui.styled && ui.stdinTTY
-		term.Setup(!ui.styled)
-		if !outTTY {
-			term.Width = 0
-		}
-	},
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Version:       Version,
+		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			c.ui.stdinTTY = rt.StdinTTY
+			c.ui.styled = rt.StdoutTTY && !c.flags.plain && rt.Getenv("TERM") != "dumb"
+			c.ui.interactive = c.ui.styled && c.ui.stdinTTY
+			term.W, term.E = rt.Stdout, rt.Stderr
+			term.Setup(!c.ui.styled)
+			if !rt.StdoutTTY {
+				term.Width = 0
+			}
+		},
+	}
+	pf := root.PersistentFlags()
+	pf.StringVarP(&c.flags.target, "target", "t", "", "target name from the config (default: the default or only target)")
+	pf.StringVarP(&c.flags.config, "config", "c", "", "config file (default: .hoist/config.toml or .vscode/sftp.json, searched upward)")
+	pf.BoolVar(&c.flags.plain, "plain", false, "plain output without colors or TUI")
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageErr(err) })
+	root.SetOut(rt.Stdout)
+	root.SetErr(rt.Stderr)
+	root.AddCommand(newStatusCmd(c), newPushCmd(c), newRollbackCmd(c), newMarkCmd(c), newVerifyCmd(c), newRestoreCmd(c),
+		newBackupCmd(c), newCleanCmd(c), newEditCmd(c), newInitCmd(c), newLsCmd(c), newBrowseCmd(c))
+	return root
 }
 
-func init() {
-	pf := rootCmd.PersistentFlags()
-	pf.StringVarP(&flags.target, "target", "t", "", "target name from the config (default: the default or only target)")
-	pf.StringVarP(&flags.config, "config", "c", "", "config file (default: .hoist/config.toml or .vscode/sftp.json, searched upward)")
-	pf.BoolVar(&flags.plain, "plain", false, "plain output without colors or TUI")
-	rootCmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageErr(err) })
+// systemRuntime is the runtime of a real process.
+func systemRuntime() *app.Runtime {
+	isTerm := func(f *os.File) bool { return isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd()) }
+	wd, _ := os.Getwd()
+	return &app.Runtime{Stdout: os.Stdout, Stderr: os.Stderr, Dir: wd, Getenv: os.Getenv,
+		StdinTTY: isTerm(os.Stdin), StdoutTTY: isTerm(os.Stdout), Dial: remote.Dial, Now: time.Now,
+		Line: prompt.Line, YesNo: prompt.YesNo}
 }
 
 // Exit codes.
@@ -111,7 +131,8 @@ func exitCodeOf(err error) int {
 
 // Execute runs the root command.
 func Execute() {
-	err := rootCmd.Execute()
+	rt := systemRuntime()
+	err := newRootCmd(rt).Execute()
 	if err == nil {
 		return
 	}

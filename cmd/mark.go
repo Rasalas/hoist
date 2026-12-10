@@ -15,7 +15,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var markFlags struct {
+type markOptions struct {
 	yes       bool
 	force     bool
 	trustHost bool
@@ -24,10 +24,12 @@ var markFlags struct {
 	apply     string
 }
 
-var markCmd = &cobra.Command{
-	Use:   "mark [commit]",
-	Short: "Record a commit as deployed once the server matches it",
-	Long: `Write the deploy marker for a commit (default HEAD) without uploading
+func newMarkCmd(c *cli) *cobra.Command {
+	o := &markOptions{}
+	cmd := &cobra.Command{
+		Use:   "mark [commit]",
+		Short: "Record a commit as deployed once the server matches it",
+		Long: `Write the deploy marker for a commit (default HEAD) without uploading
 anything, for a server that was deployed by other means. hoist first compares
 every file of the commit with the server, like hoist verify, and writes the
 marker only when all of them match; a mismatch exits 3.
@@ -36,29 +38,27 @@ marker only when all of them match; a mismatch exits 3.
 "mark": "forced". The marker write is backed up, so hoist rollback puts the
 previous marker back. Confirmation works like push: a LIVE target without a
 terminal needs --plan and --apply.`,
-	Example: `  hoist mark
+		Example: `  hoist mark
   hoist mark v1.4.0
   hoist mark --plan --json && hoist mark --apply 3f9c2a1b
   hoist mark -t staging --yes`,
-	Args: cobra.MaximumNArgs(1),
-	RunE: runMark,
-}
-
-func init() {
-	f := markCmd.Flags()
-	f.BoolVarP(&markFlags.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
-	f.BoolVar(&markFlags.force, "force", false, "write the marker even when files do not match")
-	f.BoolVar(&markFlags.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
-	f.BoolVar(&markFlags.json, "json", false, "print the result as JSON (no prompts)")
-	addPlanApplyFlags(markCmd, &markFlags.plan, &markFlags.apply)
-	rootCmd.AddCommand(markCmd)
-}
-
-func runMark(cmd *cobra.Command, args []string) error {
-	if markFlags.json {
-		startJSON()
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error { return c.runMark(cmd, args, o) },
 	}
-	pl, err := newPlanned(nil)
+	f := cmd.Flags()
+	f.BoolVarP(&o.yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
+	f.BoolVar(&o.force, "force", false, "write the marker even when files do not match")
+	f.BoolVar(&o.trustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
+	f.BoolVar(&o.json, "json", false, "print the result as JSON (no prompts)")
+	addPlanApplyFlags(cmd, &o.plan, &o.apply)
+	return cmd
+}
+
+func (c *cli) runMark(cmd *cobra.Command, args []string, o *markOptions) error {
+	if o.json {
+		c.startJSON()
+	}
+	pl, err := c.newPlanned(rangeFlags{}, nil)
 	if err != nil {
 		return err
 	}
@@ -67,17 +67,17 @@ func runMark(cmd *cobra.Command, args []string) error {
 		return usagef("hoist mark needs a git repository")
 	}
 	var saved *savedPlan
-	if markFlags.apply != "" {
+	if o.apply != "" {
 		if err := applyConflicts(cmd, args); err != nil {
 			return err
 		}
-		if saved, err = loadPlan(s.project.Root, markFlags.apply, "mark"); err != nil {
+		if saved, err = c.loadPlan(s.project.Root, o.apply, "mark"); err != nil {
 			return err
 		}
 		if err := saved.checkTarget(t); err != nil {
 			return err
 		}
-		args, markFlags.force = []string{saved.Commit}, saved.Options.Force
+		args, o.force = []string{saved.Commit}, saved.Options.Force
 	}
 	ref := "HEAD"
 	if len(args) == 1 {
@@ -92,39 +92,39 @@ func runMark(cmd *cobra.Command, args []string) error {
 	}
 	commit := rg.Base
 	if saved == nil {
-		if err := confirmable("mark", t.IsLive(), markFlags.yes, markFlags.plan); err != nil {
+		if err := c.confirmable("mark", t.IsLive(), o.yes, o.plan); err != nil {
 			return err
 		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	rep := newRunReport("mark", nil)
+	rep := c.newRunReport("mark", nil)
 	rep.jsonPlan = jsonPlan{Schema: jsonSchema, Command: "mark", Target: targetJSON(t), Uploads: []jsonFile{}, Deletes: []jsonFile{}, Skipped: []jsonSkip{}, Includes: []jsonFile{}}
 	rep.Commit = commit
-	scr := newScreen("mark", projectMeta(s))
+	scr := c.newScreen("mark", projectMeta(s))
 	defer scr.stop()
-	c, conn, err := scr.connect(ctx, t, markFlags.trustHost)
+	client, conn, err := scr.connect(ctx, t, o.trustHost)
 	if err != nil {
 		return rep.fail(failure(err))
 	}
-	defer c.Close()
+	defer client.Close()
 	scr.spin("Reading the deploy marker")
-	current, raw, err := meta.Store{C: c, Root: t.RemoteRoot}.ReadMarker(ctx)
+	current, raw, err := meta.Store{C: client, Root: t.RemoteRoot}.ReadMarker(ctx)
 	scr.stop()
 	rep.MarkerChecked, rep.Marker = err == nil, current
-	scr.print(scr.targetCard(s, append(connStatus(c, conn), markerPart(current, err == nil)...)))
+	scr.print(scr.targetCard(s, append(connStatus(client, conn), markerPart(current, err == nil)...)))
 	if err != nil {
 		return rep.fail(failure(err))
 	}
 
-	vr, err := markVerify(ctx, scr, pl, c, ref, commit)
+	vr, err := markVerify(ctx, scr, pl, client, ref, commit)
 	if err != nil {
 		return rep.fail(err)
 	}
 	rep.Verify = &vr
 	matched := len(vr.Problems) == 0
-	if !matched && !markFlags.force {
+	if !matched && !o.force {
 		rep.Result = "mismatch"
 		scr.verifyCard(pl, vr, view.Muted("nothing was written; hoist mark --force writes the marker anyway"))
 		return rep.done(silentExit(exitDrift))
@@ -141,8 +141,8 @@ func runMark(cmd *cobra.Command, args []string) error {
 		return rep.done(nil)
 	}
 
-	o := newOp(s, c, deploy.KindMark)
-	o.spec.Commit, o.spec.PrevMarker = commit, raw
+	run := newOp(s, client, deploy.KindMark)
+	run.spec.Commit, run.spec.PrevMarker = commit, raw
 	mark := "verified"
 	if !matched {
 		mark = "forced"
@@ -156,13 +156,13 @@ func runMark(cmd *cobra.Command, args []string) error {
 			User: localUser(), HoistVersion: Version, Target: t.Name, Backup: backupID, Mark: mark}
 		return m.Encode()
 	}
-	o.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) { return newMarker(in.BackupID), false }
-	if err := o.inspect(ctx, nil); err != nil {
+	run.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) { return newMarker(in.BackupID), false }
+	if err := run.inspect(ctx, nil); err != nil {
 		return rep.fail(failure(err))
 	}
-	defer o.discard()
-	rep.Backup = o.backupID()
-	f := &flow{scr: scr, o: o, rep: rep, verb: "Mark", force: markFlags.force, yes: markFlags.yes && !t.IsLive(),
+	defer run.discard()
+	rep.Backup = run.backupID()
+	f := &flow{scr: scr, o: run, rep: rep, verb: "Mark", force: o.force, yes: o.yes && !t.IsLive(),
 		extra: 1, done: "deploy marker written",
 		plan: view.Plan{Title: "Mark", Meta: []string{pl.repo.Describe(commit)},
 			Notes: []view.Part{view.Muted(markerChange(current, newMarker("")))}},
@@ -172,7 +172,7 @@ func runMark(cmd *cobra.Command, args []string) error {
 	switch {
 	case saved != nil:
 		return saved.apply(ctx, f)
-	case markFlags.plan:
+	case o.plan:
 		return savePlanFor(f, "mark", nil)
 	}
 	a, err := f.confirm("mark")

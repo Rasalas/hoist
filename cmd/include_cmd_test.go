@@ -493,4 +493,13 @@ func TestIncludeDeletesRemoveFoldersTheyLeaveEmpty(t *testing.T) {
 	if mustGet(t, mem, "/www/dist/pkg/a/one.js") != "1" || mustGet(t, mem, "/www/dist/pkg/two.js") != "2" {
 		t.Errorf("rollback should restore the package: %v", mem.Paths())
 	}
+	m, err := meta.ParseIncludes([]byte(mustGet(t, mem, "/www/.hoist/includes.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"dist/pkg/a/one.js", "dist/pkg/two.js"} {
+		if _, ok := m.Files[k]; !ok {
+			t.Errorf("rollback should record %s in the manifest again: %v", k, m.Files)
+		}
+	}
 }

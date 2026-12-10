@@ -522,7 +522,12 @@ func (r *runner) buildEntries() {
 	m.Entries = nil
 	for _, it := range r.job.Items() {
 		st, _ := in.State(it.Remote)
-		e := ManifestEntry{Path: it.Rel, Existed: st.Exists}
+		e := ManifestEntry{Path: it.Rel, Existed: st.Exists, Include: it.Include}
+		if key, ok := includeKey(r.job.RemoteRoot, it.Remote); ok && r.job.Includes != nil {
+			if _, rec := r.job.Includes.Files[key]; rec {
+				e.Include = true
+			}
+		}
 		switch {
 		case it.Op == Delete:
 			e.Action = ActionDelete

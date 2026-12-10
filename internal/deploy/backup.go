@@ -86,6 +86,8 @@ type ManifestEntry struct {
 	File      string `json:"file,omitempty"`   // saved original, relative to the backup folder
 	NewSize   int64  `json:"new_size,omitempty"`
 	NewSHA256 string `json:"new_sha256,omitempty"` // what the run wrote
+	// Include: an include file or one includes.json recorded, so a rollback records it again.
+	Include bool `json:"include,omitempty"`
 }
 
 // Backups is the .hoist/backups folder of a project.
@@ -257,7 +259,7 @@ func planRollback(m *Manifest, dir string) (RollbackPlan, error) {
 			if e.Action == ActionDelete {
 				kind = gitdiff.Added
 			}
-			rp.Uploads = append(rp.Uploads, Item{Op: Upload, Kind: kind, Rel: e.Path, Local: local, Remote: remotePath, Size: fi.Size()})
+			rp.Uploads = append(rp.Uploads, Item{Op: Upload, Kind: kind, Rel: e.Path, Local: local, Remote: remotePath, Size: fi.Size(), Include: e.Include})
 		case e.Action == ActionCreate:
 			rp.Deletes = append(rp.Deletes, Item{Op: Delete, Kind: gitdiff.Deleted, Rel: e.Path, Remote: remotePath})
 		default:

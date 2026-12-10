@@ -290,6 +290,12 @@ func markerSummary(m *deploy.Marker) string {
 	if m.Uncommitted {
 		s += ", with uncommitted edits"
 	}
+	switch m.Mark {
+	case "verified":
+		s += ", marked after a verify"
+	case "forced":
+		s += ", marked with --force (files did not match)"
+	}
 	return s
 }
 

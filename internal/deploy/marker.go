@@ -28,6 +28,8 @@ type Marker struct {
 	Uncommitted bool `json:"uncommitted,omitempty"`
 	// Backup is the backup id on the machine that deployed.
 	Backup string `json:"backup,omitempty"`
+	// Mark is set by hoist mark: "verified", or "forced" when files did not match.
+	Mark string `json:"mark,omitempty"`
 }
 
 // MarkerPath is where the marker lives below the remote root.

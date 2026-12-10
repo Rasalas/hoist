@@ -27,6 +27,7 @@ const (
 	KindEdit     = "edit"    // hoist edit of one server file
 	KindRestore  = "restore" // hoist restore from a snapshot
 	KindMkdir    = "mkdir"   // a folder created from the remote picker
+	KindMark     = "mark"    // hoist mark wrote the deploy marker
 )
 
 // Manifest states.

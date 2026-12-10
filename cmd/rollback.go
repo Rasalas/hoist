@@ -301,6 +301,7 @@ func rollbackRun(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, saved *
 	}
 	if m.Kind == deploy.KindMkdir && len(dirs) > 0 {
 		f.extra = len(dirs)
+		f.done = fmt.Sprintf("%d empty %s removed", len(dirs), plural(len(dirs), "folder"))
 		f.ask = func(int, int, int64) string {
 			return fmt.Sprintf("Remove %d empty %s on %s?", len(dirs), plural(len(dirs), "folder"), t.Name)
 		}
@@ -311,6 +312,22 @@ func rollbackRun(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, saved *
 			return rep.done(err)
 		}
 		return f.execute(ctx, nil, nil, false)
+	}
+	if len(o.uploads)+len(o.deletes) == 0 && m.Kind == deploy.KindMark {
+		f.extra, f.done = 1, "deploy marker restored"
+		f.plan.Notes = append(f.plan.Notes, view.Muted(markerChange(current, rp.Marker)))
+		f.ask = func(int, int, int64) string { return "Restore the previous deploy marker on " + t.Name + "?" }
+		if rollbackFlags.plan {
+			return savePlanFor(f, "rollback", nil)
+		}
+		if _, _, _, err := f.confirm("rollback"); err != nil {
+			return rep.done(err)
+		}
+		err := f.execute(ctx, nil, nil, false)
+		if o.kept && o.executed {
+			markRolledBack(o, m)
+		}
+		return err
 	}
 	if len(o.uploads)+len(o.deletes) == 0 {
 		f.plan.Empty = "Nothing to roll back: the server already matches the state before " + m.ID + "."

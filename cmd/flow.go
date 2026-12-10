@@ -30,7 +30,8 @@ type flow struct {
 	plan     view.Plan // title, meta and notes; files are filled in
 	files    []view.File
 	deletes  []view.File
-	extra    int                               // changes that are not files (folders to remove)
+	extra    int                               // changes that are not files (folders, the marker)
+	done     string                            // what a run of only such changes did, for the result card
 	ask      func(n, d int, size int64) string // overrides the question
 	// before runs right before Execute with the final selection.
 	before func(ups, dels []deploy.Item)
@@ -360,8 +361,8 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome, written []byte) {
 	if sum.Deleted > 0 {
 		counts = append(counts, fmt.Sprintf("%d deleted", sum.Deleted))
 	}
-	if f.extra > 0 {
-		counts = append(counts, fmt.Sprintf("%d empty %s removed", f.extra, plural(f.extra, "folder")))
+	if f.done != "" {
+		counts = append(counts, f.done)
 	}
 	if len(counts) == 0 {
 		counts = append(counts, "no files changed")
@@ -383,6 +384,9 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome, written []byte) {
 	switch out.State {
 	case deploy.Complete:
 		switch {
+		case f.done != "" && len(out.Results) == 0: // the title already says it
+		case written != nil && o.kind == deploy.KindRollback:
+			parts = append(parts, view.OK(th, "deploy marker restored"))
 		case written != nil:
 			parts = append(parts, view.OK(th, "deploy marker updated"))
 		case o.kind == deploy.KindDeploy:
@@ -391,7 +395,7 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome, written []byte) {
 			parts = append(parts, view.OK(th, "deploy marker restored"))
 		}
 		// Removed folders are not recorded, so a folder-only rollback has nothing to undo.
-		if len(out.Results) > 0 || written != nil || o.marked || len(o.mkdirs) > 0 {
+		if len(out.Results) > 0 || o.marked || len(o.mkdirs) > 0 {
 			parts = append(parts, backup)
 		}
 		scr.message(true, "Done "+th.Glyphs.Sep+" "+what, parts...)

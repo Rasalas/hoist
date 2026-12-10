@@ -134,6 +134,8 @@ type jsonRun struct {
 	Written    *deploy.Marker `json:"written_marker,omitempty"`
 	Plan       *jsonPlanRef   `json:"plan,omitempty"`    // --plan: the saved plan
 	PlanID     string         `json:"plan_id,omitempty"` // --apply: the plan that ran
+	Commit     string         `json:"commit,omitempty"`  // hoist mark: the commit recorded
+	Verify     *jsonVerify    `json:"verify,omitempty"`  // hoist mark: the comparison before writing
 }
 
 type jsonDrift struct {

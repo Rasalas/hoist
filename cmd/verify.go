@@ -340,7 +340,7 @@ func verifyCompare(pl *planned, rep jsonVerify) string {
 }
 
 // verifyCard prints the result of a verify.
-func (s *screen) verifyCard(pl *planned, rep jsonVerify) {
+func (s *screen) verifyCard(pl *planned, rep jsonVerify, more ...view.Part) {
 	th := term.T
 	var parts []view.Part
 	parts = append(parts, view.Muted("compared with "+verifyCompare(pl, rep)))
@@ -371,8 +371,12 @@ func (s *screen) verifyCard(pl *planned, rep jsonVerify) {
 	if shown > 200 {
 		parts = append(parts, view.Muted(fmt.Sprintf("and %d more (--json lists all)", shown-200)))
 	}
+	parts = append(parts, more...)
 	if rep.Result == "match" {
-		msg := fmt.Sprintf("All %d %s match", rep.Checked, plural(rep.Checked, "file"))
+		msg := fmt.Sprintf("All %d files match", rep.Checked)
+		if rep.Checked == 1 {
+			msg = "The 1 file matches"
+		}
 		if rep.Fast {
 			msg += " by size"
 		}

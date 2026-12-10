@@ -390,6 +390,9 @@ func savePlanFor(f *flow, command string, pl *planned) error {
 		}
 	}
 	sp.Options.Force, sp.Options.Clean = f.force, f.clean
+	if command == "mark" {
+		sp.Commit = f.o.commit
+	}
 	if err := sp.save(f.o.sess.project.Root); err != nil {
 		return f.rep.done(failure(fmt.Errorf("save the plan: %w", err)))
 	}

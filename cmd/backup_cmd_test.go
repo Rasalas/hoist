@@ -38,6 +38,7 @@ func snapshots(t *testing.T, dir string) []*snapshot.Manifest {
 }
 
 func TestBackupCopiesTheServerIncrementally(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	mem := fakeServer(t, siteServer())
 	out, errOut, code := run(t, dir, "backup", "--exclude", "/wp-content/cache/")
@@ -115,6 +116,7 @@ func TestBackupCopiesTheServerIncrementally(t *testing.T) {
 }
 
 func TestBackupWithFailuresIsKeptButIncomplete(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	f := &remotetest.Faults{Client: remotetest.NewMem(siteServer()), OnDownload: remotetest.FailOn("a.jpg")}
 	fakeServerClient(t, f)
@@ -139,6 +141,7 @@ func TestBackupWithFailuresIsKeptButIncomplete(t *testing.T) {
 }
 
 func TestRestorePutsTheSnapshotBackAndRollbackUndoesIt(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, siteServer())
 	if out, errOut, code := run(t, dir, "backup"); code != 0 {
@@ -202,6 +205,7 @@ func TestRestorePutsTheSnapshotBackAndRollbackUndoesIt(t *testing.T) {
 }
 
 func TestPartialRestoreLeavesTheMarker(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, siteServer())
 	if _, _, code := run(t, dir, "backup"); code != 0 {
@@ -228,6 +232,7 @@ func TestPartialRestoreLeavesTheMarker(t *testing.T) {
 }
 
 func TestRestoreRefusesLiveWithoutConfirmation(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	fakeServer(t, siteServer())
 	if _, _, code := run(t, dir, "backup"); code != 0 {
@@ -240,6 +245,7 @@ func TestRestoreRefusesLiveWithoutConfirmation(t *testing.T) {
 }
 
 func TestRestoreFindsCaseCollidingFiles(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, map[string]string{"/www/Readme.txt": "upper", "/www/readme.txt": "lower"})
 	if out, errOut, code := run(t, dir, "backup"); code != 0 {

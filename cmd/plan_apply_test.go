@@ -43,6 +43,7 @@ func savePlan(t *testing.T, dir string, args ...string) string {
 }
 
 func TestPlanThenApplyOnALiveTarget(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	mem := fakeServer(t, atBase())
 	id := savePlan(t, dir, "--delete")
@@ -74,6 +75,7 @@ func TestPlanThenApplyOnALiveTarget(t *testing.T) {
 }
 
 func TestApplyRefusesWhatChanged(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		change func(t *testing.T, dir string, mem *remotetest.Mem)
@@ -119,6 +121,7 @@ func TestApplyRefusesWhatChanged(t *testing.T) {
 }
 
 func TestApplyRejectsOtherFlagsAndUnknownIDs(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	fakeServer(t, atBase())
 	id := savePlan(t, dir)
@@ -137,6 +140,7 @@ func TestApplyRejectsOtherFlagsAndUnknownIDs(t *testing.T) {
 }
 
 func TestPlanWithDriftSavesNothing(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	fakeServer(t, map[string]string{"/www/index.php": "hotfix", "/www/old.php": "x"})
 	_, _, code := run(t, dir, "push", "--plan")
@@ -149,6 +153,7 @@ func TestPlanWithDriftSavesNothing(t *testing.T) {
 }
 
 func TestRollbackPlanAndApply(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	mem := fakeServer(t, atBase())
 	if _, errOut, code := run(t, dir, "push", "--apply", savePlan(t, dir)); code != 0 {
@@ -171,6 +176,7 @@ func TestRollbackPlanAndApply(t *testing.T) {
 }
 
 func TestCreatedFolderIsRemovedByRollbackWhileEmpty(t *testing.T) {
+	t.Parallel()
 	for _, keep := range []bool{false, true} {
 		dir := project(t, "staging")
 		mem := fakeServer(t, atBase())
@@ -201,6 +207,7 @@ func TestCreatedFolderIsRemovedByRollbackWhileEmpty(t *testing.T) {
 }
 
 func TestRollingBackTheRemoteRootFolderWarns(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, map[string]string{})
 	s := &app.Session{Project: &config.Project{Root: dir}, Target: &config.Target{Name: "web", RemoteRoot: "/www"}}

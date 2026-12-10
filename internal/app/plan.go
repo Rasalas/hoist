@@ -339,7 +339,7 @@ func (pl *planned) newMarker(backupID string) ([]byte, bool) {
 	}
 	dirty := pl.rf.Uncommitted || pl.dirtyPlanned > 0
 	m := &meta.Marker{
-		Schema: meta.MarkerSchema, Commit: head, Branch: pl.repo.Branch(), DeployedAt: pl.app.RT.now().UTC().Truncate(time.Second),
+		Schema: meta.MarkerSchema, Commit: head, Branch: pl.repo.Branch(pl.app.RT.Getenv), DeployedAt: pl.app.RT.now().UTC().Truncate(time.Second),
 		User: pl.app.localUser(), HoistVersion: pl.app.RT.Version, Target: pl.sess.Target.Name, Uncommitted: dirty, Backup: backupID,
 	}
 	return m.Encode(), true

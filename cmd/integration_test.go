@@ -36,8 +36,7 @@ func liveProject(t *testing.T, s testservers.Server) (dir, root string) {
 		cfg += "tls_verify = false\n"
 	}
 	write(t, dir, ".hoist/config.toml", cfg)
-	t.Setenv("HOIST_IT_PASSWORD", testservers.Password)
-	t.Setenv("HOIST_KNOWN_HOSTS", filepath.Join(t.TempDir(), "known_hosts"))
+	setenv(t, "HOIST_IT_PASSWORD", testservers.Password)
 	return dir, root
 }
 

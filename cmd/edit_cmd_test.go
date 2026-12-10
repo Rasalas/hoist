@@ -20,12 +20,12 @@ func editEnv(t *testing.T, script string, answers ...string) (tmp string) {
 	rt := testRuntime(t)
 	rt.StdinTTY, rt.StdoutTTY = true, true
 	tmp = t.TempDir()
-	t.Setenv("TMPDIR", tmp)
+	rt.TempDir = tmp
 	bin := filepath.Join(t.TempDir(), "fake-editor")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("VISUAL", bin)
+	setenv(t, "VISUAL", bin)
 	rt.Line = func(q string) (string, error) {
 		if len(answers) == 0 {
 			t.Errorf("unexpected prompt %q", q)
@@ -57,6 +57,7 @@ func editServer() map[string]string {
 }
 
 func TestEditNeedsATerminal(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	fakeServer(t, editServer())
 	_, errOut, code := run(t, dir, "edit", ".htaccess", "--yes")
@@ -66,6 +67,7 @@ func TestEditNeedsATerminal(t *testing.T) {
 }
 
 func TestEditUploadsWithABackupThatRollbackUndoes(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	srv := editServer()
 	delete(srv, "/www/.hoist/deployed.json")
@@ -104,6 +106,7 @@ func TestEditUploadsWithABackupThatRollbackUndoes(t *testing.T) {
 }
 
 func TestEditWithoutChangesUploadsNothing(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, editServer())
 	tmp := editEnv(t, "true")
@@ -120,6 +123,7 @@ func TestEditWithoutChangesUploadsNothing(t *testing.T) {
 }
 
 func TestEditorFailureUploadsNothingAndCleansUp(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, editServer())
 	tmp := editEnv(t, `echo changed > "$1"; exit 1`)
@@ -133,6 +137,7 @@ func TestEditorFailureUploadsNothingAndCleansUp(t *testing.T) {
 }
 
 func TestEditRefusals(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	fakeServer(t, editServer())
 	for _, c := range []struct {
@@ -158,6 +163,7 @@ func TestEditRefusals(t *testing.T) {
 }
 
 func TestEditStopsWhenTheServerChangedMeanwhile(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	mem := remotetest.NewMem(editServer())
 	downloads := 0
@@ -202,6 +208,7 @@ func TestEditStopsWhenTheServerChangedMeanwhile(t *testing.T) {
 }
 
 func TestEditAgainThenUploadOnALiveTarget(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	mem := fakeServer(t, editServer())
 	// Prompts: edit again, upload, then "write to working tree?" (index.php is tracked).
@@ -227,6 +234,7 @@ func TestEditAgainThenUploadOnALiveTarget(t *testing.T) {
 }
 
 func TestEditQuitUploadsNothing(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, editServer())
 	tmp := editEnv(t, `echo x >> "$1"`, "q")

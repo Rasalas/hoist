@@ -38,6 +38,7 @@ func includeServer() map[string]string {
 }
 
 func TestRangePushHintsAtChangedIncludeFiles(t *testing.T) {
+	t.Parallel()
 	dir := includeProject(t)
 	mem := fakeServer(t, includeServer())
 	out, errOut, code := run(t, dir, "push", "--yes")
@@ -56,6 +57,7 @@ func TestRangePushHintsAtChangedIncludeFiles(t *testing.T) {
 }
 
 func TestWithIncludesUploadsChangedIncludeFiles(t *testing.T) {
+	t.Parallel()
 	dir := includeProject(t)
 	mem := fakeServer(t, includeServer())
 	if _, errOut, code := run(t, dir, "push", "--yes"); code != 0 {
@@ -109,6 +111,7 @@ func TestWithIncludesUploadsChangedIncludeFiles(t *testing.T) {
 }
 
 func TestWithIncludesFastSkipsEqualSizes(t *testing.T) {
+	t.Parallel()
 	dir := includeProject(t)
 	cfg, _ := os.ReadFile(filepath.Join(dir, ".hoist/config.toml"))
 	write(t, dir, ".hoist/config.toml", string(cfg)+"include_with_ranges = true\n")

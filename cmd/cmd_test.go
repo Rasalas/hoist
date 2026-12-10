@@ -24,12 +24,30 @@ func testRuntime(t *testing.T) *app.Runtime {
 		return rt.(*app.Runtime)
 	}
 	noTerminal := errors.New("no terminal in tests")
-	rt := &app.Runtime{LookupEnv: os.LookupEnv, Dial: remote.Dial, Now: time.Now, Version: Version,
-		Line:  func(string) (string, error) { return "", noTerminal },
-		YesNo: func(string, bool) (bool, error) { return false, noTerminal }}
+	env := map[string]string{"HOIST_KNOWN_HOSTS": filepath.Join(t.TempDir(), "known_hosts")}
+	for _, k := range []string{"HOME", "PATH"} {
+		env[k] = os.Getenv(k)
+	}
+	rt := &app.Runtime{Dial: remote.Dial, Now: time.Now, Version: Version, TempDir: t.TempDir(),
+		LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok },
+		Line:      func(string) (string, error) { return "", noTerminal },
+		YesNo:     func(string, bool) (bool, error) { return false, noTerminal }}
 	runtimes.Store(t, rt)
 	t.Cleanup(func() { runtimes.Delete(t) })
 	return rt
+}
+
+// setenv sets a variable in the test's runtime only; the process
+// environment stays untouched, so tests run in parallel.
+func setenv(t *testing.T, k, v string) {
+	rt := testRuntime(t)
+	prev := rt.LookupEnv
+	rt.LookupEnv = func(key string) (string, bool) {
+		if key == k {
+			return v, true
+		}
+		return prev(key)
+	}
 }
 
 // run executes hoist with args in dir, as a non-interactive process would.
@@ -97,6 +115,7 @@ func project(t *testing.T, env string) string {
 }
 
 func TestStatusPorcelain(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	out, errOut, code := run(t, dir, "status", "--porcelain")
 	if code != 0 {
@@ -108,6 +127,7 @@ func TestStatusPorcelain(t *testing.T) {
 }
 
 func TestStatusPlainShowsLiveTargetAndDeletes(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	out, _, code := run(t, dir, "status")
 	if code != 0 {
@@ -124,6 +144,7 @@ func TestStatusPlainShowsLiveTargetAndDeletes(t *testing.T) {
 }
 
 func TestPushRefusesLiveWithoutTerminal(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	_, errOut, code := run(t, dir, "push")
 	if code != exitUsage || !strings.Contains(errOut, "hoist push --plan") || !strings.Contains(errOut, "hoist push --apply <plan id>") {
@@ -142,6 +163,7 @@ func TestPushRefusesLiveWithoutTerminal(t *testing.T) {
 }
 
 func TestPushStagingNeedsYes(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	_, errOut, code := run(t, dir, "push")
 	if code != exitUsage || !strings.Contains(errOut, "--yes") {
@@ -150,6 +172,7 @@ func TestPushStagingNeedsYes(t *testing.T) {
 }
 
 func TestDryRunNeverConnects(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	out, errOut, code := run(t, dir, "push", "--dry-run", "--delete")
 	if code != 0 {
@@ -161,8 +184,8 @@ func TestDryRunNeverConnects(t *testing.T) {
 }
 
 func TestConfirmedPushFailsToConnectWithExitOne(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
-	t.Setenv("HOIST_KNOWN_HOSTS", filepath.Join(t.TempDir(), "kh"))
 	_, errOut, code := run(t, dir, "push", "--yes")
 	if code != exitFailure || !strings.Contains(errOut, "connect to deploy.example.invalid") {
 		t.Errorf("code %d, stderr: %s", code, errOut)
@@ -170,6 +193,7 @@ func TestConfirmedPushFailsToConnectWithExitOne(t *testing.T) {
 }
 
 func TestInitFromVSCodeDropsPlaintextPassword(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write(t, dir, ".vscode/sftp.json", `{"name": "Shop", "host": "h.example.invalid", "protocol": "ftp", "username": "u",
 		"password": "very-secret", "remotePath": "/httpdocs", "uploadOnSave": true}`)
@@ -201,6 +225,7 @@ func TestInitFromVSCodeDropsPlaintextPassword(t *testing.T) {
 }
 
 func TestInitTemplateIsIncompleteOnPurpose(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if _, errOut, code := run(t, dir, "init"); code != 0 {
 		t.Fatalf("code %d: %s", code, errOut)
@@ -213,6 +238,7 @@ func TestInitTemplateIsIncompleteOnPurpose(t *testing.T) {
 }
 
 func TestMissingConfig(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	git(t, dir, "init", "-q")
 	_, errOut, code := run(t, dir, "status")

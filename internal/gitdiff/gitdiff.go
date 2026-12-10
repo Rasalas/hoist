@@ -161,13 +161,13 @@ func (r *Repo) Describe(sha string) string {
 }
 
 // Branch returns the checked-out branch, falling back to the CI's ref name
-// on a detached HEAD.
-func (r *Repo) Branch() string {
+// (read with getenv) on a detached HEAD.
+func (r *Repo) Branch(getenv func(string) string) string {
 	if out, err := git(r.Root, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
 		return strings.TrimSpace(out)
 	}
 	for _, env := range []string{"GITHUB_REF_NAME", "CI_COMMIT_REF_NAME"} {
-		if v := os.Getenv(env); v != "" {
+		if v := getenv(env); v != "" {
 			return v
 		}
 	}

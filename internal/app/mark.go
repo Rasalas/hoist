@@ -115,7 +115,7 @@ func (a *App) Mark(ctx context.Context, o MarkOptions) error {
 	}
 	branch := ""
 	if head, err := pl.repo.ResolveExact("HEAD", "HEAD"); err == nil && head.Head == commit {
-		branch = pl.repo.Branch()
+		branch = pl.repo.Branch(a.RT.Getenv)
 	}
 	newMarker := func(backupID string) []byte {
 		m := &meta.Marker{Schema: meta.MarkerSchema, Commit: commit, Branch: branch, DeployedAt: a.RT.now().UTC().Truncate(time.Second),

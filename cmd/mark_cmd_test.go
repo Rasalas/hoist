@@ -33,6 +33,7 @@ func serverMarker(t *testing.T, mem *remotetest.Mem) *meta.Marker {
 }
 
 func TestMarkWritesTheMarkerOnlyWhenTheServerMatches(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	head := revParse(t, dir, "HEAD")
 	base := revParse(t, dir, "HEAD~1")
@@ -87,6 +88,7 @@ func TestMarkWritesTheMarkerOnlyWhenTheServerMatches(t *testing.T) {
 }
 
 func TestMarkOnALiveTargetNeedsPlanAndApply(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	head := revParse(t, dir, "HEAD")
 	mem := fakeServer(t, map[string]string{"/www/index.php": "v2"})

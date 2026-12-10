@@ -41,6 +41,7 @@ func mustGet(t *testing.T, m *remotetest.Mem, p string) string {
 }
 
 func TestPushWritesMarkerThatBecomesTheBase(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, atBase())
 	out, errOut, code := run(t, dir, "push", "--yes", "--delete")
@@ -73,6 +74,7 @@ func TestPushWritesMarkerThatBecomesTheBase(t *testing.T) {
 }
 
 func TestSinceRemoteWithoutMarkerStops(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	fakeServer(t, atBase())
 	_, errOut, code := run(t, dir, "push", "--yes", "--since", "remote")
@@ -82,6 +84,7 @@ func TestSinceRemoteWithoutMarkerStops(t *testing.T) {
 }
 
 func TestDriftStopsPushUnlessForced(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	files := atBase()
 	files["/www/index.php"] = "hotfix on the server"
@@ -109,6 +112,7 @@ func TestDriftStopsPushUnlessForced(t *testing.T) {
 }
 
 func TestPushJSON(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	fakeServer(t, atBase())
 	out, errOut, code := run(t, dir, "push", "--yes", "--json")
@@ -141,6 +145,7 @@ func TestPushJSON(t *testing.T) {
 }
 
 func TestRollbackRestoresThePreviousState(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, atBase())
 	if _, errOut, code := run(t, dir, "push", "--yes", "--delete"); code != 0 {
@@ -170,6 +175,7 @@ func TestRollbackRestoresThePreviousState(t *testing.T) {
 }
 
 func TestRollbackRefusesWhenSomeoneDeployedSince(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, atBase())
 	if _, _, code := run(t, dir, "push", "--yes"); code != 0 {
@@ -187,6 +193,7 @@ func TestRollbackRefusesWhenSomeoneDeployedSince(t *testing.T) {
 }
 
 func TestSinceDateResolvesACommit(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	out, errOut, code := run(t, dir, "status", "--offline", "--since-date", "2090-01-01")
 	if code != 0 || !strings.Contains(out, "HEAD") {
@@ -199,6 +206,7 @@ func TestSinceDateResolvesACommit(t *testing.T) {
 }
 
 func TestVerifyReportsMissingDifferentAndExtraFiles(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	write(t, dir, "img/logo.svg", "<svg/>")
 	git(t, dir, "add", "-A")
@@ -245,6 +253,7 @@ func TestVerifyReportsMissingDifferentAndExtraFiles(t *testing.T) {
 }
 
 func TestVerifyRefComparesThatCommit(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	fakeServer(t, atBase())
 	if out, errOut, code := run(t, dir, "verify", "--ref", "origin/main"); code != 0 {
@@ -256,6 +265,7 @@ func TestVerifyRefComparesThatCommit(t *testing.T) {
 }
 
 func TestVerifySinceChecksDeletesAreGone(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	fakeServer(t, map[string]string{"/www/index.php": "v2", "/www/old.php": "x"})
 	out, _, code := run(t, dir, "verify", "--since", "origin/main")
@@ -265,6 +275,7 @@ func TestVerifySinceChecksDeletesAreGone(t *testing.T) {
 }
 
 func TestCleanRemovesLeftovers(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, map[string]string{
 		"/www/index.php":                            "v2",
@@ -288,6 +299,7 @@ func TestCleanRemovesLeftovers(t *testing.T) {
 }
 
 func TestCleanOnLiveNeedsAPlan(t *testing.T) {
+	t.Parallel()
 	dir := project(t, "")
 	mem := fakeServer(t, map[string]string{
 		"/www/index.php":                 "v2",

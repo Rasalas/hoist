@@ -94,7 +94,7 @@ func waitBanner(addr string) error {
 func (s Server) Target(root string) *config.Target {
 	t := &config.Target{Name: s.Name, Protocol: s.Protocol, Host: "localhost", Port: s.Port, User: User, RemoteRoot: root}
 	if s.Protocol == remote.SSH {
-		t.Strategy = config.StrategyFilePhase // releases are not implemented yet
+		t.Strategy = config.StrategyFilePhase // the engine tests run file-phase here too; release tests set their own
 	}
 	return t
 }

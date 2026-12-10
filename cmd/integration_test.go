@@ -302,6 +302,57 @@ type liveConn struct {
 	root string
 }
 
+// Include deletes remove the folders they leave empty, but never one with
+// a file hoist did not upload, hidden or not; rollback recreates them.
+func TestLiveIncludeDeletesRemoveEmptiedFolders(t *testing.T) {
+	testservers.Each(t, func(t *testing.T, s testservers.Server) {
+		dir, root := liveProject(t, s)
+		h := "--trust-host-key"
+		for _, p := range []string{"vendor/acme/one/src/a.php", "vendor/acme/one/b.php", "vendor/acme/two/src/c.php", "vendor/acme/two/d.php"} {
+			write(t, dir, p, p)
+		}
+		var doc struct {
+			Result      string   `json:"result"`
+			IncludesW   bool     `json:"includes_written"`
+			RemovedDirs []string `json:"removed_dirs"`
+			Warnings    []string `json:"warnings"`
+		}
+		out, errOut, code := run(t, dir, "push", "--yes", h, "--all", "--json")
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 0 || !doc.IncludesW {
+			t.Fatalf("--all: %d %v\n%s\n%s", code, err, out, errOut)
+		}
+		srv := liveClient(t, s, root)
+		ctx := context.Background()
+		if err := srv.Upload(ctx, strings.NewReader("theirs"), root+"/vendor/acme/one/src/.foreign"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(dir, "vendor/acme")); err != nil {
+			t.Fatal(err)
+		}
+		doc.RemovedDirs = nil
+		out, errOut, code = run(t, dir, "push", "--yes", h, "--delete", "--json")
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 0 || doc.Result != "complete" {
+			t.Fatalf("delete: %d %v\n%s\n%s", code, err, out, errOut)
+		}
+		if strings.Join(doc.RemovedDirs, ",") != "vendor/acme/two/src,vendor/acme/two" || len(doc.Warnings) != 0 {
+			t.Errorf("removed %v, warnings %v", doc.RemovedDirs, doc.Warnings)
+		}
+		if _, err := srv.Stat(ctx, root+"/vendor/acme/two"); err == nil {
+			t.Error("vendor/acme/two should be gone")
+		}
+		if got := srv.get(t, "vendor/acme/one/src/.foreign"); got != "theirs" {
+			t.Errorf(".foreign = %q", got)
+		}
+		out, errOut, code = run(t, dir, "rollback", "--yes", h)
+		if code != 0 {
+			t.Fatalf("rollback: %d\n%s\n%s", code, out, errOut)
+		}
+		if got := srv.get(t, "vendor/acme/two/src/c.php"); got != "vendor/acme/two/src/c.php" {
+			t.Errorf("rollback: c.php = %q", got)
+		}
+	})
+}
+
 func liveClient(t *testing.T, s testservers.Server, root string) *liveConn {
 	return &liveConn{Client: s.Dial(t, root), root: root}
 }

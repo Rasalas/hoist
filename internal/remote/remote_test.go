@@ -32,6 +32,9 @@ func TestJoinAndRel(t *testing.T) {
 		{"httpdocs", "httpdocs/x", "x", true},
 		{"", "x/y", "x/y", true},
 		{"", "/x", "", false},
+		{"/", "/a/b", "a/b", true},
+		{"/", "/", "", false},
+		{"/", "a", "", false},
 	} {
 		got, ok := Rel(c.root, c.p)
 		if got != c.want || ok != c.ok {

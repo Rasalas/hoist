@@ -123,6 +123,12 @@ func Rel(root, p string) (string, bool) {
 		}
 		return p, true
 	}
+	if root == "/" {
+		if p == "/" || !strings.HasPrefix(p, "/") {
+			return "", false
+		}
+		return p[1:], true
+	}
 	if !strings.HasPrefix(p, root+"/") {
 		return "", false
 	}

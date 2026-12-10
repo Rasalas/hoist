@@ -247,6 +247,16 @@ type jsonRun struct {
 	PreviousRelease string        `json:"previous_release,omitempty"`
 	Tasks           []task.Result `json:"tasks,omitempty"`
 	Pruned          []string      `json:"pruned,omitempty"`
+	// MassDelete: the run deletes more than the target's limit (ADR 047).
+	MassDelete *jsonMassDelete `json:"mass_delete,omitempty"`
+}
+
+type jsonMassDelete struct {
+	Count   int    `json:"count"`
+	Total   int    `json:"total,omitempty"`
+	Percent int    `json:"percent,omitempty"`
+	Folders string `json:"folders"`
+	Allowed bool   `json:"allowed"`
 }
 
 // jsonPlanRef is the plan block of --plan and --apply output.
@@ -284,6 +294,9 @@ func runJSON(r *app.RunReport) jsonRun {
 	if r.Verify != nil {
 		v := verifyJSON(r.Verify)
 		out.Verify = &v
+	}
+	if m := r.MassDelete; m != nil {
+		out.MassDelete = &jsonMassDelete{Count: m.Count, Total: m.Total, Percent: m.Percent, Folders: m.Folders, Allowed: m.Allowed}
 	}
 	return out
 }

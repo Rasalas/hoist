@@ -1,0 +1,21 @@
+[7m [0m[1;7mhoist[0m[7m [0m [1mpush[0m   [2macme-shop · production[0m
+
+┃ [7m [0m[1;7mLIVE[0m[7m [0m  [1mproduction[0m  [2mftps://deploy@acme-shop.invalid:21/httpdocs[0m
+┃ ✓ [2msigned in with Keychain[0m[2m · [0m[2mFTPS[0m
+┃ [2mdeployed 3f9c2a1 · 2026-12-08 09:14 UTC by alex from main[0m
+
+┃ [1mPlan[0m  [2m3f9c2a1..8e41b07 · 1 commit · 1 file · 1.9 KB[0m
+┃
+┃ [1m~[0m [2mroutes/[0mweb.php                      +1      [2m0[0m
+┃
+┃ [2m▸[0m [4;4ma[0m[4;4mp[0m[4;4mp[0m[4;4m/[0m[4;4mB[0m[4;4mi[0m[4;4ml[0m[4;4ml[0m[4;4mi[0m[4;4mn[0m[4;4mg[0m[4;4m/[0m  [2m41 files[0m               [2m0[0m  −1640
+┃ [2m▸[0m [4;4mr[0m[4;4me[0m[4;4ms[0m[4;4mo[0m[4;4mu[0m[4;4mr[0m[4;4mc[0m[4;4me[0m[4;4ms[0m[4;4m/[0m[4;4mv[0m[4;4mi[0m[4;4me[0m[4;4mw[0m[4;4ms[0m[4;4m/[0m[4;4mb[0m[4;4mi[0m[4;4ml[0m[4;4ml[0m[4;4mi[0m[4;4mn[0m[4;4mg[0m[4;4m/[0m  [2m22 files[0m   [2m0[0m   −264
+┃
+┃ ! 63 deletes: 30 % of the 204 files, unusually many · app/ 41, resources/ 22
+┃ [2mis the base on the wrong branch or commit? confirm them in the review, or with[0m
+┃ [2m--allow-mass-delete[0m
+
+  [1mUpload 1 file and delete 63 to production?[0m
+  [2mLIVE · 1.9 KB · unusually many deletes confirmed[0m
+  [7m [0m[1;7m› Upload[0m[7m [0m     Cancel 
+  [1;2menter[0m[3;2m upload[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m[3;2m · [0m[1;2mm[0m[3;2m many deletes[0m[3;2m · [0m[1;2m↑[0m[3;2m files[0m[3;2m · [0m[1;2mv[0m[3;2m list all[0m

@@ -499,3 +499,21 @@ func TestSSHTargetErrors(t *testing.T) {
 		t.Errorf("opcache with url: %v", err)
 	}
 }
+
+func TestDeleteLimits(t *testing.T) {
+	ftp := "[targets.app]\nprotocol = \"ftps\"\nhost = \"h.invalid\"\nuser = \"u\"\n"
+	for cfg, want := range map[string][2]int{"": {50, 20}, "max_deletes = 0\nmax_deletes_percent = 0\n": {0, 0}, "max_deletes = 500\nmax_deletes_percent = 100\n": {500, 100}} {
+		f, err := ParseTOML([]byte(ftp + cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, p := f.Targets["app"].DeleteLimits(); n != want[0] || p != want[1] {
+			t.Errorf("%q: %d %d", cfg, n, p)
+		}
+	}
+	for cfg, want := range map[string]string{"max_deletes = -1\n": "max_deletes must be", "max_deletes_percent = 101\n": "between 0 (off) and 100", "max_deletes_percent = -5\n": "between 0"} {
+		if _, err := ParseTOML([]byte(ftp + cfg)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", cfg, err)
+		}
+	}
+}

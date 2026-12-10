@@ -192,6 +192,11 @@ Cancelling leaves `Aborted; nothing changed.` (stderr) and exit 130.
 - **Risky files** get a warning-colored line below the row
   (`! risky: matches *.sql`, `! risky files below` on a folder) and a note
   under the plan. On LIVE they start deselected; `r` toggles them.
+- **Many deletes** (ADR 047): when the deletes that will run pass the target's
+  limit, a warning note counts them with the share of the target's files and
+  the top folders (`! 63 deletes: 30 % of the 204 files, unusually many ·
+  app/ 41, resources/ 22`), and a muted note asks whether the base is on the
+  wrong branch or commit and says how to confirm them.
 - **Drift**: a file that changed on the server since the base gets a warning
   line below it (`! changed on the server since 3f9c2a1`).
 - **Merged with the server**: an upload that `hoist pull` (or `p` in the
@@ -236,6 +241,7 @@ are ignored).
 | pgdn end | — | page down, last row |
 | / | — | filter by path; enter keeps it, esc clears |
 | d | arm or disarm deletes | same |
+| m | confirm unusually many deletes (when there are) | same |
 | p | — | on a drifted upload: merge the server's change into the local file (push, filephase) |
 | x | remove leftover temp files first (when there are any) | same |
 | v | print every file | same |
@@ -252,6 +258,17 @@ are ignored).
   to Cancel and the line says why (`1 selected file changed on the server —
   deselect, p on a row merges the server's change, or re-run with --force`;
   without `p`: `deselect, or re-run with --force`).
+- **Many deletes**: when the selected deletes pass the target's limit, the
+  primary button is disabled the same way and the warning line repeats the
+  count (`63 deletes: 30 % of the 204 files, unusually many — is the base on
+  the wrong branch or commit? m confirms the deletes, d leaves them out`).
+  `m` is the extra step, like `r` for risky files: it confirms the deletes,
+  moves focus to the primary button, and the question's meta adds
+  `unusually many deletes confirmed`; `m` again takes it back. The hint lists
+  `m many deletes` right after `esc cancel`, so a narrow bar keeps it. A line
+  prompt asks `Delete 63 files (30 % of 204)? That is unusually many [y/N]`
+  before its usual question. `--yes`, `--plan` and `--apply` need
+  `--allow-mass-delete`; `--force` does not replace it.
 - **p (pull)**: on a drifted upload row, `p` runs `hoist pull` for that file
   with the server copy the check backed up; a muted `merging with the server…`
   line shows meanwhile. A clean merge replaces the row (no drift, merged note,
@@ -267,7 +284,7 @@ are ignored).
 - Without any terminal nothing is asked: staging and dev need `--yes`, LIVE
   needs `--plan` and `--apply <id>` (ADR 019). `--yes` never confirms LIVE.
 - **Whole release**: a release runs as one; space, `d` and `r` do nothing and
-  their hints are gone, ↑ still browses the rows and their diffs. The question
+  their hints are gone (`m` still confirms many deletes), ↑ still browses the rows and their diffs. The question
   names the release: `Deploy release 20261210T091500Z-8e41b07 to production?`.
 
 ### Tasks

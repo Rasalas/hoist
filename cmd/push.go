@@ -51,7 +51,12 @@ then uploads them without the comparison.
 Risky files (database dumps, .env files, archives, logs, keys, tests/; see
 README) are marked in the plan. On LIVE targets they start deselected: r in
 the review selects them (space selects one; folders never do), --allow-risky
-keeps them selected (also in --plan).`,
+keeps them selected (also in --plan).
+
+A push that deletes unusually many files (more than max_deletes, default 50,
+or max_deletes_percent of the target's files, default 20) needs one more
+step: m in the review, or --allow-mass-delete. --yes, --plan and --apply
+refuse such a run without the flag; --force does not replace it.`,
 		Example: `  hoist push
   hoist push --dry-run
   hoist push wp-content/themes/acme/style.css
@@ -78,6 +83,7 @@ keeps them selected (also in --plan).`,
 	f.BoolVar(&o.Fast, "fast", false, "without an include manifest: compare include files by size only")
 	f.BoolVar(&o.NoCache, "no-cache", false, "release targets: build without the kept composer/npm caches")
 	f.BoolVar(&o.AllowRisky, "allow-risky", false, "keep risky files (dumps, .env, archives, keys) selected on LIVE targets")
+	f.BoolVar(&o.AllowMassDelete, "allow-mass-delete", false, "confirm more deletes than the target's max_deletes limits (also in --plan)")
 	addPlanApplyFlags(cmd, &o.Plan, &o.Apply)
 	return cmd
 }

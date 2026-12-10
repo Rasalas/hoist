@@ -76,6 +76,8 @@ type Spec struct {
 	Task *TaskRun
 	// Docroot is a docroot change (hoist docroot, ADR 041).
 	Docroot *DocrootChange
+	// DeleteLimit asks for an extra confirmation of unusually many deletes (push, ADR 047).
+	DeleteLimit *DeleteLimit
 }
 
 // TaskRun runs one task on the server once approved; it changes no file hoist tracks.
@@ -155,6 +157,7 @@ type Prepared struct {
 	mu       sync.Mutex
 	executed bool
 	kept     bool
+	newSums  map[[32]byte]bool // content of the release's new files, for MassDelete
 }
 
 // Prepare backs up every server file the candidates touch into a new backup
@@ -386,6 +389,9 @@ type Request struct {
 	Leftovers []string
 	Confirm   ConfirmKind
 	Plan      *SavedPlan // ConfirmPlan: what --plan stored
+	// AllowMassDelete confirms more deletes than the target's limit: m in
+	// the review or --allow-mass-delete (ADR 047).
+	AllowMassDelete bool
 }
 
 // Errors of the gate. The command maps them to exit codes.
@@ -461,6 +467,7 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 		if p.leftovers != nil {
 			req.Leftovers = leftovers
 		}
+		req.AllowMassDelete = req.Plan.AllowMassDelete
 	}
 	if IsWholeRelease(p.strategy) {
 		// A release takes every change; deletes are implied (ADR 039).
@@ -515,6 +522,9 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 			return Checked{}, &DriftError{States: drift}
 		}
 		ch.Forced = drift
+	}
+	if md := p.MassDelete(ch.Deletes); md.Over && !req.AllowMassDelete {
+		return Checked{}, &MassDeleteError{MassDelete: md}
 	}
 	ch.PruneDirs = p.insp.EmptiedDirs(p.spec.RemoteRoot, ch.Uploads, ch.Deletes, ch.Leftovers, p.spec.Mkdirs)
 	return ch, nil
@@ -755,6 +765,8 @@ type SavedPlan struct {
 	// CurrentRelease is the release current pointed at (releases).
 	CurrentRelease string
 	Docroot        string // what was at the docroot (hoist docroot)
+	// AllowMassDelete: --plan was given --allow-mass-delete.
+	AllowMassDelete bool
 }
 
 // PlanItem is one file of a saved plan: its local content and the server

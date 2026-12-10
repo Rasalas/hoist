@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,6 +43,9 @@ type ReviewInput struct {
 	// Pull merges the server's change into upload i's local file (p on a
 	// drifted row); nil hides the key. It runs off the UI goroutine.
 	Pull func(i int) PullResult
+	// MassDelete names unusually many deletes in a selection, "" when there
+	// are not; m confirms them (ADR 047). nil turns the check off.
+	MassDelete func(deletes []bool) string
 }
 
 // PullResult is what p did to a row.
@@ -59,6 +63,8 @@ type ReviewResult struct {
 	Alt     bool // the Alt button was chosen
 	// Conflict is set when p left conflict markers in a file; nothing runs.
 	Conflict bool
+	// AllowMassDelete: m confirmed unusually many deletes.
+	AllowMassDelete bool
 }
 
 // armDelay is how long keys are ignored after the question appears.
@@ -123,6 +129,10 @@ type reviewModel struct {
 	pulling  map[int]bool
 	pullErr  map[int]string
 	conflict bool
+	// massOK: m confirmed the deletes; mass caches MassDelete for massSel.
+	massOK  bool
+	mass    string
+	massSel []bool
 }
 
 func newReview(in ReviewInput, width, height int) *reviewModel {
@@ -177,7 +187,8 @@ func RunReview(in ReviewInput, width, height int) (ReviewResult, error) {
 }
 
 func (m *reviewModel) result() ReviewResult {
-	return ReviewResult{Files: append([]bool(nil), m.on...), Deletes: append([]bool(nil), m.delOn...), Clean: m.clean, Alt: m.alt}
+	return ReviewResult{Files: append([]bool(nil), m.on...), Deletes: append([]bool(nil), m.delOn...), Clean: m.clean, Alt: m.alt,
+		AllowMassDelete: m.massOK && m.massDelete() != ""}
 }
 
 func (m *reviewModel) Init() tea.Cmd {
@@ -235,7 +246,28 @@ func (m *reviewModel) blocked() string {
 	if drift > 0 {
 		return fmt.Sprintf("%d selected %s changed on the server", drift, plural(drift, "file"))
 	}
+	if md := m.massDelete(); md != "" && !m.massOK {
+		return md
+	}
 	return ""
+}
+
+// massDelete is MassDelete for the selected deletes, computed once per selection.
+func (m *reviewModel) massDelete() string {
+	if m.in.MassDelete == nil {
+		return ""
+	}
+	if m.massSel == nil || !slices.Equal(m.massSel, m.delOn) {
+		m.massSel = append([]bool{}, m.delOn...)
+		m.mass = m.in.MassDelete(m.massSel)
+	}
+	return m.mass
+}
+
+// massBlocked reports whether only the extra step for deletes holds the button.
+func (m *reviewModel) massBlocked() bool {
+	b := m.blocked()
+	return b != "" && b == m.massDelete()
 }
 
 func plural(n int, s string) string {
@@ -248,6 +280,12 @@ func plural(n int, s string) string {
 func (m *reviewModel) question() (string, string) {
 	n, d, size := m.counts()
 	if b := m.blocked(); b != "" && n+d+m.in.Extra > 0 {
+		if m.massBlocked() {
+			if m.in.Whole {
+				return b, "is the base on the wrong branch or commit? m confirms the deletes"
+			}
+			return b, "is the base on the wrong branch or commit? m confirms the deletes, d leaves them out"
+		}
 		if m.in.Pull != nil {
 			return b, "deselect, p on a row merges the server's change, or re-run with --force"
 		}
@@ -269,6 +307,9 @@ func (m *reviewModel) question() (string, string) {
 	}
 	if size > 0 {
 		meta = append(meta, format.Size(size))
+	}
+	if m.massOK && m.massDelete() != "" {
+		meta = append(meta, "unusually many deletes confirmed")
 	}
 	if m.in.Leftovers > 0 {
 		if m.clean {
@@ -576,6 +617,14 @@ func (m *reviewModel) common(s string) (tea.Cmd, bool) {
 		return nil, true
 	}
 	switch s {
+	case "m":
+		if m.massDelete() != "" {
+			m.massOK = !m.massOK
+			if m.massOK && m.focus == focusButtons && m.blocked() == "" {
+				m.button = 0
+			}
+		}
+		return nil, true
 	case "d":
 		if len(m.delOn) > 0 {
 			m.armDeletes()
@@ -902,11 +951,17 @@ func (m *reviewModel) hint(w int) string {
 		if m.risky() > 0 && !m.in.Whole {
 			pairs = append(pairs, "r", "risky")
 		}
+		if m.massDelete() != "" {
+			pairs = append(pairs, "m", "many deletes")
+		}
 		pairs = append(pairs, "esc", "back")
 	default:
 		pairs = []string{"enter", strings.ToLower(m.buttons()[m.button].Label), "esc", "cancel"}
 		if m.in.AltKey != "" {
 			pairs = append(pairs, m.in.AltKey, strings.ToLower(m.in.Alt))
+		}
+		if m.massDelete() != "" {
+			pairs = append(pairs, "m", "many deletes") // before the others: the narrow bar keeps it
 		}
 		if len(m.lines) > 0 {
 			pairs = append(pairs, g.Up, "files", "v", "list all")

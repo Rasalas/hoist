@@ -279,6 +279,8 @@ var screens = []struct {
 		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl}))
 	}},
+	{"push-mass-delete", func(p *page) { massReview(p) }},
+	{"push-mass-delete-confirmed", func(p *page) { massReview(p, "m") }},
 	{"push-include-deletes", func(p *page) {
 		p.header("push", "acme-shop"+p.sep()+"production")
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
@@ -604,4 +606,36 @@ func TestGoldenScreens(t *testing.T) {
 			}
 		}
 	}
+}
+
+// massReview is a push with --delete whose base sits on the wrong branch:
+// 63 of 204 files go (ADR 047).
+func massReview(p *page, keys ...string) {
+	p.header("push", "acme-shop"+p.sep()+"production")
+	p.block(view.TargetCard(p.th, liveTarget(p), p.w))
+	files := []view.File{{Path: "routes/web.php", Sym: view.Modified, Add: 1, Lines: true, Size: 1904}}
+	var dels []view.File
+	for i := range 41 {
+		dels = append(dels, view.File{Path: fmt.Sprintf("app/Billing/Invoice%02d.php", i), Sym: view.Removed, Del: 40, Lines: true})
+	}
+	for i := range 22 {
+		dels = append(dels, view.File{Path: fmt.Sprintf("resources/views/billing/part%02d.blade.php", i), Sym: view.Removed, Del: 12, Lines: true})
+	}
+	pl := view.Plan{Title: "Plan", Meta: []string{"3f9c2a1..8e41b07", "1 commit", view.Summary(p.th, files)}, Files: files, Deletes: dels,
+		Notes: []view.Part{view.Warn(p.th, "63 deletes: 30 % of the 204 files, unusually many"+p.sep()+"app/ 41, resources/ 22"),
+			view.Muted("is the base on the wrong branch or commit? confirm them in the review, or with --allow-mass-delete")}}
+	p.block(view.PlanCard(p.th, pl, p.w))
+	mass := func(sel []bool) string {
+		n := 0
+		for _, on := range sel {
+			if on {
+				n++
+			}
+		}
+		if n > 50 {
+			return fmt.Sprintf("%d deletes: %d %% of the 204 files, unusually many", n, n*100/204)
+		}
+		return ""
+	}
+	p.model(review(p, ReviewInput{Plan: pl, Armed: true, MassDelete: mass}, keys...))
 }

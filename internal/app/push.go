@@ -31,8 +31,10 @@ type PushOptions struct {
 	Fast         bool
 	// AllowRisky keeps risky files selected on LIVE (ADR 033).
 	AllowRisky bool
-	Plan       bool
-	Apply      string
+	// AllowMassDelete confirms more deletes than the target's limit (ADR 047).
+	AllowMassDelete bool
+	Plan            bool
+	Apply           string
 	// NoCache starts the build without the kept composer/npm caches.
 	NoCache bool
 	// Changed lists flags given besides --apply; --apply refuses them.
@@ -156,6 +158,7 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 	o.spec.Base, o.baseNote = pl.baseFunc(blobs)
 	o.spec.Pulled = pulledSums(pl.pulled)
 	o.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) { return pl.pushMarker(in), false }
+	o.spec.DeleteLimit = pl.deleteLimit()
 	if pl.empty() && len(pl.overlayGone) == 0 {
 		return o, nil
 	}
@@ -267,7 +270,7 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 		}
 	}
 	f := &flow{a: a, command: "push", o: o, rep: rep, verb: "Upload", prep: "to", armed: po.Delete, force: po.Force, allowRisky: po.AllowRisky,
-		yes: po.Yes && !t.IsLive(), clean: po.Clean, showDiff: po.ShowDiff,
+		allowMassDelete: po.AllowMassDelete, yes: po.Yes && !t.IsLive(), clean: po.Clean, showDiff: po.ShowDiff,
 		plan: Plan{Title: "Plan", Meta: rangeMeta(pl), Notes: planNotes(pl, o)}}
 	asked := !f.yes && !po.Plan && saved == nil && a.asks()
 	f.plan.Notes = append(f.plan.Notes, pl.overlayNotes(asked, false)...)
@@ -381,7 +384,7 @@ func (a *App) applyPush(ctx context.Context, po PushOptions) error {
 		return err
 	}
 	o := sp.Options
-	po.Force, po.Clean, po.Delete, po.AllowRisky = o.Force, o.Clean, sp.Armed, o.AllowRisky
+	po.Force, po.Clean, po.Delete, po.AllowRisky, po.AllowMassDelete = o.Force, o.Clean, sp.Armed, o.AllowRisky, o.AllowMassDelete
 	name := a.TargetName
 	if name == "" {
 		name = sp.Target.Name

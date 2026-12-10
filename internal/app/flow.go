@@ -28,18 +28,20 @@ type flow struct {
 	force   bool   // drift does not block
 	// allowRisky keeps risky uploads selected on LIVE (--allow-risky).
 	allowRisky bool
-	yes        bool // confirmed by flag
-	clean      bool // --clean
-	showDiff   bool
-	plan       Plan // title, meta and notes; files are filled in
-	files      []File
-	deletes    []File
-	extra      int                               // changes that are not files (folders, the marker)
-	done       string                            // what a run of only such changes did, for the result card
-	ask        func(n, d int, size int64) string // overrides the question
-	planOpts   *PlanOptions                      // what --plan records besides the files (restore)
-	saved      func(*SavedPlan)                  // records more in a plan (releases)
-	pull       *reviewPull                       // p in the review merges a drifted upload (push)
+	// allowMassDelete confirms unusually many deletes (--allow-mass-delete, ADR 047).
+	allowMassDelete bool
+	yes             bool // confirmed by flag
+	clean           bool // --clean
+	showDiff        bool
+	plan            Plan // title, meta and notes; files are filled in
+	files           []File
+	deletes         []File
+	extra           int                               // changes that are not files (folders, the marker)
+	done            string                            // what a run of only such changes did, for the result card
+	ask             func(n, d int, size int64) string // overrides the question
+	planOpts        *PlanOptions                      // what --plan records besides the files (restore)
+	saved           func(*SavedPlan)                  // records more in a plan (releases)
+	pull            *reviewPull                       // p in the review merges a drifted upload (push)
 }
 
 // prepare computes the rows of the plan.
@@ -77,7 +79,7 @@ func (f *flow) card() Plan {
 	if !f.yes {
 		how = "r in the review or " + how
 	}
-	p.Notes = append(riskyNotes(f.files, f.o.sess.Target.IsLive() && !f.allowRisky, how), p.Notes...)
+	p.Notes = append(append(riskyNotes(f.files, f.o.sess.Target.IsLive() && !f.allowRisky, how), f.massNotes()...), p.Notes...)
 	p.Summary = p.Summary || len(f.files)+len(f.deletes) > 0
 	if !f.whole && armable(f.deletes) > 0 && p.DeleteNote == "" {
 		p.DeleteNote = "stays on the server unless deletes are armed (d, or --delete)"
@@ -141,7 +143,8 @@ func (f *flow) selection(files, deletes []bool) (ups, dels []deploy.Item) {
 
 // request is what the flow asks the gate for, before anyone confirmed it.
 func (f *flow) request(ups, dels []deploy.Item, clean bool) deploy.Request {
-	return deploy.Request{Uploads: ups, Deletes: dels, Armed: f.armed, Force: f.force, Clean: clean, AllowRisky: f.allowRisky}
+	return deploy.Request{Uploads: ups, Deletes: dels, Armed: f.armed, Force: f.force, Clean: clean, AllowRisky: f.allowRisky,
+		AllowMassDelete: f.allowMassDelete}
 }
 
 // review is what the Interactor shows to confirm the plan.
@@ -160,6 +163,14 @@ func (f *flow) review() Review {
 		}}
 	if f.pull != nil {
 		r.Pull = f.pull.row
+	}
+	if f.o.spec.DeleteLimit != nil && !f.allowMassDelete {
+		r.MassDelete = func(sel []bool) string {
+			if md := f.massDelete(sel); md.Over {
+				return massTitle(md)
+			}
+			return ""
+		}
 	}
 	return r
 }
@@ -180,6 +191,7 @@ func (f *flow) confirm(ctx context.Context) (deploy.Approval, error) {
 		req.Armed = true // the list shows deletes selected only once armed
 		// Risky rows start off; the review selects one only through r or space on its row.
 		req.AllowRisky = true
+		req.AllowMassDelete = sel.AllowMassDelete || f.allowMassDelete
 		return req
 	}
 	stop := f.a.held.keepAlive()
@@ -211,6 +223,10 @@ func (f *flow) gateErr(err error) error {
 	var de *deploy.DriftError
 	if errors.As(err, &de) {
 		return f.reportDrift(de.States)
+	}
+	var me *deploy.MassDeleteError
+	if errors.As(err, &me) {
+		return f.massRefused(me)
 	}
 	return err
 }
@@ -292,6 +308,10 @@ func (f *flow) execute(ctx context.Context, appr deploy.Approval) error {
 	ups, dels := appr.Selection()
 	for _, it := range appr.RiskyLeftOut() {
 		f.rep.RiskyLeftOut = append(f.rep.RiskyLeftOut, it.Rel)
+	}
+	f.rep.MassDelete = nil
+	if md := o.prep.MassDelete(dels); md.Over {
+		f.rep.MassDelete = massReport(md, true)
 	}
 	start := RunStart{Items: append(append([]deploy.Item{}, ups...), dels...), Temp: o.sess.Target.TempFile()}
 	if r := o.spec.Release; r != nil {

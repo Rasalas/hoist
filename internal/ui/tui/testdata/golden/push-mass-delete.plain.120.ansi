@@ -1,0 +1,19 @@
+hoist push   acme-shop | production
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs  |  .hoist/config.toml
+| ok signed in with Keychain | FTPS | deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+| Plan  3f9c2a1..8e41b07 | 1 commit | 1 file | 1.9 KB
+|
+| ~ routes/web.php                      +1      0
+|
+| > app/Billing/  41 files               0  -1640
+| > resources/views/billing/  22 files   0   -264
+|
+| ! 63 deletes: 30 % of the 204 files, unusually many | app/ 41, resources/ 22
+| is the base on the wrong branch or commit? confirm them in the review, or with --allow-mass-delete
+
+  ! 63 deletes: 30 % of the 204 files, unusually many
+  is the base on the wrong branch or commit? m confirms the deletes, d leaves them out
+     Upload    > Cancel 
+  enter cancel | esc cancel | m many deletes | ^ files | v list all | d deletes

@@ -82,9 +82,11 @@ type PlanOptions struct {
 	Force        bool     `json:"force,omitempty"`
 	Clean        bool     `json:"clean,omitempty"`
 	AllowRisky   bool     `json:"allow_risky,omitempty"`
-	Excludes     []string `json:"excludes,omitempty"` // hoist restore
-	Prune        bool     `json:"prune,omitempty"`    // hoist clean on a release target
-	Task         string   `json:"task,omitempty"`     // hoist task run
+	// AllowMassDelete: --allow-mass-delete (ADR 047).
+	AllowMassDelete bool     `json:"allow_mass_delete,omitempty"`
+	Excludes        []string `json:"excludes,omitempty"` // hoist restore
+	Prune           bool     `json:"prune,omitempty"`    // hoist clean on a release target
+	Task            string   `json:"task,omitempty"`     // hoist task run
 }
 
 // PlanError is a plan that cannot be applied: unknown, expired, damaged,
@@ -98,7 +100,7 @@ func planErr(f string, a ...any) error { return &PlanError{Msg: fmt.Sprintf(f, a
 // Gate is what the gate re-validates at --apply.
 func (p *SavedPlan) Gate() *deploy.SavedPlan {
 	return &deploy.SavedPlan{ID: p.ID, Uploads: p.Uploads, Deletes: p.Deletes, Identical: p.Identical, Armed: p.Armed, Marker: p.Marker, Includes: p.Includes,
-		CurrentRelease: p.CurrentRelease, Docroot: p.Docroot}
+		CurrentRelease: p.CurrentRelease, Docroot: p.Docroot, AllowMassDelete: p.Options.AllowMassDelete}
 }
 
 // CheckTarget refuses a plan made for another target or server.

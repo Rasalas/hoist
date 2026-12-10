@@ -79,6 +79,10 @@ A file that rarely belongs on a web server (dumps, `.env`, archives, keys, `test
 **Armed**:
 The state in which delete candidates will actually be removed from the server.
 
+**Mass delete**:
+A push whose real deletes (no renames, no case pairs, no moved files or build output on releases) pass the target's `max_deletes` or `max_deletes_percent`; it needs `m` in the review or `--allow-mass-delete` (ADR 047).
+_Avoid_: bulk delete
+
 ## Deploying
 
 **Deploy lock**:

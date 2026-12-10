@@ -39,7 +39,8 @@ func (p *SavedPlan) stale(format string, a ...any) error {
 // apply runs the inspected op if the gate finds it unchanged since the plan.
 func (p *SavedPlan) apply(ctx context.Context, f *flow) error {
 	f.rep.PlanID = p.ID
-	req := deploy.Request{Armed: f.armed, Force: p.Options.Force, Clean: p.Options.Clean, AllowRisky: p.Options.AllowRisky, Confirm: deploy.ConfirmPlan, Plan: p.Gate()}
+	req := deploy.Request{Armed: f.armed, Force: p.Options.Force, Clean: p.Options.Clean, AllowRisky: p.Options.AllowRisky, AllowMassDelete: p.Options.AllowMassDelete,
+		Confirm: deploy.ConfirmPlan, Plan: p.Gate()}
 	appr, err := deploy.Authorize(f.o.prep, req)
 	var stale *deploy.PlanStaleError
 	var drift *deploy.PlanDriftError
@@ -93,6 +94,9 @@ func (f *flow) savePlan(pl *planned) error {
 		}
 	}
 	sp.Options.Force, sp.Options.Clean, sp.Options.AllowRisky = f.force, f.clean, f.allowRisky
+	if f.o.spec.DeleteLimit != nil {
+		sp.Options.AllowMassDelete = f.allowMassDelete
+	}
 	if f.command == "mark" {
 		sp.Commit = f.o.spec.Commit
 	}

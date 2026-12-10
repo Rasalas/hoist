@@ -99,6 +99,15 @@ type RunReport struct {
 	Release, PreviousRelease string
 	Tasks                    []task.Result
 	Pruned                   []string
+	// MassDelete is set when the run deletes more than the target's limit (ADR 047).
+	MassDelete *MassDeleteReport
+}
+
+// MassDeleteReport describes deletes over the target's limit.
+type MassDeleteReport struct {
+	Count, Total, Percent int
+	Folders               string // per top folder, the largest first
+	Allowed               bool   // m in the review, --allow-mass-delete or the saved plan
 }
 
 // VerifyReport is the result of hoist verify (and the check of hoist mark).

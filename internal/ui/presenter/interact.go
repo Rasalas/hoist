@@ -195,10 +195,11 @@ func (i *inline) Review(ctx context.Context, r app.Review) (app.Selection, bool,
 	}
 	res, err := tui.RunReview(tui.ReviewInput{Theme: th, Verb: r.Verb, Target: r.Target, Env: r.Env, Plan: viewPlan(th, r.Plan, i.width()),
 		Armed: r.Armed, Force: r.Force, Leftovers: r.Leftovers, Clean: r.Clean, Ask: r.Ask, Diff: r.Diff, Extra: r.Extra,
-		Alt: r.Alt, AltKey: r.AltKey, Whole: r.WholeRelease, Pull: pull}, i.width(), i.height())
+		Alt: r.Alt, AltKey: r.AltKey, Whole: r.WholeRelease, Pull: pull, MassDelete: r.MassDelete}, i.width(), i.height())
 	i.gap()
 	if err != nil {
 		return app.Selection{}, true, cancel(err)
 	}
-	return app.Selection{Files: res.Files, Deletes: res.Deletes, Clean: res.Clean, Alt: res.Alt, Conflict: res.Conflict}, true, nil
+	return app.Selection{Files: res.Files, Deletes: res.Deletes, Clean: res.Clean, Alt: res.Alt, Conflict: res.Conflict,
+		AllowMassDelete: res.AllowMassDelete}, true, nil
 }

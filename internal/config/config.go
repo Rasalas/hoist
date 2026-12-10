@@ -86,6 +86,10 @@ type Target struct {
 	AllowRisky []string `toml:"allow_risky,omitempty"`
 	// SiteURL is the public address of the web root, for hoist doctor.
 	SiteURL string `toml:"url,omitempty"`
+	// MaxDeletes and MaxDeletesPercent bound the deletes of a push before it
+	// needs an extra confirmation (ADR 047); 0 turns a check off.
+	MaxDeletes        *int `toml:"max_deletes,omitempty"`
+	MaxDeletesPercent *int `toml:"max_deletes_percent,omitempty"`
 	// PublicDir is the web folder inside the deployed tree, e.g. "public" for Laravel.
 	PublicDir string `toml:"public_dir,omitempty"`
 
@@ -243,6 +247,24 @@ func (t *Target) Keep() int {
 	return *t.KeepReleases
 }
 
+// Defaults of max_deletes and max_deletes_percent.
+const (
+	DefaultMaxDeletes        = 50
+	DefaultMaxDeletesPercent = 20
+)
+
+// DeleteLimits are max_deletes and max_deletes_percent with their defaults.
+func (t *Target) DeleteLimits() (files, percent int) {
+	files, percent = DefaultMaxDeletes, DefaultMaxDeletesPercent
+	if t.MaxDeletes != nil {
+		files = *t.MaxDeletes
+	}
+	if t.MaxDeletesPercent != nil {
+		percent = *t.MaxDeletesPercent
+	}
+	return files, percent
+}
+
 // DocrootPath is docroot relative to the login folder ("~/" dropped) or absolute.
 func (t *Target) DocrootPath() string {
 	return path.Clean(strings.TrimPrefix(t.Docroot, "~/"))
@@ -351,6 +373,12 @@ func (t *Target) Validate() error {
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return fmt.Errorf("target %q: url must be the site's address, like https://example.com/shop", t.Name)
 		}
+	}
+	if t.MaxDeletes != nil && *t.MaxDeletes < 0 {
+		return fmt.Errorf("target %q: max_deletes must be 0 (off) or more, got %d", t.Name, *t.MaxDeletes)
+	}
+	if t.MaxDeletesPercent != nil && (*t.MaxDeletesPercent < 0 || *t.MaxDeletesPercent > 100) {
+		return fmt.Errorf("target %q: max_deletes_percent must be between 0 (off) and 100, got %d", t.Name, *t.MaxDeletesPercent)
 	}
 	if err := t.validateReleases(); err != nil {
 		return fmt.Errorf("target %q: %w", t.Name, err)

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/remote"
@@ -64,6 +65,9 @@ type Review struct {
 	// Pull merges the server's change into upload i's local file (hoist pull
 	// for one row, ADR 045); nil when the run offers no merge.
 	Pull func(i int) PullRow
+	// MassDelete names unusually many deletes in a selection, "" when there
+	// are not; confirming them takes an extra step (ADR 047).
+	MassDelete func(deletes []bool) string
 }
 
 // PullRow is what a merge in the review did to an upload.
@@ -81,6 +85,8 @@ type Selection struct {
 	Alt     bool // the Alt button was chosen
 	// Conflict: a merge left conflict markers; nothing runs.
 	Conflict bool
+	// AllowMassDelete: the person confirmed unusually many deletes.
+	AllowMassDelete bool
 }
 
 // PickMode says what a picker looks for.
@@ -149,6 +155,20 @@ func Confirm(ctx context.Context, p *deploy.Prepared, req deploy.Request, yes bo
 		}
 	}
 	ch, err := p.Check(req)
+	var me *deploy.MassDeleteError
+	if errors.As(err, &me) && !yes {
+		// Line prompts confirm unusually many deletes with a question of their own.
+		switch ok, qerr := ix.YesNo(fmt.Sprintf("Delete %s? That is unusually many", me.Describe()), false); {
+		case errors.Is(qerr, ErrNoPerson):
+			return deploy.Approval{}, err
+		case qerr != nil:
+			return deploy.Approval{}, qerr
+		case !ok:
+			return deploy.Approval{}, ErrDeclined
+		}
+		req.AllowMassDelete = true
+		ch, err = p.Check(req)
+	}
 	if err != nil {
 		return deploy.Approval{}, err
 	}

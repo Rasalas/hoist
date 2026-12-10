@@ -517,7 +517,7 @@ func (a *App) removeOldDocroot(ctx context.Context, o DocrootOptions) error {
 	a.emit(PlanCard{Plan: a.removalPlan(s, d, rs.Current, loss, o.Force)})
 	if loss.Lost() > 0 && !o.Force {
 		rep.Result = "drift"
-		a.emit(Message{Kind: MessageFail, Title: []string{fmt.Sprintf("%d %s in %s exist nowhere else", loss.Lost(), plural(loss.Lost(), "file"), name)},
+		a.emit(Message{Kind: MessageFail, Title: []string{fmt.Sprintf("%d %s in %s %s nowhere else", loss.Lost(), plural(loss.Lost(), "file"), name, map[bool]string{true: "exists", false: "exist"}[loss.Lost() == 1])},
 			Notes: []Note{muted("nothing was removed; copy what you need to shared/ (and add it to shared), or pass --force to remove them too")}})
 		return a.done(rep, Silent(ExitDrift))
 	}

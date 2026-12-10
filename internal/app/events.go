@@ -220,6 +220,8 @@ type TaskOutput struct {
 type TaskEnd struct {
 	Index, Total int
 	Result       task.Result
+	// KeepOutput keeps the output on screen after a success (hoist task run).
+	KeepOutput bool
 }
 
 type RunStep struct{ Event deploy.Event }

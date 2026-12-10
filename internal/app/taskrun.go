@@ -125,7 +125,7 @@ func (a *App) TaskRun(ctx context.Context, o TaskRunOptions) error {
 		return d
 	}
 	tr := a.newTaskRun(hookSpecs{task.HookRun: {spec}}, releaseEnv(t, commit, branch, id), logs)
-	tr.internal = a.internalTask(s, c)
+	tr.internal, tr.keep = a.internalTask(s, c), true
 	run := tr.remoteTasks(c)
 	op := a.newOp(s, c, "task")
 	op.spec.PrevMarker = raw

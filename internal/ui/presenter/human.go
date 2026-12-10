@@ -456,7 +456,7 @@ func (h *human) taskEnd(e app.TaskEnd) {
 	h.task.mu.Unlock()
 	resume := h.pause()
 	fmt.Fprintln(h.out, line)
-	if r.Status == task.Failed || r.Status == task.Warned {
+	if r.Status == task.Failed || r.Status == task.Warned || e.KeepOutput {
 		for _, l := range view.TaskTail(th, tail, h.width) {
 			fmt.Fprintln(h.out, l)
 		}

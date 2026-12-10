@@ -263,6 +263,7 @@ type taskRun struct {
 	env      map[string]string
 	hooks    hookSpecs
 	logDir   func() string
+	keep     bool // show the output after a success too
 	internal func(ctx context.Context, s task.Spec, line func(string)) error
 	results  []task.Result
 }
@@ -283,7 +284,7 @@ func (tr *taskRun) run(ctx context.Context, ex task.Executor, hook, dir string, 
 	r := task.Runner{Executor: ex, Dir: dir, Redactor: tr.red, Internal: tr.internal, On: func(e task.Event) {
 		switch {
 		case e.End != nil:
-			tr.a.emit(TaskEnd{Index: e.Index, Total: e.Total, Result: *e.End})
+			tr.a.emit(TaskEnd{Index: e.Index, Total: e.Total, Result: *e.End, KeepOutput: tr.keep})
 		case e.Line != "":
 			tr.a.emit(TaskOutput{Spec: e.Spec, Line: e.Line})
 		default:

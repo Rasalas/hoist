@@ -16,6 +16,7 @@ import (
 	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/demo"
 	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/secret"
 	"github.com/rasalas/hoist/internal/ui/presenter"
 	"github.com/rasalas/hoist/internal/ui/prompt"
 	"github.com/rasalas/hoist/internal/version"
@@ -178,7 +179,7 @@ func systemRuntime() *app.Runtime {
 			}
 			return w, h
 		},
-		Line: prompt.Line, YesNo: prompt.YesNo, Secrets: prompt.Terminal{}, Version: version.Get().Short(),
+		Line: prompt.Line, YesNo: prompt.YesNo, Secrets: prompt.Terminal{}, SecretStore: secret.PlatformStore(), Version: version.Get().Short(),
 		Attached: func(c *exec.Cmd) error {
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 			return c.Run()

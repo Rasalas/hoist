@@ -121,6 +121,7 @@ func (s *Session) configure(rt *app.Runtime, srv *Server) {
 	if rt.User == "" {
 		rt.User, rt.Host = "you", "your-laptop"
 	}
+	rt.SecretStore = nil // nothing in a demo reaches the person's keychain
 	rt.CacheDir = filepath.Join(s.Dir, "cache")
 	rt.TempDir = filepath.Join(s.Dir, "tmp")
 	_ = os.MkdirAll(rt.TempDir, 0o700)

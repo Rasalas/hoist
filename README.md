@@ -27,7 +27,7 @@ Optional tools: `security` (macOS Keychain, built in) and the Proton Pass CLI `p
 
 ```bash
 cd my-client-site
-hoist init --from-vscode      # write .hoist/config.toml from .vscode/sftp.json, move the password to the Keychain
+hoist init --from-vscode      # write .hoist/config.toml from .vscode/sftp.json, move the password to the credential store
 hoist init                    # or: ask for the server, connect, pick the remote folder
 hoist status                  # what changed since the deployed commit
 hoist push --dry-run          # what would happen, without connecting
@@ -450,15 +450,17 @@ Once you no longer need it, `hoist docroot --remove-old` deletes it. After that 
 
 hoist looks for a password in this order and asks at most once per run (twice if the server rejected the first answer):
 
-1. The `password` reference: `keychain:` via macOS `security`, `pass://` via `pass-cli item view <uri>`, `env:` from the environment. If it fails, hoist continues with the next step.
+1. The `password` reference: `keychain:<service>/<account>` from the system's credential store, `pass://` via `pass-cli item view <uri>`, `env:` from the environment. If it fails, hoist continues with the next step.
 2. A plaintext `password` from sftp.json, with a warning recommending `hoist init --from-vscode`.
-3. The Keychain item `hoist/<user>@<host>`.
-4. A prompt. On macOS hoist then asks whether to save it to the macOS Keychain; hoist stores it only after the server accepted the login, under the reference from step 1 if that was a `keychain:` reference, otherwise under step 3's name.
+3. The credential store's item `hoist/<user>@<host>`.
+4. A prompt. hoist then asks whether to save it to the credential store; it stores it only after the server accepted the login, under the reference from step 1 if that was a `keychain:` reference, otherwise under step 3's name.
 
-hoist writes secrets nowhere except the Keychain. To store one by hand:
+The credential store is the macOS Keychain (through `security`, the password on stdin), the Windows Credential Manager, or on Linux the Secret Service (GNOME Keyring, KWallet) over D-Bus. Without one, as on a headless Linux server, the prompt says the store is unavailable and offers no saving; use `env:` or `pass://` references there. hoist writes secrets nowhere except the credential store. To store one by hand:
 
 ```bash
-security add-generic-password -U -s hoist -a deploy@ssh.example.com -w
+security add-generic-password -U -s hoist -a deploy@ssh.example.com -w   # macOS
+secret-tool store --label="hoist: deploy@ssh.example.com" service hoist username deploy@ssh.example.com   # Linux
+cmdkey /generic:hoist:deploy@ssh.example.com /user:deploy@ssh.example.com /pass   # Windows
 ```
 
 `pass://` references are passed to `pass-cli item view` unchanged, so use whatever form your `pass-cli` accepts (`pass-cli item view --help`).

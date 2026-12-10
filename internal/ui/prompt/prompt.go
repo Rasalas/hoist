@@ -195,7 +195,7 @@ func (Terminal) PromptSecret(req secret.Request, checked []secret.Check, canStor
 	}
 	store := false
 	if canStore && pw != "" {
-		if store, err = YesNo("  Save to macOS Keychain after a successful login?", false); err != nil {
+		if store, err = YesNo("  Save to the "+req.Store+" after a successful login?", false); err != nil {
 			return "", false, err
 		}
 	}

@@ -365,9 +365,9 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 	}
 	for _, save := range c.saves {
 		if err := save(ctx); err != nil {
-			c.warn("could not save to the Keychain: " + err.Error())
+			c.warn("could not save to the " + secret.StoreName() + ": " + err.Error())
 		} else {
-			c.info("Saved the password to the macOS Keychain; hoist finds it there next time.")
+			c.info("Saved the password to the " + secret.StoreName() + "; hoist finds it there next time.")
 		}
 	}
 	c.saves = nil

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 )
 
@@ -49,9 +48,6 @@ func (e *ExitError) Error() string {
 // ErrNotFound means the store has no such item.
 var ErrNotFound = errors.New("not found")
 
-// keychainNotFound is the exit code of `security find-generic-password` for a missing item.
-const keychainNotFound = 44
-
 // Request describes one secret to resolve.
 type Request struct {
 	Key      string // cache key, unique per secret
@@ -59,6 +55,8 @@ type Request struct {
 	Ref      string // explicit reference from the config
 	Plain    string // plaintext from sftp.json
 	StoreRef string // keychain reference used for implicit lookup and saving
+	// Store names where a prompted secret can be saved ("" when it cannot).
+	Store string
 }
 
 // Check records one store that was tried before prompting.
@@ -76,7 +74,7 @@ type Prompter interface {
 type Result struct {
 	Value  string
 	Source string // human-readable origin, never the secret
-	// Save writes a prompted secret to the Keychain. Nil unless the user opted in;
+	// Save writes a prompted secret to the credential store. Nil unless the user opted in;
 	// callers run it only after the login succeeded.
 	Save func(ctx context.Context) error
 }
@@ -85,14 +83,16 @@ type Result struct {
 var ErrUnavailable = errors.New("no secret available")
 
 // Resolver resolves secrets in order: explicit reference, plaintext from
-// sftp.json, implicit Keychain entry, interactive prompt. Results are cached for
-// the lifetime of the Resolver, so the user is asked at most once per secret.
+// sftp.json, implicit credential store entry, interactive prompt. Results
+// are cached for the lifetime of the Resolver, so the user is asked at most
+// once per secret.
 type Resolver struct {
-	Run    Runner
+	Run    Runner // pass-cli
 	Getenv func(string) (string, bool)
 	Prompt Prompter // nil when not interactive
 	Warn   func(string)
-	GOOS   string
+	// Store holds keychain: references; nil when this system has none (and in tests).
+	Store Store
 
 	cache    map[string]Result
 	rejected map[string]string // key -> why; the next Resolve goes straight to the prompt
@@ -108,9 +108,10 @@ func (r *Resolver) Reject(key, why string) {
 	r.rejected[key] = why
 }
 
-// NewResolver returns a resolver using real commands and the environment.
+// NewResolver returns a resolver using real commands and the environment;
+// the caller sets Store.
 func NewResolver(p Prompter, warn func(string)) *Resolver {
-	return &Resolver{Run: ExecRunner, Getenv: os.LookupEnv, Prompt: p, Warn: warn, GOOS: runtime.GOOS}
+	return &Resolver{Run: ExecRunner, Getenv: os.LookupEnv, Prompt: p, Warn: warn}
 }
 
 // Resolve returns the secret for req.
@@ -147,7 +148,7 @@ func Describe(ref, plain string) string {
 func SourceName(ref string) string {
 	switch {
 	case strings.HasPrefix(ref, "keychain:"):
-		return "macOS Keychain"
+		return StoreName()
 	case strings.HasPrefix(ref, "pass://"):
 		return "Proton Pass"
 	case strings.HasPrefix(ref, "env:"):
@@ -160,6 +161,7 @@ func SourceName(ref string) string {
 func (r *Resolver) resolve(ctx context.Context, req Request) (Result, error) {
 	var checked []Check
 	storeRef := req.StoreRef
+	usable := r.Store != nil
 
 	if why, ok := r.rejected[req.Key]; ok {
 		delete(r.rejected, req.Key)
@@ -169,7 +171,7 @@ func (r *Resolver) resolve(ctx context.Context, req Request) (Result, error) {
 		if r.Prompt == nil {
 			return Result{}, fmt.Errorf("%s: %s", req.Label, why)
 		}
-		return r.ask(req, []Check{{"server", why}}, storeRef)
+		return r.ask(req, []Check{{"server", why}}, storeRef, r.Store != nil)
 	}
 
 	if req.Ref != "" {
@@ -180,21 +182,23 @@ func (r *Resolver) resolve(ctx context.Context, req Request) (Result, error) {
 		checked = append(checked, Check{SourceName(req.Ref), describeErr(err)})
 		if strings.HasPrefix(req.Ref, "keychain:") {
 			storeRef = req.Ref // save where the config expects it
+			usable = errors.Is(err, ErrNotFound)
 		}
 	}
 	if req.Plain != "" {
 		if r.Warn != nil {
-			r.Warn("using plaintext password from sftp.json; run `hoist init --from-vscode` to move it to the Keychain")
+			r.Warn("using plaintext password from sftp.json; run `hoist init --from-vscode` to move it to the " + StoreName())
 		}
 		return Result{Value: req.Plain, Source: "sftp.json (plaintext)"}, nil
 	}
-	canStore := r.GOOS == "darwin" && storeRef != ""
-	if canStore && storeRef != req.Ref {
+	if usable && storeRef != "" && storeRef != req.Ref {
 		v, err := r.Lookup(ctx, storeRef)
 		if err == nil {
 			return Result{Value: v, Source: SourceName(storeRef)}, nil
 		}
-		checked = append(checked, Check{"macOS Keychain", describeErr(err) + " (" + strings.TrimPrefix(storeRef, "keychain:") + ")"})
+		checked = append(checked, Check{StoreName(), describeErr(err) + " (" + strings.TrimPrefix(storeRef, "keychain:") + ")"})
+		// No store to save to either: a headless Linux without a Secret Service.
+		usable = errors.Is(err, ErrNotFound)
 	}
 	if r.Prompt == nil {
 		msg := ErrUnavailable.Error()
@@ -203,11 +207,14 @@ func (r *Resolver) resolve(ctx context.Context, req Request) (Result, error) {
 		}
 		return Result{}, fmt.Errorf("%s: %s (run interactively or configure a password reference)", req.Label, msg)
 	}
-	return r.ask(req, checked, storeRef)
+	return r.ask(req, checked, storeRef, usable)
 }
 
-func (r *Resolver) ask(req Request, checked []Check, storeRef string) (Result, error) {
-	canStore := r.GOOS == "darwin" && storeRef != ""
+func (r *Resolver) ask(req Request, checked []Check, storeRef string, usable bool) (Result, error) {
+	canStore := usable && r.Store != nil && storeRef != ""
+	if canStore {
+		req.Store = StoreName()
+	}
 	v, store, err := r.Prompt.PromptSecret(req, checked, canStore)
 	if err != nil {
 		return Result{}, err
@@ -215,7 +222,7 @@ func (r *Resolver) ask(req Request, checked []Check, storeRef string) (Result, e
 	res := Result{Value: v, Source: "prompt"}
 	if store && canStore {
 		ref := storeRef
-		res.Save = func(ctx context.Context) error { return r.StoreKeychain(ctx, ref, v) }
+		res.Save = func(ctx context.Context) error { return r.Save(ctx, ref, v) }
 	}
 	return res, nil
 }
@@ -242,15 +249,10 @@ func (r *Resolver) Lookup(ctx context.Context, ref string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		out, err := r.Run(ctx, "", "security", "find-generic-password", "-s", svc, "-a", acct, "-w")
-		if err != nil {
-			var ee *ExitError
-			if errors.As(err, &ee) && ee.Code == keychainNotFound {
-				return "", ErrNotFound
-			}
-			return "", fmt.Errorf("security: %w", err)
+		if r.Store == nil {
+			return "", errors.New("this system has no credential store hoist can use")
 		}
-		return strings.TrimSuffix(out, "\n"), nil
+		return r.Store.Get(ctx, svc, acct)
 	case strings.HasPrefix(ref, "pass://"):
 		out, err := r.Run(ctx, "", "pass-cli", "item", "view", ref)
 		if err != nil {
@@ -270,9 +272,9 @@ func (r *Resolver) Lookup(ctx context.Context, ref string) (string, error) {
 	}
 }
 
-// StoreKeychain saves a secret under a keychain: reference. The value goes
-// through stdin of `security -i`, so it never appears in a process list.
-func (r *Resolver) StoreKeychain(ctx context.Context, ref, value string) error {
+// Save writes a secret to the credential store under a keychain: reference.
+// It never reaches disk any other way.
+func (r *Resolver) Save(ctx context.Context, ref, value string) error {
 	svc, acct, err := splitKeychain(ref)
 	if err != nil {
 		return err
@@ -280,12 +282,10 @@ func (r *Resolver) StoreKeychain(ctx context.Context, ref, value string) error {
 	if strings.ContainsAny(value, "\n\r") {
 		return errors.New("cannot store a secret containing a newline")
 	}
-	cmd := fmt.Sprintf("add-generic-password -U -s %s -a %s -l %s -w %s\n",
-		quote(svc), quote(acct), quote("hoist: "+acct), quote(value))
-	if _, err := r.Run(ctx, cmd, "security", "-i"); err != nil {
-		return fmt.Errorf("security: %w", err)
+	if r.Store == nil {
+		return errors.New("this system has no credential store hoist can use")
 	}
-	return nil
+	return r.Store.Set(ctx, svc, acct, value)
 }
 
 func splitKeychain(ref string) (svc, acct string, err error) {

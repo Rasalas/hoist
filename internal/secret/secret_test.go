@@ -68,7 +68,7 @@ func newTest(f *fakeRunner, p Prompter, env map[string]string) (*Resolver, *[]st
 		Run:    f.run,
 		Getenv: func(k string) (string, bool) { v, ok := env[k]; return v, ok },
 		Warn:   func(s string) { warns = append(warns, s) },
-		GOOS:   "darwin",
+		Store:  Keychain{Run: f.run},
 	}
 	if p != nil {
 		r.Prompt = p
@@ -182,13 +182,40 @@ func TestMissingKeychainRefIsWhereWeSave(t *testing.T) {
 	}
 }
 
-func TestNoSaveOffOffMac(t *testing.T) {
+func TestNoSaveWithoutAStore(t *testing.T) {
 	p := &fakePrompt{value: "pw", store: true}
 	r, _ := newTest(&fakeRunner{keychain: map[string]string{}}, p, nil)
-	r.GOOS = "linux"
+	r.Store = nil
 	res, err := r.Resolve(context.Background(), Request{StoreRef: "keychain:hoist/u@h"})
 	if err != nil || p.canSave || res.Save != nil {
 		t.Fatalf("err=%v canSave=%v save=%v", err, p.canSave, res.Save != nil)
+	}
+}
+
+// brokenStore is a Secret Service that is not running (headless Linux).
+type brokenStore struct{}
+
+func (brokenStore) Get(context.Context, string, string) (string, error) {
+	return "", errors.New("Secret Service unavailable: no D-Bus session")
+}
+func (brokenStore) Set(context.Context, string, string, string) error {
+	panic("hoist must not save to a store it could not read")
+}
+
+// Without a working store hoist says so, asks, and offers no saving.
+func TestUnavailableStoreFallsBackToThePrompt(t *testing.T) {
+	p := &fakePrompt{value: "pw", store: true}
+	r, _ := newTest(&fakeRunner{}, p, nil)
+	r.Store = brokenStore{}
+	for _, req := range []Request{{StoreRef: "keychain:hoist/u@h"}, {Ref: "keychain:hoist/u@h", StoreRef: "keychain:hoist/u@h"}} {
+		res, err := r.Resolve(context.Background(), req)
+		if err != nil || res.Value != "pw" || p.canSave || res.Save != nil {
+			t.Fatalf("%+v: err=%v canSave=%v save=%v", req, err, p.canSave, res.Save != nil)
+		}
+		if len(p.checked) != 1 || !strings.Contains(p.checked[0].Status, "unavailable") {
+			t.Errorf("the prompt should say the store is unavailable: %+v", p.checked)
+		}
+		r.cache = nil
 	}
 }
 

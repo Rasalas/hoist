@@ -181,7 +181,7 @@ func vsTarget(m map[string]any) (*Target, []string, error) {
 			t.Password = *e.Password
 		} else {
 			t.PlainPassword = *e.Password
-			warns = append(warns, "plaintext password in sftp.json; move it to the Keychain or Proton Pass (hoist init --from-vscode)")
+			warns = append(warns, "plaintext password in sftp.json; move it to the system's credential store or Proton Pass (hoist init --from-vscode)")
 		}
 	}
 	if len(e.Passphrase) > 0 {

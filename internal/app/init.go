@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/secret"
 )
 
 // InitOptions are the flags of hoist init.
@@ -230,8 +230,8 @@ func (a *App) initFromVSCode(ctx context.Context, cwd, dest string) error {
 	}
 	f := config.ToFile(p)
 
-	// Offer to move plaintext passwords into the Keychain. The value never
-	// touches disk outside the Keychain.
+	// Offer to move plaintext passwords into the credential store. The value
+	// never touches disk outside it.
 	warn := func(m string) { a.emit(Warn{Text: m, Now: true}) }
 	r := a.RT.newResolver(nil, warn)
 	for _, t := range p.Targets {
@@ -240,8 +240,8 @@ func (a *App) initFromVSCode(ctx context.Context, cwd, dest string) error {
 		}
 		ref := f.Targets[t.Name].Password
 		store := false
-		if runtime.GOOS == "darwin" && a.RT.StdinTTY {
-			if store, err = a.Ask.YesNo(fmt.Sprintf("Move the password for %s (%s@%s) from sftp.json into the macOS Keychain?", t.Name, t.User, t.Host), true); err != nil {
+		if a.RT.SecretStore != nil && a.RT.StdinTTY {
+			if store, err = a.Ask.YesNo(fmt.Sprintf("Move the password for %s (%s@%s) from sftp.json into the %s?", t.Name, t.User, t.Host, secret.StoreName()), true); err != nil {
 				return err
 			}
 		}
@@ -249,11 +249,11 @@ func (a *App) initFromVSCode(ctx context.Context, cwd, dest string) error {
 			warn(fmt.Sprintf("%s: password not stored; hoist will ask for it and offer to save it on first connect", t.Name))
 			continue
 		}
-		if err := r.StoreKeychain(ctx, ref, t.PlainPassword); err != nil {
+		if err := r.Save(ctx, ref, t.PlainPassword); err != nil {
 			warn(fmt.Sprintf("%s: %v", t.Name, err))
 			continue
 		}
-		a.emit(Pass{Text: fmt.Sprintf("%s: password saved to the Keychain as %s", t.Name, ref)})
+		a.emit(Pass{Text: fmt.Sprintf("%s: password saved to the %s as %s", t.Name, secret.StoreName(), ref)})
 	}
 	if err := a.writeConfig(dest, f); err != nil {
 		return err

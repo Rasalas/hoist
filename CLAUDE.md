@@ -7,7 +7,7 @@ Go CLI that deploys git-changed files to web servers reachable only over FTP, FT
 - Layers (ADR 022): `cmd` → `internal/app` → `internal/deploy` → `internal/meta` → `internal/remote`; `remote` does not import `config`. `internal/task` and `internal/build` sit beside `deploy` (deploy imports task).
 - `cmd/` — Cobra commands built per run by `newRootCmd(rt)`; each is a constructor (`newPushCmd(c *cli)`) whose option struct embeds the use case's options. `RunE` only parses flags, builds the run with `c.app(presenter.Options{...})` (or `c.human()`), calls the use case and returns its error; `root.go` maps it to the exit status.
 - `internal/config` — .hoist/config.toml (+ config.local.toml merged over it) and .vscode/sftp.json (JSONC, object/array, profiles).
-- `internal/secret` — reference → plaintext → implicit Keychain → prompt (ADR 002).
+- `internal/secret` — reference → plaintext → implicit credential store → prompt (ADR 002); `Store` is the macOS Keychain (`security`), the Windows Credential Manager or the Secret Service (go-keyring, no cgo), injected as `Runtime.SecretStore` (nil in tests and the demo).
 - `internal/gitdiff`, `internal/ignore` — ranges, blobs at a commit, ignore rules.
 - `internal/app` — use cases without Cobra, Lip Gloss or package variables (ADR 026, 028): one per command (`push.go`, `rollback.go`, …) on `App` (runtime, Output, Interactor, global flags). `events.go` is the event stream they emit, `report.go` the result documents, `errors.go` the exit codes. `plan.go` resolves the base, `run.go` wraps one inspect-and-execute run (`op`), `flow.go` runs plan → confirmation → execute → result for push, rollback, restore, edit and mark, `saved.go` stores and applies `--plan`/`--apply` plans (ADR 019). `Runtime` (streams, working dir, env, terminal detection, size, dialer, clock, prompts, temp dir), `Confirm` with the `Interactor`/`Reporter` interfaces, `PlanStore` (`.hoist/plans`).
 - `internal/deploy` — plan (`Mapper`), case-only renames (`casepair.go`, ADR 032), risky files (`risky.go`, ADR 033), mass deletes (`massdelete.go`, ADR 047; `app/massdelete.go` sets the limits), the overlay of uncommitted uploads (`overlay.go`, ADR 036; `app/overlay.go` plans it), `Inspect` (drift + backup copies), `CompareIncludes` and the manifest update (`includes.go`), the gate in `gate.go` (`Prepare` → `Authorize` → `Execute`, ADR 024), the `Strategy` seam (`strategy.go`, ADR 027) with the two-phase engine `FilePhase` (`execute.go`, reconnect and retry in `retry.go`, ADR 031; `Hooks` run tasks around the swap, ADR 040; the re-check before the swap in `recheck.go`, ADR 046) and `Releases` (`releases.go`, ADR 039: release folders, `current` switch, shared links, checksums; `WholeRelease` tells the gate a run is not a selection), backups/rollback plans, `Verify`. `app.StrategyFor` picks a target's strategy.
@@ -38,7 +38,7 @@ Go CLI that deploys git-changed files to web servers reachable only over FTP, FT
 - Paths in the server's `.hoist/` and temp names come from `internal/meta`; skip them with `meta.IsReserved`.
 - No package variables in `cmd/`, `internal/app` or `internal/ui/presenter`: per-run state lives on `cli`, `app.App` or the `app.Runtime`; paths on the command line resolve with `App.AbsPath`, the environment is read with `Runtime.Getenv`.
 - Command tests get a fresh runtime per test from `testRuntime(t)`; `fakeServer` sets its dialer to a `remotetest.Mem` (see `cmd/deploy_cmd_test.go`), `editEnv` (`cmd/edit_cmd_test.go`) fakes a terminal, the editor and the prompts, `setenv` changes the runtime's environment. cmd tests run with `t.Parallel()`; never use `t.Setenv` or `os.Chdir` in them.
-- Secrets reach disk only through the Keychain (`security -i` on stdin). Never log, print or commit a password, host or user from a real sftp.json.
+- Secrets reach disk only through the system's credential store (macOS Keychain via `security -i` on stdin, Windows Credential Manager, Secret Service). Tests never use the real store: leave `Runtime.SecretStore` nil or inject a fake. Never log, print or commit a password, host or user from a real sftp.json.
 - Code comments: one or two lines, only what is not obvious.
 - Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `!` for breaking changes); releases and the changelog are derived from them.
 - Documentation in English.
@@ -47,7 +47,7 @@ Go CLI that deploys git-changed files to web servers reachable only over FTP, FT
 
 - Never connect to a real server, including hosts found in any sftp.json. Test against the Docker servers in `testdata/servers/` or the reserved `*.invalid` hosts used in `cmd/cmd_test.go`.
 - Set `HOIST_KNOWN_HOSTS` to a scratch file when running hoist by hand; otherwise it reads `~/.ssh/known_hosts` and writes `~/.config/hoist/known_hosts`. Set `HOIST_SSH_CONFIG=none` and unset `SSH_AUTH_SOCK`, or point them at scratch files, so `sftp`/`ssh` targets do not read your `~/.ssh/config` or use your agent. Always pass the Docker port explicitly.
-- Do not choose "Save to macOS Keychain" in manual tests; use `env:` password references.
+- Do not choose "Save to the … Keychain/Credential Manager/Secret Service" in manual tests; use `env:` password references.
 
 ## Development
 

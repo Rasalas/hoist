@@ -37,7 +37,10 @@ type Runtime struct {
 	Line    func(question string) (string, error)
 	YesNo   func(question string, def bool) (bool, error)
 	Secrets Secrets
-	Version string
+	// SecretStore is the system's credential store for keychain: references
+	// and saved passwords; nil means none (tests, the demo).
+	SecretStore secret.Store
+	Version     string
 	// Host and PID name this run in the deploy lock; "" and 0 mean the process's own.
 	Host string
 	PID  int
@@ -111,6 +114,7 @@ func (rt *Runtime) sshConfig() string {
 func (rt *Runtime) newResolver(p secret.Prompter, warn func(string)) *secret.Resolver {
 	r := secret.NewResolver(p, warn)
 	r.Getenv = rt.Env()
+	r.Store = rt.SecretStore
 	return r
 }
 

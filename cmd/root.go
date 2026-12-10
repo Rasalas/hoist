@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"time"
 
 	"github.com/mattn/go-isatty"
 	"github.com/rasalas/hoist/internal/app"
+	"github.com/rasalas/hoist/internal/demo"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/ui/presenter"
 	"github.com/rasalas/hoist/internal/ui/prompt"
@@ -31,6 +33,9 @@ type cli struct {
 		plain  bool
 	}
 	ready bool // flags are parsed
+	// demo is the hoist demo session HOIST_DEMO names; demoErr a broken one.
+	demo    *demo.Session
+	demoErr error
 }
 
 // newRootCmd builds the command tree for one run.
@@ -41,6 +46,7 @@ func newRootCmd(rt *app.Runtime) *cobra.Command {
 
 func newCLI(rt *app.Runtime) (*cli, *cobra.Command) {
 	c := &cli{rt: rt}
+	c.demo, c.demoErr = demo.Attach(rt)
 	root := &cobra.Command{
 		Use:   "hoist",
 		Short: "Deploy git changes to FTP, FTPS and SFTP servers",
@@ -48,10 +54,13 @@ func newCLI(rt *app.Runtime) (*cli, *cobra.Command) {
 reach over FTP, FTPS or SFTP. It reads .hoist/config.toml or an existing
 .vscode/sftp.json, shows what will change, asks before touching the server,
 and can browse the remote side.`,
-		SilenceUsage:     true,
-		SilenceErrors:    true,
-		Version:          Version,
-		PersistentPreRun: func(*cobra.Command, []string) { c.ready = true },
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Version:       Version,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			c.ready = true
+			return c.demoGuard(cmd)
+		},
 	}
 	pf := root.PersistentFlags()
 	pf.StringVarP(&c.flags.target, "target", "t", "", "target name from the config (default: the default or only target)")
@@ -61,7 +70,7 @@ and can browse the remote side.`,
 	root.SetOut(rt.Stdout)
 	root.SetErr(rt.Stderr)
 	root.AddCommand(newStatusCmd(c), newPushCmd(c), newRollbackCmd(c), newMarkCmd(c), newVerifyCmd(c), newPullCmd(c), newRestoreCmd(c),
-		newBackupCmd(c), newCleanCmd(c), newUnlockCmd(c), newDoctorCmd(c), newEditCmd(c), newInitCmd(c), newLsCmd(c), newBrowseCmd(c), newTaskCmd(c), newDocrootCmd(c))
+		newBackupCmd(c), newCleanCmd(c), newUnlockCmd(c), newDoctorCmd(c), newEditCmd(c), newInitCmd(c), newLsCmd(c), newBrowseCmd(c), newTaskCmd(c), newDocrootCmd(c), newDemoCmd(c))
 	return c, root
 }
 
@@ -134,7 +143,11 @@ func systemRuntime() *app.Runtime {
 			}
 			return w, h
 		},
-		Line: prompt.Line, YesNo: prompt.YesNo, Secrets: prompt.Terminal{}, Version: Version}
+		Line: prompt.Line, YesNo: prompt.YesNo, Secrets: prompt.Terminal{}, Version: Version,
+		Attached: func(c *exec.Cmd) error {
+			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+			return c.Run()
+		}}
 }
 
 // Exit codes (CLAUDE.md); app defines them.

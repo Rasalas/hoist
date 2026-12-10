@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -49,6 +50,9 @@ type Runtime struct {
 	AgentHint time.Duration
 	// RunLocal runs build tasks on this machine; nil runs them with sh.
 	RunLocal task.RunLocalFunc
+	// Attached runs an interactive program on the terminal (hoist demo's
+	// shell); nil when there is none.
+	Attached func(*exec.Cmd) error
 }
 
 // cacheDir is the folder of build checkouts and caches.

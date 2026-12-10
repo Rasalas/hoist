@@ -388,3 +388,109 @@ func TestPublicDir(t *testing.T) {
 		}
 	}
 }
+
+const sshBase = "[targets.app]\nprotocol = \"ssh\"\nhost = \"shop.example.invalid\"\nremote_root = \"app\"\n"
+
+func TestSSHTargets(t *testing.T) {
+	f, err := ParseTOML([]byte(sshBase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := f.Targets["app"]
+	if !a.IsReleases() || a.EffectivePort() != 22 || a.Endpoint().Port != 0 || a.Login() != "shop.example.invalid" || a.Keep() != 5 {
+		t.Errorf("%+v releases=%v port=%d", a, a.IsReleases(), a.EffectivePort())
+	}
+	f, err = ParseTOML([]byte(sshBase + "strategy = \"filephase\"\nport = 2223\nuser = \"deploy\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := f.Targets["app"]; a.IsReleases() || a.Endpoint().Port != 2223 || a.LiveRoot() != "app" {
+		t.Errorf("filephase over ssh: %+v", a)
+	}
+	full := sshBase + `env = "staging"
+strategy = "releases"
+shared = [".env", "storage/"]
+keep_releases = 3
+public_dir = "public"
+docroot = "~/public_html"
+transfer = "tar"
+php = "/usr/bin/php8.3"
+composer = "php8.3 ~/bin/composer.phar"
+opcache_reset = "cachetool opcache:reset"
+
+[targets.app.build]
+tasks = ["composer:install", "assets"]
+cache = ["node_modules"]
+include = ["/public/build/"]
+env = { VITE_APP_NAME = "Shop", SENTRY_TOKEN = "env:SENTRY_TOKEN" }
+
+[targets.app.tasks]
+before_switch = ["laravel:migrate"]
+after_switch = ["laravel:optimize", "opcache:reset", "notify"]
+after_rollback = ["laravel:cache:clear"]
+
+[tasks.assets]
+run = "npm ci && npm run build"
+where = "local"
+timeout = "15m"
+
+[tasks.notify]
+run = "curl -fsS https://hooks.example.invalid/deployed"
+on_failure = "warn"
+`
+	f, err = ParseTOML([]byte(full))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a = f.Targets["app"]
+	if a.Keep() != 3 || a.SharedRoot() != "app/shared" || a.WebRoot() != "app/current/public" || a.DocrootPath() != "public_html" ||
+		len(a.Build.Tasks) != 2 || a.Build.Env["SENTRY_TOKEN"] != "env:SENTRY_TOKEN" || len(a.Tasks.AfterSwitch) != 3 {
+		t.Errorf("%+v", a)
+	}
+	if k := f.Tasks["assets"]; k.TimeoutDuration().Minutes() != 15 || !k.RunsLocal() {
+		t.Errorf("assets %+v", k)
+	}
+	if k := f.Tasks["notify"]; k.TimeoutDuration() != DefaultTaskTimeout || k.RunsLocal() {
+		t.Errorf("notify %+v", k)
+	}
+}
+
+func TestSSHTargetErrors(t *testing.T) {
+	ftp := "[targets.app]\nprotocol = \"ftps\"\nhost = \"h.invalid\"\nuser = \"u\"\n"
+	cases := map[string]struct{ cfg, want string }{
+		"releases on sftp":     {strings.Replace(sshBase, `"ssh"`, `"sftp"`, 1) + "user = \"u\"\nstrategy = \"releases\"\n", "needs protocol"},
+		"user on sftp":         {strings.Replace(sshBase, `"ssh"`, `"sftp"`, 1), "user is required"},
+		"shared on ftp":        {ftp + "shared = [\".env\"]\n", "only applies to release targets"},
+		"build on filephase":   {sshBase + "strategy = \"filephase\"\n[targets.app.build]\ntasks = []\n", "only applies to release targets"},
+		"tasks on ftp":         {ftp + "[targets.app.tasks]\nafter_switch = []\n", "needs protocol"},
+		"php on sftp":          {strings.Replace(sshBase, `"ssh"`, `"sftp"`, 1) + "user = \"u\"\nphp = \"php\"\n", "needs protocol"},
+		"keep zero":            {sshBase + "keep_releases = 0\n", "at least 1"},
+		"shared outside":       {sshBase + "shared = [\"../x\"]\n", "plain path"},
+		"shared hoist":         {sshBase + "shared = [\".hoist/x\"]\n", "outside .hoist"},
+		"shared overlap":       {sshBase + "shared = [\"storage/\", \"storage/logs/\"]\n", "overlap"},
+		"docroot in root":      {sshBase + "docroot = \"app/public\"\n", "outside remote_root"},
+		"docroot home":         {sshBase + "docroot = \"~\"\n", "web folder"},
+		"transfer":             {sshBase + "transfer = \"scp\"\n", "unknown transfer"},
+		"rsync with password":  {sshBase + "transfer = \"rsync\"\npassword = \"env:PW\"\n", "needs key or agent"},
+		"env name":             {sshBase + "[targets.app.build]\nenv = { \"A-B\" = \"x\" }\n", "variable name"},
+		"unknown task":         {sshBase + "[targets.app.tasks]\nafter_switch = [\"nope\"]\n", "neither a built-in"},
+		"remote task in build": {sshBase + "[targets.app.build]\ntasks = [\"x\"]\n[tasks.x]\nrun = \"make\"\n", "where = \"local\""},
+		"builtin in build":     {sshBase + "[targets.app.build]\ntasks = [\"laravel:migrate\"]\n", "needs the server"},
+		"warn before switch":   {sshBase + "[targets.app.tasks]\nbefore_switch = [\"x\"]\n[tasks.x]\nrun = \"make\"\non_failure = \"warn\"\n", "only after_switch"},
+		"opcache without way":  {sshBase + "[targets.app.tasks]\nafter_switch = [\"opcache:reset\"]\n", "needs opcache_reset"},
+		"twice":                {sshBase + "[targets.app.tasks]\nafter_switch = [\"laravel:optimize\", \"laravel:optimize\"]\n", "twice"},
+		"task without run":     {sshBase + "[tasks.x]\nwhere = \"local\"\n", "run is required"},
+		"task colon":           {sshBase + "[tasks.\"npm:build\"]\nrun = \"x\"\n", "reserved"},
+		"builtin name":         {sshBase + "[tasks.doctor]\nrun = \"x\"\n", "built-in task has that name"},
+		"bad timeout":          {sshBase + "[tasks.x]\nrun = \"x\"\ntimeout = \"10\"\n", "duration"},
+		"bad where":            {sshBase + "[tasks.x]\nrun = \"x\"\nwhere = \"both\"\n", "unknown where"},
+		"bad on_failure":       {sshBase + "[tasks.x]\nrun = \"x\"\non_failure = \"ignore\"\n", "unknown on_failure"},
+		"unknown task key":     {sshBase + "[tasks.x]\nrun = \"x\"\nretries = 2\n", "unknown keys"},
+		"unknown build key":    {sshBase + "[targets.app.build]\ntask = []\n", "unknown keys"},
+	}
+	for name, c := range cases {
+		if _, err := ParseTOML([]byte(c.cfg)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want %q", name, err, c.want)
+		}
+	}
+}

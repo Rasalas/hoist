@@ -273,13 +273,13 @@ ignore = ["/tests", "*.md"]
 | --- | --- | --- |
 | `default` (top level) | — | Target used without `--target`. Not needed with a single target. |
 | `env` | `live` | `live`, `staging` or `dev`. Controls the confirmation gate. |
-| `protocol` | — | `sftp`, `ftps` (explicit TLS, required), `ftps-implicit` (port 990) or `ftp` (tries TLS first, see below). |
-| `host`, `user` | — | Required. |
+| `protocol` | — | `sftp`, `ssh` (SFTP plus commands on the server; see [SSH targets](#ssh-targets)), `ftps` (explicit TLS, required), `ftps-implicit` (port 990) or `ftp` (tries TLS first, see below). |
+| `host`, `user` | — | Required; on `ssh` targets `user` comes from `~/.ssh/config` or your login name when left out, and `host` may be an alias from that file. |
 | `port` | 22 / 21 / 990 | |
 | `remote_root` | login directory | Remote directory matching `local_root`. Relative paths start at the login directory. |
 | `local_root` | project root | Local folder that maps to `remote_root` (`context` in sftp.json). |
 | `password` | — | A reference, never the password itself: `keychain:<service>/<account>`, `pass://<vault>/<item>/<field>`, `env:VAR`. |
-| `private_key` | — | SFTP key file, `~` allowed. |
+| `private_key` | — | SSH key file for `sftp` and `ssh`, `~` allowed. |
 | `passphrase` | — | Reference for an encrypted key. |
 | `ignore` | — | gitignore-style patterns relative to `local_root`. |
 | `include` | — | gitignore-style patterns for files to deploy although the ignore file excludes them. |
@@ -290,11 +290,54 @@ ignore = ["/tests", "*.md"]
 | `public_dir` | — | The web folder inside the deployed files, e.g. `public` for Laravel. `hoist doctor` looks for risky files below it and fetches them relative to `url`; `.hoist/` then lies outside the web root and is not fetched. |
 | `ignore_file` | `.gitignore` | Ignore file relative to the project root. |
 | `use_temp_file` | `true` | Upload everything to temp names first, then rename (two-phase upload). |
-| `strategy` | `auto` | How runs reach the server. `auto` picks it from the protocol; today every protocol uses `filephase` (the two-phase file upload), the only strategy so far. |
+| `strategy` | `auto` | How runs reach the server. `auto` picks it from the protocol: `filephase` (the two-phase file upload) for FTP and SFTP, `releases` for `ssh`. `filephase` also works over `ssh`. |
 | `tls_verify` | `true` | Verify FTPS certificates. |
 | `tls_server_name` | `host` | Name the FTPS certificate is checked against, when it differs from `host` (connecting by IP to a shared host whose certificate names the provider). `secureOptions.servername` in sftp.json. |
 
 Unknown keys are an error, so typos do not pass silently.
+
+### SSH targets
+
+`protocol = "ssh"` needs an account with shell access; an SFTP-only account fails with a hint to use `sftp`. It reads `~/.ssh/config` and your SSH agent (see [SFTP and SSH logins](#sftp-and-ssh-logins)).
+
+With the default `strategy` such a target deploys release folders: every push uploads a new folder below `releases/`, links `shared/` paths into it and switches the `current` symlink at once. **This version reads and checks the configuration below, but does not deploy release folders or run tasks yet**: a release target, or a target with `[targets.<name>.tasks]`, stops with exit 2. `strategy = "filephase"` uploads in place over `ssh` today.
+
+```toml
+[targets.production]
+protocol = "ssh"
+host = "shop"                      # alias from ~/.ssh/config
+remote_root = "app"                # holds releases/, shared/, current and .hoist/
+shared = [".env", "storage/"]      # trailing / = folder
+public_dir = "public"              # web root is app/current/public
+docroot = "~/public_html"          # only if the hosting panel cannot point at it
+
+[targets.production.build]
+tasks = ["composer:install", "assets"]
+include = ["/public/build/"]
+env = { SENTRY_AUTH_TOKEN = "env:SENTRY_AUTH_TOKEN" }
+
+[targets.production.tasks]
+before_switch = ["laravel:migrate"]
+after_switch = ["laravel:optimize", "opcache:reset"]
+
+[tasks.assets]
+run = "npm ci && npm run build"
+where = "local"
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `shared` | — | Paths kept in `shared/` across releases and linked into each one; a trailing `/` marks a folder. Not inside `.hoist/`, no overlaps. |
+| `keep_releases` | 5 | Releases kept on the server, the live one included; at least 1. |
+| `docroot` | — | A fixed web folder (`~/public_html`) that hoist replaces once with a link to `current/<public_dir>`. Must lie outside `remote_root`. |
+| `transfer` | `auto` | `auto`, `tar` (stream a tar.gz) or `rsync` (needs key or agent logins, not `password`). |
+| `php`, `composer` | `php`, `composer` | How tasks call PHP and Composer on the server. |
+| `opcache_reset` | — | A command that resets PHP-FPM's OPcache (`php -r` does not). Without it, `opcache:reset` needs `url`. |
+| `[targets.<name>.build]` | — | `tasks` run locally in a clean checkout of HEAD; `cache` folders survive between builds; `include` patterns add gitignored build output; `env` holds literals or secret references. |
+| `[targets.<name>.tasks]` | — | Task names for `before_switch`, `after_switch` and `after_rollback`. |
+| `[tasks.<name>]` (top level) | — | `run` (shell command), `where` (`remote` or `local`; build tasks must be `local`), `timeout` (`10m`), `on_failure` (`fail`, or `warn` in after hooks only), `destructive` (changes data, e.g. a migration). |
+
+Built-in tasks: `composer:install` (also in `build`), `laravel:migrate` (destructive), `laravel:optimize`, `laravel:cache:clear`, `laravel:storage:link`, `laravel:queue:restart`, `opcache:reset`, `doctor` (needs `url`). Names with `:` are reserved for them.
 
 ### Passwords
 

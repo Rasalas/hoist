@@ -1,6 +1,6 @@
 # hoist
 
-Deploying changed files from a git working tree to a web server reachable only over FTP, FTPS or SFTP.
+Deploying changed files from a git working tree to a web server reachable over FTP, FTPS, SFTP or SSH.
 
 ## Language
 
@@ -118,8 +118,36 @@ A run that restores a backup: original files back, created files removed, previo
 _Avoid_: revert, undo deploy
 
 **Deploy strategy**:
-How a run reaches the server once the gate approved it (ADR 027). Every target uses **filephase** today, the two-phase upload below; the target key `strategy` can name one, otherwise the protocol decides.
+How a run reaches the server once the gate approved it (ADR 027): **filephase**, the two-phase upload below, or **releases** on `ssh` targets. The target key `strategy` can name one, otherwise the protocol decides.
 _Avoid_: driver, backend, mode
+
+**Release target**:
+An `ssh` target whose strategy is releases: each push builds a new **release** folder below `releases/` and switches the `current` symlink to it (ADR 035).
+_Avoid_: atomic target, capistrano target
+
+**Release**:
+One immutable folder `releases/<id>/` on a release target, with a record in `.hoist/releases/<id>.json`. The id is the UTC time and the short commit, `20261210T091500Z-8e41b07`, with `-wip` when uncommitted changes were overlaid.
+_Avoid_: version, build, deployment
+
+**Live root**:
+The folder holding the deployed files: the remote root, or `current` on a release target. The server's `.hoist/` stays in the remote root (the **meta root**).
+_Avoid_: docroot (that is the web root)
+
+**Web root**:
+The folder the web server serves: the live root plus `public_dir`.
+_Avoid_: document root, public folder
+
+**Shared path**:
+A file or folder kept in `shared/` on a release target and linked into every release, such as `.env` or `storage/`.
+_Avoid_: persistent file, linked file
+
+**Task**:
+A command a hook runs: a built-in such as `composer:install`, or one defined under `[tasks.<name>]`, locally or on the server.
+_Avoid_: job, script, step
+
+**Hook**:
+A point in a release push where tasks run: `build` (locally, before upload), `before_switch`, `after_switch` and `after_rollback`.
+_Avoid_: event, stage
 
 **Staging (phase 1)**:
 Uploading every file of a run under a temporary name next to its target, without touching live files.

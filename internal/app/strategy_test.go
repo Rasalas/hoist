@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/rasalas/hoist/internal/config"
@@ -16,6 +17,14 @@ func TestStrategyFor(t *testing.T) {
 		s, err := StrategyFor(&config.Target{Name: "t", Protocol: tc.protocol, Strategy: tc.key})
 		if err != nil || s.Name() != tc.want {
 			t.Errorf("%s/%q: %v, %v", tc.protocol, tc.key, s, err)
+		}
+	}
+	if s, err := StrategyFor(&config.Target{Name: "t", Protocol: config.SSH, Strategy: config.StrategyFilePhase}); err != nil || s.Name() != deploy.FilePhaseName {
+		t.Errorf("filephase over ssh: %v, %v", s, err)
+	}
+	for _, key := range []string{"", config.StrategyAuto, config.StrategyReleases} {
+		if _, err := StrategyFor(&config.Target{Name: "t", Protocol: config.SSH, Strategy: key}); err == nil || !strings.Contains(err.Error(), "not implement yet") {
+			t.Errorf("releases %q: %v", key, err)
 		}
 	}
 	if _, err := StrategyFor(&config.Target{Name: "t", Protocol: config.SFTP, Strategy: "zip"}); err == nil {

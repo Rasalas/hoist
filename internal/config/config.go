@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -39,6 +40,7 @@ const (
 	FTPS         = "ftps"          // explicit TLS required
 	FTPSImplicit = "ftps-implicit" // implicit TLS, usually port 990
 	SFTP         = "sftp"
+	SSH          = "ssh" // SFTP plus a shell: releases and tasks
 )
 
 // Environments. Anything not marked staging or dev is treated as live.
@@ -85,6 +87,22 @@ type Target struct {
 	// PublicDir is the web folder inside the deployed tree, e.g. "public" for Laravel.
 	PublicDir string `toml:"public_dir,omitempty"`
 
+	// Release targets (strategy releases, ADR 035).
+	// Shared paths live in shared/ and are linked into every release; a trailing / marks a folder.
+	Shared       []string `toml:"shared,omitempty"`
+	KeepReleases *int     `toml:"keep_releases,omitempty"`
+	// Docroot is a fixed web folder hoist turns into a link to WebRoot once.
+	Docroot  string `toml:"docroot,omitempty"`
+	Transfer string `toml:"transfer,omitempty"`
+	Build    *Build `toml:"build,omitempty"`
+
+	// SSH targets: the server's php and composer, the command that resets
+	// PHP-FPM's OPcache, and the tasks each hook runs.
+	PHP          string `toml:"php,omitempty"`
+	Composer     string `toml:"composer,omitempty"`
+	OpcacheReset string `toml:"opcache_reset,omitempty"`
+	Tasks        *Hooks `toml:"tasks,omitempty"`
+
 	// Only set when read from sftp.json; never written back.
 	PlainPassword   string `toml:"-"`
 	PlainPassphrase string `toml:"-"`
@@ -92,10 +110,35 @@ type Target struct {
 	DisplayName     string `toml:"-"`
 }
 
+// Build runs tasks in a clean local checkout before a release is uploaded.
+type Build struct {
+	Tasks   []string          `toml:"tasks,omitempty"`
+	Cache   []string          `toml:"cache,omitempty"`   // folders kept between builds
+	Include []string          `toml:"include,omitempty"` // gitignored build output to deploy
+	Env     map[string]string `toml:"env,omitempty"`     // literals or secret references
+}
+
+// Hooks name the tasks a release target runs around the switch.
+type Hooks struct {
+	BeforeSwitch  []string `toml:"before_switch,omitempty"`
+	AfterSwitch   []string `toml:"after_switch,omitempty"`
+	AfterRollback []string `toml:"after_rollback,omitempty"`
+}
+
+// Task is a command defined under [tasks.<name>].
+type Task struct {
+	Run         string `toml:"run"`
+	Where       string `toml:"where,omitempty"`      // remote (default) or local
+	Timeout     string `toml:"timeout,omitempty"`    // Go duration, default 10m
+	OnFailure   string `toml:"on_failure,omitempty"` // fail (default) or warn
+	Destructive bool   `toml:"destructive,omitempty"`
+}
+
 // File is the on-disk shape of .hoist/config.toml.
 type File struct {
 	Default string             `toml:"default,omitempty"`
 	Targets map[string]*Target `toml:"targets"`
+	Tasks   map[string]*Task   `toml:"tasks,omitempty"`
 }
 
 // Project is a loaded configuration.
@@ -105,6 +148,7 @@ type Project struct {
 	Local    string // merged override file relative to Root, if any
 	Default  string
 	Targets  []*Target
+	Tasks    map[string]*Task
 	Warnings []string
 }
 
@@ -119,7 +163,7 @@ func (t *Target) EffectivePort() int {
 		return t.Port
 	}
 	switch t.Protocol {
-	case SFTP:
+	case SFTP, SSH:
 		return 22
 	case FTPSImplicit:
 		return 990
@@ -138,7 +182,7 @@ func (t *Target) VerifyTLS() bool { return t.TLSVerify == nil || *t.TLSVerify }
 // only when it is set, so ~/.ssh/config can supply it.
 func (t *Target) Endpoint() remote.Endpoint {
 	port := t.EffectivePort()
-	if t.Protocol == SFTP {
+	if t.Protocol == SFTP || t.Protocol == SSH {
 		port = t.Port
 	}
 	return remote.Endpoint{Protocol: t.Protocol, Host: t.Host, Port: port, User: t.User,
@@ -161,6 +205,9 @@ func (t *Target) URL() string {
 // Login renders user@host for display. An @ inside the user name (common on
 // shared hosting) is percent-encoded so the host stays unambiguous.
 func (t *Target) Login() string {
+	if t.User == "" {
+		return t.Host
+	}
 	return url.User(t.User).String() + "@" + t.Host
 }
 
@@ -170,8 +217,33 @@ const (
 	SharedDir   = "shared"
 )
 
-// IsReleases reports whether runs deploy into release folders behind a current symlink.
-func (t *Target) IsReleases() bool { return t.Strategy == StrategyReleases }
+// IsReleases reports whether runs deploy into release folders behind a
+// current symlink: strategy releases, or auto on protocol ssh.
+func (t *Target) IsReleases() bool {
+	switch t.Strategy {
+	case StrategyReleases:
+		return true
+	case "", StrategyAuto:
+		return t.Protocol == SSH
+	}
+	return false
+}
+
+// DefaultKeepReleases is how many releases stay on the server without keep_releases.
+const DefaultKeepReleases = 5
+
+// Keep is how many releases stay on the server, the live one included.
+func (t *Target) Keep() int {
+	if t.KeepReleases == nil {
+		return DefaultKeepReleases
+	}
+	return *t.KeepReleases
+}
+
+// DocrootPath is docroot relative to the login folder ("~/" dropped) or absolute.
+func (t *Target) DocrootPath() string {
+	return path.Clean(strings.TrimPrefix(t.Docroot, "~/"))
+}
 
 // MetaRoot is where the server's .hoist/ folder lives: always the remote root.
 func (t *Target) MetaRoot() string { return t.RemoteRoot }
@@ -227,11 +299,11 @@ const (
 
 func (t *Target) Validate() error {
 	switch t.Protocol {
-	case FTP, FTPS, FTPSImplicit, SFTP:
+	case FTP, FTPS, FTPSImplicit, SFTP, SSH:
 	case "":
-		return fmt.Errorf("target %q: protocol is required (ftp, ftps, ftps-implicit or sftp)", t.Name)
+		return fmt.Errorf("target %q: protocol is required (ftp, ftps, ftps-implicit, sftp or ssh)", t.Name)
 	default:
-		return fmt.Errorf("target %q: unknown protocol %q (want ftp, ftps, ftps-implicit or sftp)", t.Name, t.Protocol)
+		return fmt.Errorf("target %q: unknown protocol %q (want ftp, ftps, ftps-implicit, sftp or ssh)", t.Name, t.Protocol)
 	}
 	switch t.Env {
 	case "", EnvLive, EnvStaging, EnvDev:
@@ -241,7 +313,7 @@ func (t *Target) Validate() error {
 	if t.Host == "" {
 		return fmt.Errorf("target %q: host is required", t.Name)
 	}
-	if t.User == "" {
+	if t.User == "" && t.Protocol != SSH {
 		return fmt.Errorf("target %q: user is required", t.Name)
 	}
 	if t.Password != "" && !IsSecretRef(t.Password) {
@@ -250,16 +322,21 @@ func (t *Target) Validate() error {
 	if t.Passphrase != "" && !IsSecretRef(t.Passphrase) {
 		return fmt.Errorf("target %q: passphrase must be a reference (keychain:, pass:// or env:)", t.Name)
 	}
-	if t.TLSServerName != "" && t.Protocol == SFTP {
+	isSSH := t.Protocol == SFTP || t.Protocol == SSH
+	if t.TLSServerName != "" && isSSH {
 		return fmt.Errorf("target %q: tls_server_name only applies to ftp, ftps and ftps-implicit", t.Name)
 	}
-	if t.PrivateKey != "" && t.Protocol != SFTP {
-		return fmt.Errorf("target %q: private_key only applies to sftp", t.Name)
+	if t.PrivateKey != "" && !isSSH {
+		return fmt.Errorf("target %q: private_key only applies to sftp and ssh", t.Name)
 	}
 	switch t.Strategy {
 	case "", StrategyAuto, StrategyFilePhase:
+	case StrategyReleases:
+		if t.Protocol != SSH {
+			return fmt.Errorf("target %q: strategy releases needs protocol = \"ssh\" (commands on the server)", t.Name)
+		}
 	default:
-		return fmt.Errorf("target %q: unknown strategy %q (want auto or filephase)", t.Name, t.Strategy)
+		return fmt.Errorf("target %q: unknown strategy %q (want auto, filephase or releases)", t.Name, t.Strategy)
 	}
 	if t.PublicDir != "" {
 		if err := checkRelDir(t.PublicDir); err != nil {
@@ -272,8 +349,93 @@ func (t *Target) Validate() error {
 			return fmt.Errorf("target %q: url must be the site's address, like https://example.com/shop", t.Name)
 		}
 	}
+	if err := t.validateReleases(); err != nil {
+		return fmt.Errorf("target %q: %w", t.Name, err)
+	}
+	if t.Protocol != SSH {
+		for key, set := range map[string]bool{"php": t.PHP != "", "composer": t.Composer != "", "opcache_reset": t.OpcacheReset != "", "tasks": t.Tasks != nil} {
+			if set {
+				return fmt.Errorf("target %q: %s needs protocol = \"ssh\" (commands on the server)", t.Name, key)
+			}
+		}
+	}
 	return nil
 }
+
+// Transfer modes for uploading a release.
+const (
+	TransferAuto  = "auto"
+	TransferTar   = "tar"
+	TransferRsync = "rsync"
+)
+
+// validateReleases checks the keys that only release targets use.
+func (t *Target) validateReleases() error {
+	if !t.IsReleases() {
+		for key, set := range map[string]bool{"shared": len(t.Shared) > 0, "keep_releases": t.KeepReleases != nil,
+			"docroot": t.Docroot != "", "transfer": t.Transfer != "", "build": t.Build != nil} {
+			if set {
+				return fmt.Errorf("%s only applies to release targets (protocol = \"ssh\" with strategy auto or releases)", key)
+			}
+		}
+		return nil
+	}
+	if t.KeepReleases != nil && *t.KeepReleases < 1 {
+		return fmt.Errorf("keep_releases must be at least 1, got %d", *t.KeepReleases)
+	}
+	seen := map[string]string{}
+	for _, sp := range t.Shared {
+		p := strings.TrimSuffix(sp, "/")
+		if err := checkRelDir(sp); err != nil || p == Dir || strings.HasPrefix(p, Dir+"/") {
+			return fmt.Errorf("shared path %q must be a plain path inside the project, outside .hoist/", sp)
+		}
+		for q, orig := range seen {
+			if p == q || strings.HasPrefix(p, q+"/") || strings.HasPrefix(q, p+"/") {
+				return fmt.Errorf("shared paths %q and %q overlap", orig, sp)
+			}
+		}
+		seen[p] = sp
+	}
+	if t.Docroot != "" {
+		d := t.DocrootPath()
+		if t.Docroot == "~" || d == "." || d == "/" || strings.HasPrefix(d, "../") || d == ".." || strings.Contains(t.Docroot, `\`) {
+			return fmt.Errorf("docroot %q must name the web folder, like ~/public_html or /var/www/html", t.Docroot)
+		}
+		root := path.Clean(t.RemoteRoot)
+		if d == root || root == "." || root == "/" || strings.HasPrefix(d, root+"/") || strings.HasPrefix(root, d+"/") {
+			return fmt.Errorf("docroot %q must lie outside remote_root %q, which holds the releases", t.Docroot, t.RemoteRoot)
+		}
+	}
+	switch t.Transfer {
+	case "", TransferAuto, TransferTar:
+	case TransferRsync:
+		if t.Password != "" {
+			return errors.New("transfer = \"rsync\" runs your ssh and needs key or agent logins; remove password or use transfer = \"tar\"")
+		}
+	default:
+		return fmt.Errorf("unknown transfer %q (want auto, tar or rsync)", t.Transfer)
+	}
+	if b := t.Build; b != nil {
+		for _, p := range b.Cache {
+			if err := checkRelDir(p); err != nil {
+				return fmt.Errorf("build.cache %w", err)
+			}
+		}
+		for _, p := range b.Include {
+			if strings.TrimSpace(p) == "" {
+				return errors.New("build.include has an empty pattern")
+			}
+		}
+		for k := range b.Env {
+			if !envNameRE.MatchString(k) {
+				return fmt.Errorf("build.env: %q is not a variable name", k)
+			}
+		}
+	}
+	return nil
+}
+
+var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // checkRelDir accepts a clean, relative, slash-separated folder inside the deployed tree.
 func checkRelDir(d string) error {
@@ -304,6 +466,9 @@ func ParseTOML(data []byte) (*File, error) {
 	}
 	if len(f.Targets) == 0 {
 		return nil, errors.New("no [targets.<name>] defined")
+	}
+	if err := validateTasks(f); err != nil {
+		return nil, err
 	}
 	if f.Default != "" && f.Targets[f.Default] == nil {
 		return nil, fmt.Errorf("default target %q is not defined", f.Default)
@@ -457,7 +622,7 @@ func loadFile(root, path string) (*Project, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", src, err)
 	}
-	p.Default = f.Default
+	p.Default, p.Tasks = f.Default, f.Tasks
 	names := make([]string, 0, len(f.Targets))
 	for n := range f.Targets {
 		names = append(names, n)
@@ -505,7 +670,7 @@ func DefaultKeychainRef(t *Target) string {
 // ToFile converts loaded targets for writing to config.toml. Plaintext secrets
 // are dropped; a plaintext password becomes a Keychain reference.
 func ToFile(p *Project) *File {
-	f := &File{Default: p.Default, Targets: map[string]*Target{}}
+	f := &File{Default: p.Default, Targets: map[string]*Target{}, Tasks: p.Tasks}
 	for _, t := range p.Targets {
 		c := *t
 		if c.PlainPassword != "" && c.Password == "" {

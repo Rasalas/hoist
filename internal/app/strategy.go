@@ -10,6 +10,12 @@ import (
 // StrategyFor picks how runs reach a target (ADR 027): the target's
 // strategy key, or, by default, the one its protocol supports.
 func StrategyFor(t *config.Target) (deploy.Strategy, error) {
+	if t.IsReleases() {
+		return nil, fmt.Errorf("target %q deploys release folders (protocol ssh, strategy auto or releases), which this hoist version does not implement yet; set strategy = \"filephase\" to upload in place", t.Name)
+	}
+	if t.Tasks != nil {
+		return nil, fmt.Errorf("target %q runs tasks ([targets.%s.tasks]), which this hoist version does not implement yet", t.Name, t.Name)
+	}
 	switch t.Strategy {
 	case "", config.StrategyAuto:
 		switch t.Protocol {

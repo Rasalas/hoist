@@ -52,6 +52,12 @@ type Job struct {
 	// Mkdirs are folders to create in phase 2; Inspection.NewDirs lists
 	// every missing level so a rollback removes them again.
 	Mkdirs []string
+	// Includes is the include manifest before the run (nil without one) and
+	// IncludesRaw its bytes; Identical are uploads the server already had.
+	// The run updates the manifest for the files it touches (ADR 029).
+	Includes    *meta.Includes
+	IncludesRaw []byte
+	Identical   []Item
 
 	approved bool // set only by Execute
 }
@@ -88,6 +94,8 @@ type Outcome struct {
 	// MarkerChanged is set when it wrote or removed the marker.
 	Marker        []byte
 	MarkerChanged bool
+	// Includes is the include manifest the run wrote, nil when it left it alone.
+	Includes *meta.Includes
 }
 
 // Live reports whether the run changed live files.
@@ -107,6 +115,8 @@ type runner struct {
 	temps   []string
 	sums    map[string][32]byte // remote path -> sha256 of what was written
 	sizes   map[string]int64
+
+	includesRemoved bool // the old include manifest was removed in phase 2
 }
 
 func (r *runner) emit(stage Stage, i int, status Status, bytes int64, err error, took time.Duration) {
@@ -202,6 +212,14 @@ func (r *runner) run() Outcome {
 	}
 
 	// Phase 2: no cancellation from here on, the swap should be short.
+	// A manifest the run will rewrite goes first, so a crash leaves none
+	// rather than a wrong one.
+	if r.touchesIncludes() && r.job.Includes != nil && len(job.Items()) > 0 {
+		if err := r.store().RemoveIncludes(r.live); err != nil {
+			out.Warnings = append(out.Warnings, err.Error())
+		}
+		r.includesRemoved = true
+	}
 	var applied []int
 	for i, it := range job.Uploads {
 		t0 := time.Now()
@@ -251,6 +269,15 @@ func (r *runner) run() Outcome {
 		r.emit(StageDelete, i, Done, 0, nil, time.Since(t0))
 	}
 
+	if r.touchesIncludes() {
+		if next, changed := r.newIncludes(); changed {
+			if err := r.store().WriteIncludes(r.live, next.Encode(), r.tempID()); err != nil {
+				out.Warnings = append(out.Warnings, "the include manifest was not written ("+err.Error()+"); the next push compares include files with the server again")
+			} else {
+				out.Includes = next
+			}
+		}
+	}
 	if err := r.writeMarker(); err != nil {
 		r.emit(StageMarker, -1, Failed, 0, err, 0)
 		out.State, out.Err, out.Stage = MarkerFailed, err, StageMarker
@@ -334,6 +361,9 @@ func (r *runner) restore(applied []int, failed int, cause error, stage Stage, ou
 	}
 	if len(out.RestoreErrs) == 0 {
 		r.removeNewDirs()
+		if r.includesRemoved && r.job.IncludesRaw != nil {
+			_ = r.store().WriteIncludes(r.live, r.job.IncludesRaw, r.tempID())
+		}
 	}
 	for k := range r.results {
 		if r.results[k].Status == Queued || r.results[k].Status == Staged {

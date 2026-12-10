@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"github.com/rasalas/hoist/internal/casefold"
 	"github.com/rasalas/hoist/internal/meta"
@@ -25,6 +26,8 @@ type Expect struct {
 	Size    int64
 	Sum     [32]byte
 	Content []byte // optional, for diffs
+	// Since names what the expectation stands for in drift messages; "" means the base.
+	Since string
 }
 
 // ExpectContent expects exactly b.
@@ -44,12 +47,13 @@ type BaseFunc func(it Item) (Expect, error)
 
 // State is what Inspect found on the server for one item.
 type State struct {
-	Item   Item
-	Exists bool
-	Size   int64
-	Sum    [32]byte
-	Saved  string // copy of the remote file, relative to the backup folder
-	Base   Expect
+	Item    Item
+	Exists  bool
+	Size    int64
+	Sum     [32]byte
+	ModTime time.Time // from the server's Stat, zero when it gives none
+	Saved   string    // copy of the remote file, relative to the backup folder
+	Base    Expect
 	// Same means the server already has the new content; the upload can be skipped.
 	Same bool
 	// Drift explains why the item must not run without --force.
@@ -156,6 +160,7 @@ func inspectOne(ctx context.Context, c remote.Client, it Item, base BaseFunc, di
 		return st, fmt.Errorf("%s is a folder on the server", it.Remote)
 	}
 	st.Exists = true
+	st.ModTime = e.ModTime
 	st.Saved = saved
 	if st.Size, st.Sum, err = download(ctx, c, it.Remote, filepath.Join(dir, filepath.FromSlash(st.Saved))); err != nil {
 		return st, fmt.Errorf("back up %s: %w", it.Remote, err)
@@ -170,7 +175,11 @@ func inspectOne(ctx context.Context, c remote.Client, it Item, base BaseFunc, di
 		return st, nil
 	}
 	if st.Base.Exists {
-		st.Drift = "changed on the server since the base"
+		since := st.Base.Since
+		if since == "" {
+			since = "the base"
+		}
+		st.Drift = "changed on the server since " + since
 	} else {
 		st.Drift = "already exists on the server with different content"
 	}

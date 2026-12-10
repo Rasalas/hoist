@@ -49,6 +49,11 @@ type Spec struct {
 	Mkdirs     []string // folders to create in phase 2
 	// ExtraDrift blocks the run unless forced, like a changed file.
 	ExtraDrift []State
+	// Includes is the server's include manifest (nil without one) and
+	// IncludesRaw its bytes. Prepare reads them unless IncludesKnown.
+	Includes      *meta.Includes
+	IncludesRaw   []byte
+	IncludesKnown bool
 }
 
 // MarkerInput is what a Spec.Marker decision can depend on.
@@ -85,6 +90,13 @@ func Prepare(ctx context.Context, c remote.Client, spec Spec, progress func(done
 	p := newPrepared(c, spec)
 	if spec.Strategy != nil {
 		p.strategy = spec.Strategy
+	}
+	if !spec.IncludesKnown {
+		m, raw, err := meta.Store{C: c, Root: spec.RemoteRoot}.ReadIncludes(ctx)
+		if raw == nil && err != nil {
+			return nil, err
+		}
+		p.spec.Includes, p.spec.IncludesRaw, p.spec.IncludesKnown = m, raw, true
 	}
 	if err := p.createBackup(); err != nil {
 		return nil, err
@@ -381,9 +393,10 @@ func (p *Prepared) subset(what string, sel, all []Item) ([]Item, error) {
 type Approval struct{ s *sealed }
 
 type sealed struct {
-	prep *Prepared
-	ch   Checked
-	used bool
+	prep     *Prepared
+	ch       Checked
+	used     bool
+	metaOnly bool // only hoist's own files in .hoist/ change
 }
 
 // Leftovers are the approved temp files hoist clean removes.
@@ -427,6 +440,40 @@ func Authorize(p *Prepared, req Request) (Approval, error) {
 	return Approval{s: &sealed{prep: p, ch: ch}}, nil
 }
 
+// IncludesPending reports whether the inspection found include files the
+// server already has but the include manifest does not record, so running
+// nothing would still update the manifest.
+func (p *Prepared) IncludesPending() bool {
+	if p == nil || p.insp == nil {
+		return false
+	}
+	for _, it := range p.identical {
+		if !it.Include {
+			continue
+		}
+		key, ok := includeKey(p.spec.RemoteRoot, it.Remote)
+		if !ok {
+			continue
+		}
+		st := p.State(it)
+		e, rec := p.spec.Includes.Lookup(key)
+		if !rec || e.SHA256 != hexSum(st.Sum) || e.Size != st.Size {
+			return true
+		}
+	}
+	return false
+}
+
+// AuthorizeMeta approves running none of the prepared changes and only
+// recording what the inspection verified in hoist's include manifest. It
+// changes no site file, so it needs no confirmation.
+func AuthorizeMeta(p *Prepared) (Approval, error) {
+	if p == nil || p.insp == nil {
+		return Approval{}, errors.New("deploy: nothing was prepared")
+	}
+	return Approval{s: &sealed{prep: p, metaOnly: true}}, nil
+}
+
 // Execute runs an approved selection with the client it was inspected
 // with. It consumes the approval and the prepared run; a run that left the
 // server unchanged drops its backup folder.
@@ -445,7 +492,14 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 
 	s, ch := p.spec, a.s.ch
 	j := &Job{RemoteRoot: s.RemoteRoot, Uploads: ch.Uploads, Deletes: ch.Deletes, Temp: s.Temp, Inspection: p.insp,
-		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs, approved: true}
+		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs, approved: true,
+		Includes: s.Includes, IncludesRaw: s.IncludesRaw, Identical: p.identical}
+	if a.s.metaOnly {
+		j.RemoveDirs, j.Mkdirs, j.Leftovers = nil, nil, nil
+		out := p.strategy.Execute(ctx, p.c, j, on)
+		p.Discard()
+		return out
+	}
 	if p.backupDir != "" {
 		j.Manifest = &Manifest{ID: p.backupID, Kind: s.Kind, Target: s.Target, RemoteRoot: s.RemoteRoot, CreatedAt: time.Now().UTC().Truncate(time.Second),
 			Commit: s.Commit, Base: s.BaseCommit, RollsBack: s.RollsBack, Snapshot: s.Snapshot, HadMarker: s.PrevMarker != nil, PreviousMarker: s.PrevMarker}
@@ -476,6 +530,7 @@ type SavedPlan struct {
 	Identical []PlanItem
 	Armed     bool
 	Marker    string // sha256 of deployed.json, "" without one
+	Includes  string // sha256 of includes.json, "" without one
 }
 
 // PlanItem is one file of a saved plan: its local content and the server
@@ -496,7 +551,7 @@ type PlanServer struct {
 
 // Snapshot records the prepared run for --plan.
 func (p *Prepared) Snapshot(armed bool) (SavedPlan, error) {
-	sp := SavedPlan{Armed: armed, Marker: MarkerSum(p.spec.PrevMarker)}
+	sp := SavedPlan{Armed: armed, Marker: MarkerSum(p.spec.PrevMarker), Includes: MarkerSum(p.spec.IncludesRaw)}
 	var err error
 	if sp.Uploads, err = p.planItems(p.uploads); err != nil {
 		return sp, err
@@ -569,6 +624,9 @@ func (p *Prepared) matchPlan(sp *SavedPlan, armed bool) (ups, dels []Item, lefto
 	}
 	if cur.Marker != sp.Marker && p.leftovers == nil {
 		return nil, nil, nil, &PlanDriftError{ID: sp.ID, Reason: "the deploy marker changed"}
+	}
+	if cur.Includes != sp.Includes && p.leftovers == nil {
+		return nil, nil, nil, &PlanDriftError{ID: sp.ID, Reason: "the include manifest changed"}
 	}
 	if msg := diffPlanItems(want, all, func(i PlanItem) string {
 		return i.Path + "\x00" + fmt.Sprint(i.Server.Exists, i.Server.Size, i.Server.Sum)

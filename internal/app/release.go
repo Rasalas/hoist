@@ -184,6 +184,16 @@ func (a *App) releaseSource(ctx context.Context, pl *planned) (*releaseSource, e
 	return src, nil
 }
 
+func inShared(shared []string, rel string) bool {
+	for _, s := range shared {
+		p := strings.TrimSuffix(s, "/")
+		if rel == p || strings.HasPrefix(rel, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // dirtyDeployable are the uncommitted paths (repository-relative) the target deploys.
 func dirtyDeployable(pl *planned) ([]string, error) {
 	all, err := pl.repo.Dirty()
@@ -626,7 +636,13 @@ func (a *App) pushRelease(ctx context.Context, pl *planned, po PushOptions, save
 // releaseNotes are the lines below a release plan.
 func releaseNotes(pl *planned, o *op, src *releaseSource, rs *deploy.ReleaseState) []Note {
 	var notes []Note
-	if n := len(o.identical()); n > 0 && rs.Current != "" {
+	n := 0
+	for _, it := range o.identical() {
+		if !inShared(pl.sess.Target.Shared, it.Rel) {
+			n++
+		}
+	}
+	if n > 0 && rs.Current != "" {
 		notes = append(notes, muted(fmt.Sprintf("%d %s unchanged from release %s", n, plural(n, "file"), rs.Current)))
 	}
 	if rs.SumsNote != "" {
@@ -820,6 +836,11 @@ func (a *App) rollbackRelease(ctx context.Context, p *config.Project, t *config.
 	ups, dels, err := releaseDiff(ctx, store, t, cur, target)
 	if err != nil {
 		return a.fail(rep, Failure(err))
+	}
+	for i := range ups[:min(len(ups), 200)] {
+		if e, err := c.Stat(ctx, remote.Join(meta.ReleasePath(t.RemoteRoot, target), ups[i].Rel)); err == nil {
+			ups[i].Size = e.Size
+		}
 	}
 	o := a.newOp(s, c, deploy.KindRollback)
 	o.spec.Uploads, o.spec.Deletes, o.spec.PrevMarker = ups, dels, st.MarkerRaw

@@ -347,7 +347,10 @@ func (Releases) Prepare(ctx context.Context, c remote.Client, spec Spec, backupD
 		}
 		inTree[it.Rel] = true
 		st := State{Item: it}
-		if sum, ok := rs.Sums[it.Rel]; ok {
+		if _, ok := sharedRel(rp.Shared, it.Rel); ok {
+			// Lives in shared/, linked in; it only seeds a missing shared folder.
+			st.Exists, st.Same = true, true
+		} else if sum, ok := rs.Sums[it.Rel]; ok {
 			st.Exists = true
 			st.Sum, _ = parseSum(sum)
 			st.Base = Expect{Known: true, Exists: true, Sum: st.Sum}

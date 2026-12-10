@@ -15,6 +15,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/task"
 )
 
 // ManifestSchema is the version of manifest.json hoist writes.
@@ -74,6 +75,11 @@ type Manifest struct {
 	// HadMarker and PreviousMarker hold deployed.json as it was before the run.
 	HadMarker      bool            `json:"had_marker"`
 	PreviousMarker json.RawMessage `json:"previous_marker,omitempty"`
+	// Release targets (ADR 039): the release current pointed at after and
+	// before the run, and the tasks it ran (output redacted).
+	Release         string        `json:"release,omitempty"`
+	PreviousRelease string        `json:"previous_release,omitempty"`
+	Tasks           []task.Result `json:"tasks,omitempty"`
 }
 
 // ManifestEntry is one file the run changed.
@@ -228,6 +234,8 @@ type RollbackPlan struct {
 	RemoveMarker bool
 	RemoveDirs   []string // folders the deploy created, deepest first
 	Mkdirs       []string // folders the deploy removed, parents first
+	// Release is the release to switch back to (releases).
+	Release string
 }
 
 // planRollback turns a manifest into the operations that restore the server

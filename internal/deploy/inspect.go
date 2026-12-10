@@ -71,6 +71,13 @@ type Inspection struct {
 	Paired []Item
 	// CaseClashes name paths the server would end up with that differ only in case.
 	CaseClashes []string
+	// Implied are deletes the strategy found itself: files of the live
+	// release the new one no longer has (releases).
+	Implied []Item
+	// Release is what a release strategy found on the server; nil otherwise.
+	Release *ReleaseState
+	// ExtraDrift blocks the run unless forced, like Spec.ExtraDrift.
+	ExtraDrift []State
 	byRemote    map[string]int
 	listed      map[string][]remote.Entry // folder listings, by folder
 }

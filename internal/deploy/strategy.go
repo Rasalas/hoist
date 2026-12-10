@@ -52,13 +52,26 @@ func (FilePhase) PlanRollback(m *Manifest, dir string) (RollbackPlan, error) {
 	return planRollback(m, dir)
 }
 
+// WholeRelease is implemented by strategies that replace the whole live
+// tree at once: no per-file selection, deletes are implied and there is no
+// include manifest (ADR 039).
+type WholeRelease interface {
+	WholeRelease() bool
+}
+
+// IsWholeRelease reports whether s deploys whole releases.
+func IsWholeRelease(s Strategy) bool {
+	w, ok := s.(WholeRelease)
+	return ok && w.WholeRelease()
+}
+
 // StrategyOf returns the strategy that made a backup, among known.
 func StrategyOf(m *Manifest, known ...Strategy) (Strategy, error) {
 	name := m.Strategy
 	if name == "" {
 		name = FilePhaseName
 	}
-	for _, s := range append(known, FilePhase{}) {
+	for _, s := range append(known, FilePhase{}, Releases{}) {
 		if s.Name() == name {
 			return s, nil
 		}

@@ -27,6 +27,8 @@ type Event struct {
 	Bytes  int64 // bytes sent so far (uploads)
 	Err    error
 	Took   time.Duration
+	// Detail describes a step without an item (a release id, a count).
+	Detail string
 }
 
 // Result is the outcome of one item.

@@ -64,6 +64,10 @@ type Spec struct {
 	// upload only in case is gone from the local tree; Prepare then pairs a
 	// delete with the upload (ADR 032).
 	CaseTwin func(rel string) bool
+	// Release describes the release a release strategy builds or switches to.
+	Release *ReleasePlan
+	// Hooks runs tasks around the swap of a file-phase run (ADR 040).
+	Hooks *Hooks
 }
 
 // MarkerInput is what a Spec.Marker decision can depend on.
@@ -107,7 +111,7 @@ func Prepare(ctx context.Context, c remote.Client, spec Spec, progress func(done
 	if spec.Strategy != nil {
 		p.strategy = spec.Strategy
 	}
-	if !spec.IncludesKnown {
+	if !spec.IncludesKnown && !IsWholeRelease(p.strategy) {
 		m, raw, err := meta.Store{C: c, Root: spec.RemoteRoot}.ReadIncludes(ctx)
 		if raw == nil && err != nil {
 			return nil, err
@@ -147,7 +151,7 @@ func Prepare(ctx context.Context, c remote.Client, spec Spec, progress func(done
 		}
 		p.uploads = append(p.uploads, it)
 	}
-	p.deletes = append(append([]Item(nil), spec.Deletes...), in.Paired...)
+	p.deletes = append(append(append([]Item(nil), spec.Deletes...), in.Paired...), in.Implied...)
 	return p, nil
 }
 
@@ -240,7 +244,15 @@ func (p *Prepared) State(it Item) State {
 
 // Drift lists what blocks a selection unless forced.
 func (p *Prepared) Drift(ups, dels []Item) []State {
-	return append(p.insp.Drifted(append(append([]Item{}, ups...), dels...)), p.spec.ExtraDrift...)
+	return append(append(p.insp.Drifted(append(append([]Item{}, ups...), dels...)), p.spec.ExtraDrift...), p.insp.ExtraDrift...)
+}
+
+// Release is what a release strategy found on the server; nil otherwise.
+func (p *Prepared) Release() *ReleaseState {
+	if p == nil || p.insp == nil {
+		return nil
+	}
+	return p.insp.Release
 }
 
 // Spec is what the run was prepared from.
@@ -379,6 +391,10 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 			req.Leftovers = leftovers
 		}
 	}
+	if IsWholeRelease(p.strategy) {
+		// A release takes every change; deletes are implied (ADR 039).
+		req.Uploads, req.Deletes, req.Armed = p.uploads, p.deletes, true
+	}
 	var ch Checked
 	var err error
 	if ch.Uploads, err = p.subset("upload", req.Uploads, p.uploads); err != nil {
@@ -400,7 +416,7 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 	if !req.Armed {
 		dels = casePairs(dels) // deletes of case-only renames need no arming
 	}
-	if req.Confirm != ConfirmInteractive {
+	if req.Confirm != ConfirmInteractive && !IsWholeRelease(p.strategy) {
 		dels = withoutOverlay(dels) // only a person deletes what hoist recorded as uploaded uncommitted
 	}
 	if ch.Deletes, err = p.subset("delete", dels, p.deletes); err != nil {
@@ -608,7 +624,11 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 	s, ch := p.spec, a.s.ch
 	j := &Job{RemoteRoot: s.RemoteRoot, Uploads: ch.Uploads, Deletes: ch.Deletes, Temp: s.Temp, Inspection: p.insp,
 		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs, PruneDirs: ch.PruneDirs, approved: true,
-		Includes: s.Includes, IncludesRaw: s.IncludesRaw, Identical: p.identical, Between: s.Between, RetryDelays: s.RetryDelays}
+		Includes: s.Includes, IncludesRaw: s.IncludesRaw, Identical: p.identical, Between: s.Between, RetryDelays: s.RetryDelays,
+		LeftOut: ch.RiskyLeftOut, Release: s.Release, Hooks: s.Hooks}
+	if a.s.metaOnly && IsWholeRelease(p.strategy) {
+		return Outcome{State: Unchanged, Err: errors.New("deploy: a release target has nothing to record without a release")}
+	}
 	if a.s.metaOnly {
 		j.RemoveDirs, j.Mkdirs, j.Leftovers, j.PruneDirs = nil, nil, nil, nil
 		if s.Marker != nil {
@@ -633,7 +653,7 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 	}
 	out := p.strategy.Execute(ctx, p.c, j, on)
 	out.Marker = j.Marker
-	out.MarkerChanged = out.State == Complete && (j.Marker != nil || j.RemoveMarker)
+	out.MarkerChanged = (out.State == Complete || out.State == TaskFailed) && (j.Marker != nil || j.RemoveMarker)
 	p.mu.Lock()
 	p.kept = out.State != Unchanged
 	p.mu.Unlock()
@@ -652,6 +672,8 @@ type SavedPlan struct {
 	Armed     bool
 	Marker    string // sha256 of deployed.json, "" without one
 	Includes  string // sha256 of includes.json, "" without one
+	// CurrentRelease is the release current pointed at (releases).
+	CurrentRelease string
 }
 
 // PlanItem is one file of a saved plan: its local content and the server
@@ -673,6 +695,9 @@ type PlanServer struct {
 // Snapshot records the prepared run for --plan.
 func (p *Prepared) Snapshot(armed bool) (SavedPlan, error) {
 	sp := SavedPlan{Armed: armed, Marker: MarkerSum(p.spec.PrevMarker), Includes: MarkerSum(p.spec.IncludesRaw)}
+	if rs := p.Release(); rs != nil {
+		sp.CurrentRelease = rs.Current
+	}
 	var err error
 	if sp.Uploads, err = p.planItems(p.uploads); err != nil {
 		return sp, err
@@ -702,7 +727,7 @@ func (p *Prepared) planItems(items []Item) ([]PlanItem, error) {
 	out := []PlanItem{}
 	for _, it := range items {
 		pi := PlanItem{Path: it.Rel, Remote: it.Remote}
-		if it.Op == Upload {
+		if it.Op == Upload && it.Local != "" {
 			_, sum, err := hashFile(it.Local)
 			if err != nil {
 				return nil, err
@@ -745,6 +770,9 @@ func (p *Prepared) matchPlan(sp *SavedPlan, armed bool) (ups, dels []Item, lefto
 	}
 	if cur.Marker != sp.Marker && p.leftovers == nil {
 		return nil, nil, nil, &PlanDriftError{ID: sp.ID, Reason: "the deploy marker changed"}
+	}
+	if cur.CurrentRelease != sp.CurrentRelease {
+		return nil, nil, nil, &PlanDriftError{ID: sp.ID, Reason: fmt.Sprintf("current points at release %q, the plan saw %q", cur.CurrentRelease, sp.CurrentRelease)}
 	}
 	if cur.Includes != sp.Includes && p.leftovers == nil {
 		return nil, nil, nil, &PlanDriftError{ID: sp.ID, Reason: "the include manifest changed"}

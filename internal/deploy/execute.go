@@ -16,6 +16,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/task"
 )
 
 // Stage is the step of a run an event belongs to.
@@ -28,10 +29,20 @@ const (
 	StageDelete               // phase 2: remote deletes
 	StageMarker               // writing .hoist/deployed.json
 	StageRestore              // putting originals back after a late failure
+	// Release targets (ADR 039).
+	StageBuild        // build tasks in a clean checkout
+	StageRelease      // copying the live release and uploading the changes
+	StageShared       // linking shared paths into the release
+	StageBeforeSwitch // before_switch tasks
+	StageSwitch       // pointing current at the release
+	StageAfterSwitch  // after_switch (or after_rollback) tasks
+	StagePrune        // removing old releases
+	StageRemove       // removing a release that did not go live
 )
 
 func (s Stage) String() string {
-	return [...]string{"clean", "upload", "swap", "delete", "marker", "restore"}[s]
+	return [...]string{"clean", "upload", "swap", "delete", "marker", "restore",
+		"build", "release", "shared", "before_switch", "switch", "after_switch", "prune", "remove"}[s]
 }
 
 // Job is an approved run: the items, the remote state they were checked
@@ -57,6 +68,11 @@ type Job struct {
 	// PruneDirs are folders the include deletes leave empty, deepest first;
 	// they are removed after the deletes and recorded in the manifest.
 	PruneDirs []string
+	// LeftOut are risky uploads the gate left out on LIVE.
+	LeftOut []Item
+	// Release is the release a release strategy builds or switches to.
+	Release *ReleasePlan
+	Hooks   *Hooks
 	// Includes is the include manifest before the run (nil without one) and
 	// IncludesRaw its bytes; Identical are uploads the server already had.
 	// The run updates the manifest for the files it touches (ADR 029).
@@ -88,6 +104,9 @@ const (
 	Restored     OutcomeState = "restored"      // a late failure; originals were put back
 	Inconsistent OutcomeState = "inconsistent"  // a late failure and restoring failed too
 	MarkerFailed OutcomeState = "marker-failed" // all files are live, the marker was not written
+	// TaskFailed: the release is live, but an after_switch task failed and the
+	// rest did not run (exit 4).
+	TaskFailed OutcomeState = "task-failed"
 )
 
 // Outcome is the result of Execute.
@@ -108,11 +127,17 @@ type Outcome struct {
 	Includes *meta.Includes
 	// RemovedDirs are the empty folders the run removed after the deletes.
 	RemovedDirs []string
+	// Release and PreviousRelease are what current pointed at after and
+	// before a release run; Tasks are the hooks' task results.
+	Release, PreviousRelease string
+	Tasks                    []task.Result
+	// Pruned are old releases removed after the switch.
+	Pruned []string
 }
 
 // Live reports whether the run changed live files.
 func (o Outcome) Live() bool {
-	return o.State == Complete || o.State == MarkerFailed || o.State == Inconsistent
+	return o.State == Complete || o.State == MarkerFailed || o.State == Inconsistent || o.State == TaskFailed
 }
 
 type runner struct {
@@ -145,6 +170,14 @@ func (r *runner) emit(stage Stage, i int, status Status, bytes int64, err error,
 	r.on(Event{Stage: stage, Index: i, Item: it, Status: status, Bytes: bytes, Err: err, Took: took})
 }
 
+// Hooks are the tasks of a file-phase run: Before runs between the two
+// phases, a failure there removes the temp files; After runs once the marker
+// is written, a failure there leaves the files live (TaskFailed).
+type Hooks struct {
+	Before, After string
+	Run           func(ctx context.Context, hook string) []task.Result
+}
+
 // execute runs a job in two phases. Phase 1 uploads every file to a temp name
 // next to its target; a failure or cancel there removes the temp files and
 // leaves the server as it was. Phase 2 renames all temp files into place,
@@ -165,8 +198,9 @@ func execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Out
 	out.Warnings = append(out.Warnings, r.warnings...)
 	if job.Manifest != nil {
 		job.Manifest.State = map[OutcomeState]string{Complete: StateDeployed, MarkerFailed: StateDeployed, Unchanged: StateUnchanged,
-			Restored: StateRestored, Inconsistent: StateInconsistent}[out.State]
-		job.Manifest.WroteMarker = out.State == Complete && (job.Marker != nil || job.RemoveMarker)
+			Restored: StateRestored, Inconsistent: StateInconsistent, TaskFailed: StateDeployed}[out.State]
+		job.Manifest.WroteMarker = (out.State == Complete || out.State == TaskFailed) && (job.Marker != nil || job.RemoveMarker)
+		job.Manifest.Tasks = out.Tasks
 		if job.Manifest.WroteMarker && job.Marker != nil {
 			job.Manifest.WrittenMarker = job.Marker
 		}
@@ -226,6 +260,26 @@ func (r *runner) run() Outcome {
 		r.skipFrom(0)
 		out.State, out.Err, out.Stage = Unchanged, r.ctx.Err(), StageUpload
 		return out
+	}
+	if h := job.Hooks; h != nil && h.Before != "" {
+		res := h.Run(r.ctx, h.Before)
+		out.Tasks = append(out.Tasks, res...)
+		if name := failedTask(res); name != "" || r.ctx.Err() != nil {
+			if job.Temp {
+				r.abortPhase1(r.nUp)
+			} else {
+				r.skipFrom(0)
+			}
+			out.State, out.Stage = Unchanged, StageBeforeSwitch
+			out.Err = fmt.Errorf("%s task %s failed", h.Before, name)
+			if r.ctx.Err() != nil {
+				out.Err = r.ctx.Err()
+			}
+			if d := destructiveTasks(res); d != "" {
+				out.Warnings = append(out.Warnings, "a task that changes the database ran before the failure ("+d+"); the database may already expect these files")
+			}
+			return out
+		}
 	}
 
 	// Phase 2: no cancellation from here on, the swap should be short.
@@ -331,6 +385,15 @@ func (r *runner) run() Outcome {
 	}
 	for _, d := range job.RemoveDirs {
 		_ = r.c.RemoveDir(r.live, d) // only succeeds when empty, which is the point
+	}
+	if h := job.Hooks; h != nil && h.After != "" {
+		res := h.Run(r.ctx, h.After)
+		out.Tasks = append(out.Tasks, res...)
+		if name := failedTask(res); name != "" {
+			out.State, out.Stage = TaskFailed, StageAfterSwitch
+			out.Err = fmt.Errorf("%s task %s failed; the files are live", h.After, name)
+			return out
+		}
 	}
 	out.State = Complete
 	return out

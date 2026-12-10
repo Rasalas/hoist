@@ -36,9 +36,17 @@ type ExecOptions struct {
 	Stderr io.Writer
 }
 
+// Wrapper is a Client that wraps another; AsShell looks through it.
+type Wrapper interface {
+	Unwrap() Client
+}
+
 // AsShell returns c as a ShellClient when its session runs commands,
-// looking through Reconnecting.
+// looking through Reconnecting and Wrappers.
 func AsShell(c Client) (ShellClient, bool) {
+	if w, ok := c.(Wrapper); ok {
+		return AsShell(w.Unwrap())
+	}
 	switch v := c.(type) {
 	case *reconnecting:
 		if _, ok := v.current().(ShellClient); ok {

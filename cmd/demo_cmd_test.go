@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -289,5 +290,47 @@ func TestDemoShellAndCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(session, "acme-shop", ".git")); err != nil {
 		t.Errorf("--keep should keep the folder: %v", err)
+	}
+}
+
+// Recordings and screenshots of a demo must not show who made them: the
+// person's account, machine and home folder never reach its output.
+func TestDemoOutputHidesTheLocalAccount(t *testing.T) {
+	t.Parallel()
+	var secrets []string
+	if u, err := user.Current(); err == nil {
+		secrets = append(secrets, u.Username)
+	}
+	if h, err := os.Hostname(); err == nil {
+		secrets = append(secrets, h, strings.Split(h, ".")[0])
+	}
+	if home, err := os.UserHomeDir(); err == nil && len(home) > 1 {
+		secrets = append(secrets, home)
+	}
+	for _, name := range []string{"drift", "release"} {
+		s := demoSession(t, name)
+		dir := s.Project()
+		var all strings.Builder
+		for _, args := range [][]string{{"push"}, {"status"}, {"status", "--json"}} {
+			if args[0] == "push" {
+				out, _ := planAndApply(t, dir, "push", "--force")
+				all.WriteString(out)
+				continue
+			}
+			out, errOut, _ := run(t, dir, args...)
+			all.WriteString(out + errOut)
+		}
+		for _, s := range secrets {
+			// Words the demo prints itself cannot tell anything.
+			if len(s) < 3 || regexp.MustCompile(`^(alex|demo|you|hoist|main|root|web)$`).MatchString(s) {
+				continue
+			}
+			if regexp.MustCompile(`\b` + regexp.QuoteMeta(s) + `\b`).MatchString(all.String()) {
+				t.Errorf("%s: the output shows %q:\n%s", name, s, all.String())
+			}
+		}
+		if !strings.Contains(all.String(), "by you") {
+			t.Errorf("%s: the person's deploy should read \"by you\":\n%s", name, all.String())
+		}
 	}
 }

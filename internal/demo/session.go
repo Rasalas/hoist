@@ -117,6 +117,10 @@ func (s *Session) configure(rt *app.Runtime, srv *Server) {
 	rt.Dial = func(ctx context.Context, o remote.Options) (remote.Client, error) { return dial(ctx, srv, o) }
 	rt.HTTP = &http.Client{Transport: site{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	rt.RunLocal = srv.tasks.local
+	// Recordings must not show who made them: deploys read "by you".
+	if rt.User == "" {
+		rt.User, rt.Host = "you", "your-laptop"
+	}
 	rt.CacheDir = filepath.Join(s.Dir, "cache")
 	rt.TempDir = filepath.Join(s.Dir, "tmp")
 	_ = os.MkdirAll(rt.TempDir, 0o700)

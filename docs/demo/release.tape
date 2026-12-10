@@ -1,5 +1,5 @@
 # Recorded by scripts/demo-gifs.sh; hoist demo needs no server.
-# Without --fast, so the task spinners and their output show.
+# Without --fast, so spinners, task output and durations show.
 Output output/demo/release.gif
 Require hoist
 Set Shell "bash"

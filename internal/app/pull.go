@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
@@ -530,4 +532,113 @@ func pullMessage(pu *puller, rep *PullReport) Message {
 		return Message{Kind: MessageOK, Title: []string{"Nothing to pull: the server matches " + base}}
 	}
 	return Message{Kind: MessageOK, Title: []string{"Nothing to pull"}, Notes: notes}
+}
+
+// reviewPull is p in the push review: hoist pull for one drifted upload,
+// merged with the server copy the inspection backed up (ADR 045).
+type reviewPull struct {
+	mu    sync.Mutex // the review merges and diffs off its UI goroutine
+	a     *App
+	pl    *planned
+	o     *op
+	pu    *puller
+	diffs map[int]string // previous local file → merge, per upload
+	// stopped is the conflict that ended the review.
+	stopped *PullFile
+}
+
+func (a *App) newReviewPull(pl *planned, o *op) *reviewPull {
+	return &reviewPull{a: a, pl: pl, o: o, diffs: map[int]string{}}
+}
+
+func (rp *reviewPull) close() {
+	if rp.pu != nil {
+		rp.pu.close()
+	}
+}
+
+func (rp *reviewPull) row(i int) PullRow {
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+	ups := rp.o.uploads()
+	if i < 0 || i >= len(ups) {
+		return PullRow{Err: "no such file"}
+	}
+	it := ups[i]
+	st := rp.o.state(it)
+	switch {
+	case st.Drift == "":
+		return PullRow{Err: "the server has what hoist expected; nothing to merge"}
+	case !st.Exists:
+		return PullRow{Err: "deleted on the server; nothing to merge"}
+	case it.Include || it.Local != filepath.Join(rp.pl.mapper.LocalDir, filepath.FromSlash(it.Rel)):
+		return PullRow{Err: "this upload does not come from the working tree; hoist pull " + it.Rel + " after the review"}
+	}
+	theirs, ok := rp.o.serverCopy(it)
+	if !ok {
+		return PullRow{Err: "no copy of the server file"}
+	}
+	if rp.pu == nil {
+		pu, err := rp.a.newPuller(rp.pl, false, false)
+		if err != nil {
+			return PullRow{Err: err.Error()}
+		}
+		rp.pu = pu
+	}
+	f, merged, err := rp.pu.one(it, theirs)
+	if err == nil {
+		err = rp.pu.save()
+	}
+	if err != nil {
+		return PullRow{Err: err.Error()}
+	}
+	switch f.Status {
+	case PullConflict:
+		rp.stopped = &f
+		return PullRow{Conflict: true}
+	case PullUnmergeable:
+		return PullRow{Err: "not merged: " + f.Reason}
+	case PullMerged:
+	default:
+		return PullRow{Err: "nothing merged (" + f.Status + ")"}
+	}
+	if err := rp.o.prep.AcceptPulled(it, sha256.Sum256(theirs)); err != nil {
+		return PullRow{Err: err.Error()}
+	}
+	// The merge is in no commit: the marker lists it as uploaded uncommitted.
+	if err := rp.pl.markDirty(rp.o.spec.Uploads); err != nil {
+		return PullRow{Err: err.Error()}
+	}
+	if d, err := gitdiff.UnifiedDiff(it.Rel+" (local)", merged.before, it.Rel+" (merged)", merged.after); err == nil {
+		rp.diffs[i] = d
+	}
+	return PullRow{File: rp.o.planFile(it)}
+}
+
+// diff is what came from the server into a merged upload; ok is false for other rows.
+func (rp *reviewPull) diff(i int) (string, bool) {
+	if rp == nil {
+		return "", false
+	}
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+	d, ok := rp.diffs[i]
+	return d, ok
+}
+
+// conflict reports a merge in the review that left conflict markers: nothing ran.
+func (rp *reviewPull) conflict(rep *RunReport) error {
+	f := rp.stopped
+	rep.Result = "drift"
+	notes := []Note{badNote(fmt.Sprintf("conflict  %s  (%d %s)", f.Path, f.Conflicts, plural(f.Conflicts, "region")))}
+	if f.Backup != "" {
+		notes = append(notes, muted("your previous file is in "+f.Backup))
+	}
+	notes = append(notes, muted("nothing on the server was changed"),
+		textNote("resolve the conflict markers in "+f.Path+", then run hoist push again"))
+	if f.Conflicts == 0 {
+		notes[0] = badNote("conflict  " + f.Path + "  (" + f.Reason + ")")
+	}
+	rp.a.emit(Message{Kind: MessageFail, Title: []string{"Stopped: the merge of " + f.Path + " left conflicts"}, Notes: notes})
+	return Silent(ExitDrift)
 }

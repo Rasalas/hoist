@@ -320,7 +320,23 @@ var screens = []struct {
 		pl := smallPlan(p)
 		pl.Files[2].Drift = "changed on the server since 3f9c2a1"
 		p.block(view.PlanCard(p.th, pl, p.w))
-		p.model(review(p, ReviewInput{Plan: pl}))
+		p.model(review(p, ReviewInput{Plan: pl, Pull: func(int) PullResult { return PullResult{} }}))
+	}},
+	{"push-drift-pulled", func(p *page) {
+		p.header("push", "acme-shop"+p.sep()+"production")
+		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
+		pl := smallPlan(p)
+		pl.Files[2].Drift = "changed on the server since 3f9c2a1"
+		p.block(view.PlanCard(p.th, pl, p.w))
+		pull := func(i int) PullResult {
+			f := pl.Files[i]
+			f.Drift, f.Pulled, f.Add, f.Del = "", true, 27, 2
+			return PullResult{File: f}
+		}
+		diff := func(bool, int) string {
+			return "--- public/css/app.css (local)\n+++ public/css/app.css (merged)\n@@ -212,3 +212,3 @@ .checkout-summary {\n   padding: 1rem;\n-  color: #333;\n+  color: #1f2937;\n }"
+		}
+		p.model(review(p, ReviewInput{Plan: pl, Pull: pull, Diff: diff}, "up", "/", "a", "p", "p", ".", "c", "s", "s", "enter", "p", "enter"))
 	}},
 	{"push-grouped", func(p *page) {
 		p.header("push", "acme-shop"+p.sep()+"production")

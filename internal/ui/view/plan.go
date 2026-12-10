@@ -269,6 +269,9 @@ func num(th theme.Theme, n int, sign string, off bool) string {
 // PulledNote marks a row hoist pull merged with the server's change.
 const PulledNote = "merged with the server"
 
+// PulledHint is the line below a row p merged in the review.
+const PulledHint = "merged with the server's change; enter shows what came from the server"
+
 // OverlayDeleteHint explains a delete of a file uploaded uncommitted.
 const OverlayDeleteHint = "uploaded uncommitted, not in git"
 

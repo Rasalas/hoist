@@ -39,6 +39,7 @@ type flow struct {
 	ask        func(n, d int, size int64) string // overrides the question
 	planOpts   *PlanOptions                      // what --plan records besides the files (restore)
 	saved      func(*SavedPlan)                  // records more in a plan (releases)
+	pull       *reviewPull                       // p in the review merges a drifted upload (push)
 }
 
 // prepare computes the rows of the plan.
@@ -146,14 +147,21 @@ func (f *flow) request(ups, dels []deploy.Item, clean bool) deploy.Request {
 // review is what the Interactor shows to confirm the plan.
 func (f *flow) review() Review {
 	t := f.o.sess.Target
-	return Review{Verb: f.verb, Target: t.Name, Env: EnvLabel(t), Plan: f.card(), Armed: f.armed, Force: f.force, WholeRelease: f.whole,
+	r := Review{Verb: f.verb, Target: t.Name, Env: EnvLabel(t), Plan: f.card(), Armed: f.armed, Force: f.force, WholeRelease: f.whole,
 		Leftovers: len(f.o.prep.Leftovers()), Clean: f.clean, Ask: f.question, Extra: f.extra,
 		Diff: func(del bool, i int) string {
 			if del {
 				return f.o.itemDiff(f.o.deletes()[i])
 			}
+			if d, ok := f.pull.diff(i); ok {
+				return d
+			}
 			return f.o.itemDiff(f.o.uploads()[i])
 		}}
+	if f.pull != nil {
+		r.Pull = f.pull.row
+	}
+	return r
 }
 
 // confirm shows the plan and asks. It returns the approval to run.
@@ -178,6 +186,8 @@ func (f *flow) confirm(ctx context.Context) (deploy.Approval, error) {
 	a, err := Confirm(ctx, f.o.prep, f.request(ups, dels, f.clean), f.yes, f.a.Ask, f.review(), pick, f, f.question(len(ups), len(dels), 0))
 	stop()
 	switch {
+	case errors.Is(err, ErrPullConflict) && f.pull != nil:
+		return a, f.pull.conflict(f.rep)
 	case errors.Is(err, ErrDeclined):
 		return a, ErrCancelled
 	case errors.Is(err, deploy.ErrUnconfirmed) || errors.Is(err, deploy.ErrYesOnLive):

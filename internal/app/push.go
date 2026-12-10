@@ -271,6 +271,10 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 		plan: Plan{Title: "Plan", Meta: rangeMeta(pl), Notes: planNotes(pl, o)}}
 	asked := !f.yes && !po.Plan && saved == nil && a.asks()
 	f.plan.Notes = append(f.plan.Notes, pl.overlayNotes(asked, false)...)
+	if asked && pl.repo != nil && o.prep != nil {
+		f.pull = a.newReviewPull(pl, o)
+		defer f.pull.close()
+	}
 	if n := len(pl.overlayItems(deploy.Delete)); n > 0 && asked {
 		// Leaving them unselected is a choice the run records.
 		f.extra = 1

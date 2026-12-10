@@ -16,6 +16,6 @@ hoist push   acme-shop | production
 | - public/js/legacy-checkout.js                       0  -40
 |   stays on the server unless deletes are armed (d, or --delete)
 
-  ! 1 selected file changed on the server | deselect, or re-run with --force
+  ! 1 selected file changed on the server | deselect, p on a row merges the server's change, or re-run with --force
      Upload    > Cancel 
   enter cancel | esc cancel | ^ files | v list all | d deletes

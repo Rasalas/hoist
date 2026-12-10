@@ -186,12 +186,19 @@ type inline struct{ *terminal }
 
 func (i *inline) Review(ctx context.Context, r app.Review) (app.Selection, bool, error) {
 	th := i.th
+	var pull func(int) tui.PullResult
+	if r.Pull != nil {
+		pull = func(n int) tui.PullResult {
+			row := r.Pull(n)
+			return tui.PullResult{File: viewFile(row.File), Conflict: row.Conflict, Err: row.Err}
+		}
+	}
 	res, err := tui.RunReview(tui.ReviewInput{Theme: th, Verb: r.Verb, Target: r.Target, Env: r.Env, Plan: viewPlan(th, r.Plan, i.width()),
 		Armed: r.Armed, Force: r.Force, Leftovers: r.Leftovers, Clean: r.Clean, Ask: r.Ask, Diff: r.Diff, Extra: r.Extra,
-		Alt: r.Alt, AltKey: r.AltKey, Whole: r.WholeRelease}, i.width(), i.height())
+		Alt: r.Alt, AltKey: r.AltKey, Whole: r.WholeRelease, Pull: pull}, i.width(), i.height())
 	i.gap()
 	if err != nil {
 		return app.Selection{}, true, cancel(err)
 	}
-	return app.Selection{Files: res.Files, Deletes: res.Deletes, Clean: res.Clean, Alt: res.Alt}, true, nil
+	return app.Selection{Files: res.Files, Deletes: res.Deletes, Clean: res.Clean, Alt: res.Alt, Conflict: res.Conflict}, true, nil
 }

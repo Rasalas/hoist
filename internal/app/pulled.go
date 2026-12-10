@@ -176,7 +176,12 @@ func (pl *planned) addPulled() {
 // settlePulled drops the recorded paths a run replaced on the server and
 // those whose server copy no longer holds the recorded content.
 func (a *App) settlePulled(pl *planned, o *op, results []deploy.Result) {
-	if len(pl.pulled) == 0 || o.prep == nil {
+	if o.prep == nil {
+		return
+	}
+	store := a.pulls(pl.sess.Project.Root)
+	rec, err := store.Load(pl.sess.Target.Name) // p in the review may have added to it
+	if err != nil || len(rec) == 0 {
 		return
 	}
 	done := map[string]bool{}
@@ -190,14 +195,14 @@ func (a *App) settlePulled(pl *planned, o *op, results []deploy.Result) {
 	stale := map[string]bool{}
 	for _, it := range items {
 		st := o.state(it)
-		if _, ok := pl.pulled[it.Rel]; ok && st.Item.Rel != "" && !st.Pulled && (!st.Exists || hex.EncodeToString(st.Sum[:]) != pl.pulled[it.Rel].SHA256) {
+		if e, ok := rec[it.Rel]; ok && st.Item.Rel != "" && !st.Pulled && (!st.Exists || hex.EncodeToString(st.Sum[:]) != e.SHA256) {
 			stale[it.Rel] = true
 		}
 	}
 	if len(done)+len(stale) == 0 {
 		return
 	}
-	err := a.pulls(pl.sess.Project.Root).Update(pl.sess.Target.Name, func(rec map[string]PulledFile) {
+	err = store.Update(pl.sess.Target.Name, func(rec map[string]PulledFile) {
 		for p := range rec {
 			if done[p] || stale[p] {
 				delete(rec, p)

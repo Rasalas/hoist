@@ -39,6 +39,16 @@ type ReviewInput struct {
 	AltKey string
 	// Whole runs every row as one release: nothing toggles, the list only browses.
 	Whole bool
+	// Pull merges the server's change into upload i's local file (p on a
+	// drifted row); nil hides the key. It runs off the UI goroutine.
+	Pull func(i int) PullResult
+}
+
+// PullResult is what p did to a row.
+type PullResult struct {
+	File     view.File // the row after a clean merge
+	Conflict bool      // conflict markers written: the review ends
+	Err      string    // nothing merged, shown below the row
 }
 
 // ReviewResult is the confirmed selection.
@@ -47,6 +57,8 @@ type ReviewResult struct {
 	Deletes []bool
 	Clean   bool
 	Alt     bool // the Alt button was chosen
+	// Conflict is set when p left conflict markers in a file; nothing runs.
+	Conflict bool
 }
 
 // armDelay is how long keys are ignored after the question appears.
@@ -57,6 +69,11 @@ type readyMsg struct{}
 type diffMsg struct {
 	key  rowKey
 	text string
+}
+
+type pullMsg struct {
+	i   int
+	res PullResult
 }
 
 type rowKey struct {
@@ -102,6 +119,10 @@ type reviewModel struct {
 	done   bool
 	ok     bool
 	alt    bool
+	// pulling marks uploads p is merging; pullErr what it could not merge.
+	pulling  map[int]bool
+	pullErr  map[int]string
+	conflict bool
 }
 
 func newReview(in ReviewInput, width, height int) *reviewModel {
@@ -109,7 +130,7 @@ func newReview(in ReviewInput, width, height int) *reviewModel {
 		in.Verb = "Upload"
 	}
 	m := &reviewModel{in: in, th: in.Theme, width: width, height: height, clean: in.Clean,
-		diffs: map[rowKey]string{}, open: map[rowKey]bool{}}
+		diffs: map[rowKey]string{}, open: map[rowKey]bool{}, pulling: map[int]bool{}, pullErr: map[int]string{}}
 	m.on = make([]bool, len(in.Plan.Files))
 	for i, f := range in.Plan.Files {
 		m.on[i] = !f.Off
@@ -146,6 +167,9 @@ func RunReview(in ReviewInput, width, height int) (ReviewResult, error) {
 		return ReviewResult{}, err
 	}
 	fm := final.(*reviewModel)
+	if fm.conflict {
+		return ReviewResult{Conflict: true}, nil
+	}
 	if !fm.ok {
 		return ReviewResult{}, ErrCancelled
 	}
@@ -224,6 +248,9 @@ func plural(n int, s string) string {
 func (m *reviewModel) question() (string, string) {
 	n, d, size := m.counts()
 	if b := m.blocked(); b != "" && n+d+m.in.Extra > 0 {
+		if m.in.Pull != nil {
+			return b, "deselect, p on a row merges the server's change, or re-run with --force"
+		}
 		return b, "deselect, or re-run with --force"
 	}
 	var q string
@@ -294,6 +321,15 @@ func (m *reviewModel) rebuild() {
 			}
 			if f.Overlay && del {
 				m.lines = append(m.lines, line{text: m.th.Styles.Muted.Render(view.OverlayDeleteHint)})
+			}
+			switch {
+			case del:
+			case m.pulling[n.Index]:
+				m.lines = append(m.lines, line{text: m.th.Styles.Muted.Render("merging with the server" + m.th.Glyphs.Ellipsis)})
+			case m.pullErr[n.Index] != "":
+				m.lines = append(m.lines, line{text: m.th.Styles.Warn.Render(m.th.Glyphs.Warn + " " + m.pullErr[n.Index])})
+			case f.Pulled && m.in.Pull != nil:
+				m.lines = append(m.lines, line{text: m.th.Styles.Muted.Render(view.PulledHint)})
 			}
 			k := rowKey{del, n.Index}
 			if m.open[k] {
@@ -437,6 +473,19 @@ func (m *reviewModel) guarded(del bool, i int) bool {
 	return f.Risky != "" && f.Off
 }
 
+// pullable reports whether p can merge a server change into some row.
+func (m *reviewModel) pullable() bool {
+	if m.in.Pull == nil {
+		return false
+	}
+	for _, f := range m.in.Plan.Files {
+		if f.Drift != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *reviewModel) risky() int {
 	n := 0
 	for _, f := range m.in.Plan.Files {
@@ -489,6 +538,8 @@ func (m *reviewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.diffs[msg.key] = msg.text
 		m.rebuild()
 		return m, nil
+	case pullMsg:
+		return m.pulled(msg)
 	case tea.KeyMsg:
 		if msg.String() == "ctrl+c" {
 			return m.finish(false)
@@ -693,8 +744,53 @@ func (m *reviewModel) listKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "/":
 		m.focus = focusFilter
 		return m, m.filter.Focus()
+	case "p":
+		cmd := m.pull()
+		m.scroll()
+		return m, cmd
 	}
 	m.scroll()
+	return m, nil
+}
+
+// pull runs p on the upload under the cursor when the server changed it.
+func (m *reviewModel) pull() tea.Cmd {
+	n, del := m.current()
+	if m.in.Pull == nil || n == nil || n.Dir || del || m.pulling[n.Index] || m.in.Plan.Files[n.Index].Drift == "" {
+		return nil
+	}
+	i, fn := n.Index, m.in.Pull
+	m.pulling[i] = true
+	delete(m.pullErr, i)
+	m.rebuild()
+	return func() tea.Msg { return pullMsg{i: i, res: fn(i)} }
+}
+
+// pulled shows the merged row, or ends the review on a conflict.
+func (m *reviewModel) pulled(msg pullMsg) (tea.Model, tea.Cmd) {
+	delete(m.pulling, msg.i)
+	switch {
+	case msg.res.Conflict:
+		m.conflict, m.done = true, true
+		m.button = m.cancelIdx()
+		return m, tea.Quit
+	case msg.res.Err != "":
+		m.pullErr[msg.i] = msg.res.Err
+	default:
+		f := msg.res.File
+		f.Off = !m.on[msg.i]
+		m.in.Plan.Files[msg.i] = f
+		m.ups.Files[msg.i] = f
+		delete(m.diffs, rowKey{false, msg.i})
+		if m.open[rowKey{false, msg.i}] && m.in.Diff != nil {
+			key, fn := rowKey{false, msg.i}, m.in.Diff
+			m.rebuild()
+			m.fixButton()
+			return m, func() tea.Msg { return diffMsg{key: key, text: fn(false, key.i)} }
+		}
+	}
+	m.rebuild()
+	m.fixButton()
 	return m, nil
 }
 
@@ -796,6 +892,9 @@ func (m *reviewModel) hint(w int) string {
 		pairs = []string{"space", "toggle", "enter", "diff", lr, "folder", "/", "filter"}
 		if m.in.Whole {
 			pairs = pairs[2:]
+		}
+		if m.pullable() {
+			pairs = append(pairs, "p", "pull")
 		}
 		if len(m.delOn) > 0 && !m.in.Whole {
 			pairs = append(pairs, "d", "deletes")

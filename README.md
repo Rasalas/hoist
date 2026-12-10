@@ -119,6 +119,7 @@ When a push uploads content that is in no commit (`-u`, explicit paths, or plann
 - Without a marker, for a file that was not in the deployed commit, or for a file uploaded uncommitted that you changed since, there is no common base: only the regions where both sides differ become conflicts.
 - Binary and minified files are never merged and exit 3: `hoist pull --theirs <path>` takes the server's version, `--ours` keeps yours.
 - hoist records the server content it merged (`.hoist/pulls/pulled.json`). The next push expects that content on the server instead of reporting drift and uploads your merged file, as uploaded uncommitted until you commit it. If the server changed again since the pull, the push reports drift as usual. The record of a file is dropped once a push replaced it.
+- `p` in the push review does the same for one drifted file on filephase targets: a clean merge clears the drift and the push uploads the merged file (`enter` shows what came from the server); a conflict stops the push with exit 3 and leaves the markers in the file. Runs without a person never merge on their own.
 - Pull never changes the server and needs no lock.
 
 ### Marking a server that was deployed another way
@@ -129,7 +130,7 @@ A server uploaded by hand or by another tool has no marker, so `--since remote` 
 
 Before anything changes, hoist downloads every server file the push will overwrite or delete and compares it with the same file at the base commit. Added files that already exist on the server are compared too. Size only decides quickly that something differs; otherwise the content decides.
 
-- Files whose server copy differs (drift) stop the push with exit 3. In a terminal the plan marks them and Upload stays disabled until you deselect them (↑ into the list, `space`); `enter` on a row shows its diff. Plain output lists them; `--show-diff` adds unified diffs.
+- Files whose server copy differs (drift) stop the push with exit 3. In a terminal the plan marks them and Upload stays disabled until you deselect them (↑ into the list, `space`) or merge them with `p`; `enter` on a row shows its diff. Plain output lists them; `--show-diff` adds unified diffs.
 - `--force` uploads anyway.
 - Right before the swap hoist looks again: after every file is staged under a temp name (or the new release is complete), it lists each folder of the run once more and downloads only files whose listing cannot prove them unchanged; on release targets it runs the checksums of `current/` again and reads `current` again. A file someone saved on the server during the review stops the run with exit 3 before anything goes live; run the push again to see the change, or `hoist pull` to merge it.
 - Files that already have the new content are left out of the run.
@@ -240,7 +241,7 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
 ### Confirmation and safety
 
 - Every target is **LIVE** unless `env = "staging"` or `env = "dev"`. sftp.json targets are always LIVE. The target card at the top of every command shows which one you are on, LIVE in red.
-- In a terminal, `push`, `rollback`, `restore`, `edit`, `mark` and `clean` print the plan and then ask with two buttons. **Upload** has the focus: `enter` or `y` runs it, `esc` or `n` cancels. Keys you typed before the question appeared are thrown away. `↑` opens the file list: `space` toggles a file or folder, `enter` shows its diff, `/` filters, `d` arms remote deletes, `esc` goes back.
+- In a terminal, `push`, `rollback`, `restore`, `edit`, `mark` and `clean` print the plan and then ask with two buttons. **Upload** has the focus: `enter` or `y` runs it, `esc` or `n` cancels. Keys you typed before the question appeared are thrown away. `↑` opens the file list: `space` toggles a file or folder, `enter` shows its diff, `/` filters, `d` arms remote deletes, `p` merges the server's change into a drifted file (`hoist pull` for that file), `esc` goes back.
 - Without a terminal (CI, pipes, `--json`), staging and dev accept `--yes`. LIVE needs a saved plan: `--plan` checks the server, prints the plan and saves it with an id; `--apply <id>` runs exactly that plan within 24 hours. It refuses with exit 2 if the plan is unknown or expired or your files changed, and with exit 3 if the server changed. `--yes` alone is refused on LIVE. `--confirm-host` no longer exists and exits 2.
 - Risky files start deselected on LIVE (`r` in the review, or `--allow-risky`).
 - Remote deletes need `--delete` (or `d` in the review). Deleting a file that is already gone counts as success.

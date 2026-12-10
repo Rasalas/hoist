@@ -17,6 +17,7 @@
 ┃ [2m−[0m [2mpublic/js/legacy-checkout.js[0m                       [2m0[0m  [2m−40[0m
 ┃ [2m  stays on the server unless deletes are armed (d, or --delete)[0m
 
-  ! 1 selected file changed on the server[2m · [0m[2mdeselect, or re-run with --force[0m
+  ! 1 selected file changed on the server
+  [2mdeselect, p on a row merges the server's change, or re-run with --force[0m
    [2m  Upload[0m   [7m [0m[1;7m› Cancel[0m[7m [0m
   [1;2menter[0m[3;2m cancel[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m[3;2m · [0m[1;2m↑[0m[3;2m files[0m[3;2m · [0m[1;2mv[0m[3;2m list all[0m[3;2m · [0m[1;2md[0m[3;2m deletes[0m

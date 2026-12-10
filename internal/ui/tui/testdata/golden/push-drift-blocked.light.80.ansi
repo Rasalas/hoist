@@ -17,6 +17,7 @@
 [38;2;3;105;161m┃[0m [38;2;138;138;147m−[0m [38;2;138;138;147mpublic/js/legacy-checkout.js[0m                       [38;2;138;138;147m0[0m  [38;2;138;138;147m−40[0m
 [38;2;3;105;161m┃[0m [38;2;81;81;91m  stays on the server unless deletes are armed (d, or --delete)[0m
 
-  [38;2;179;83;9m![0m [38;2;179;83;9m1 selected file changed on the server[0m[38;2;138;138;147m · [0m[38;2;81;81;91mdeselect, or re-run with --force[0m
+  [38;2;179;83;9m![0m [38;2;179;83;9m1 selected file changed on the server[0m
+  [38;2;81;81;91mdeselect, p on a row merges the server's change, or re-run with --force[0m
    [38;2;138;138;147m  Upload[0m   [48;2;3;105;161m [0m[1;38;2;255;255;255;48;2;3;105;161m› Cancel[0m[48;2;3;105;161m [0m
   [1;38;2;81;81;91menter[0m[3;38;2;81;81;91m cancel[0m[3;38;2;81;81;91m · [0m[1;38;2;81;81;91mesc[0m[3;38;2;81;81;91m cancel[0m[3;38;2;81;81;91m · [0m[1;38;2;81;81;91m↑[0m[3;38;2;81;81;91m files[0m[3;38;2;81;81;91m · [0m[1;38;2;81;81;91mv[0m[3;38;2;81;81;91m list all[0m[3;38;2;81;81;91m · [0m[1;38;2;81;81;91md[0m[3;38;2;81;81;91m deletes[0m

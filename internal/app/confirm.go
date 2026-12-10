@@ -13,6 +13,8 @@ import (
 var (
 	ErrNoPerson = errors.New("nobody can confirm this run")
 	ErrDeclined = errors.New("the run was declined")
+	// ErrPullConflict ends a review in which p left conflict markers in a file.
+	ErrPullConflict = errors.New("a merge in the review left conflicts")
 )
 
 // Interactor asks a person, in whatever way the audience allows: the inline
@@ -59,6 +61,16 @@ type Review struct {
 	Alt, AltKey string
 	// WholeRelease: the plan runs as a whole; rows cannot be toggled (ADR 039).
 	WholeRelease bool
+	// Pull merges the server's change into upload i's local file (hoist pull
+	// for one row, ADR 045); nil when the run offers no merge.
+	Pull func(i int) PullRow
+}
+
+// PullRow is what a merge in the review did to an upload.
+type PullRow struct {
+	File     File // the row after a clean merge
+	Conflict bool // conflict markers written; the run stops
+	Err      string
 }
 
 // Selection is what the person confirmed in a review.
@@ -67,6 +79,8 @@ type Selection struct {
 	Deletes []bool
 	Clean   bool
 	Alt     bool // the Alt button was chosen
+	// Conflict: a merge left conflict markers; nothing runs.
+	Conflict bool
 }
 
 // PickMode says what a picker looks for.
@@ -124,6 +138,9 @@ func Confirm(ctx context.Context, p *deploy.Prepared, req deploy.Request, yes bo
 		sel, ok, err := ix.Review(ctx, r)
 		if err != nil {
 			return deploy.Approval{}, err
+		}
+		if sel.Conflict {
+			return deploy.Approval{}, ErrPullConflict
 		}
 		if ok {
 			chosen := pick(sel)

@@ -340,3 +340,55 @@ func TestReviewOverlayDeletesAreSelectedOnlyOnTheirOwnRow(t *testing.T) {
 		t.Errorf("question %q, blocked %q", q, m.blocked())
 	}
 }
+
+func TestReviewPMergesADriftedRow(t *testing.T) {
+	p := sample(0)
+	p.Files[0].Drift = "changed on the server"
+	calls := 0
+	pull := func(i int) PullResult {
+		calls++
+		f := p.Files[i]
+		f.Drift, f.Pulled, f.Add = "", true, 3
+		return PullResult{File: f}
+	}
+	m := ready(ReviewInput{Target: "prod", Plan: p, Pull: pull, Diff: func(bool, int) string { return "--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y" }})
+	if q, meta := m.question(); !strings.Contains(q, "changed on the server") || !strings.Contains(meta, "p on a row") {
+		t.Fatalf("blocked question %q %q", q, meta)
+	}
+	press(m, "up")
+	if !strings.Contains(m.hint(200), "p pull") {
+		t.Errorf("hint lacks p: %s", m.hint(200))
+	}
+	press(m, "p")
+	if calls != 1 || m.blocked() != "" || !strings.Contains(m.View(), view.PulledHint) || !strings.Contains(m.View(), "(merged with the server)") {
+		t.Fatalf("after p: calls %d blocked %q\n%s", calls, m.blocked(), m.View())
+	}
+	press(m, "p")
+	if calls != 1 {
+		t.Error("p on a row without drift does nothing")
+	}
+	press(m, "esc", "enter")
+	if !m.ok || !m.result().Files[0] {
+		t.Errorf("the merged row uploads: %+v", m.result())
+	}
+}
+
+func TestReviewPConflictEndsTheReview(t *testing.T) {
+	p := sample(0)
+	p.Files[0].Drift = "changed on the server"
+	m := ready(ReviewInput{Target: "prod", Plan: p, Pull: func(int) PullResult { return PullResult{Conflict: true} }})
+	press(m, "up", "p")
+	if !m.done || !m.conflict || m.ok {
+		t.Fatalf("done %v conflict %v ok %v", m.done, m.conflict, m.ok)
+	}
+	m = ready(ReviewInput{Target: "prod", Plan: p, Pull: func(int) PullResult { return PullResult{Err: "not merged: binary"} }})
+	press(m, "up", "p")
+	if m.done || !strings.Contains(m.View(), "not merged: binary") || m.blocked() == "" {
+		t.Errorf("an unmerged file keeps blocking:\n%s", m.View())
+	}
+	m = ready(ReviewInput{Target: "prod", Plan: p})
+	press(m, "up", "p")
+	if strings.Contains(m.hint(200), "p pull") || m.done {
+		t.Error("without Pull there is no p")
+	}
+}

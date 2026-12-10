@@ -194,6 +194,10 @@ Cancelling leaves `Aborted; nothing changed.` (stderr) and exit 130.
   under the plan. On LIVE they start deselected; `r` toggles them.
 - **Drift**: a file that changed on the server since the base gets a warning
   line below it (`! changed on the server since 3f9c2a1`).
+- **Merged with the server**: an upload that `hoist pull` (or `p` in the
+  review) merged with the server's change shows `(merged with the server)` in
+  muted text after the path; in the review list a muted line below it reads
+  `merged with the server's change; enter shows what came from the server`.
 - **Grouping**: more than 20 rows (the budget) collapse by folder. hoist picks
   the deepest folder that still bundles several files, so
   `vendor/acme/pay/src/Gateway/  40 files  160 KB` rather than `vendor/`.
@@ -232,6 +236,7 @@ are ignored).
 | pgdn end | — | page down, last row |
 | / | — | filter by path; enter keeps it, esc clears |
 | d | arm or disarm deletes | same |
+| p | — | on a drifted upload: merge the server's change into the local file (push, filephase) |
 | x | remove leftover temp files first (when there are any) | same |
 | v | print every file | same |
 | alt key (`e`) | the alt button, e.g. "Edit again" in hoist edit | — |
@@ -245,7 +250,18 @@ are ignored).
 - **Blocked**: when a selected file changed on the server (and `--force` is
   not set) or nothing is selected, the primary button is disabled, focus moves
   to Cancel and the line says why (`1 selected file changed on the server —
-  deselect it, or re-run with --force`).
+  deselect, p on a row merges the server's change, or re-run with --force`;
+  without `p`: `deselect, or re-run with --force`).
+- **p (pull)**: on a drifted upload row, `p` runs `hoist pull` for that file
+  with the server copy the check backed up; a muted `merging with the server…`
+  line shows meanwhile. A clean merge replaces the row (no drift, merged note,
+  new counts) and `enter` shows the diff from the previous local file to the
+  merge. A file that cannot be merged (binary, minified) keeps its drift and
+  gets a warning line saying why. A conflict ends the review: nothing runs,
+  the file holds the conflict markers, and the result card says to resolve
+  them and push again (exit 3). The hint lists `p pull` while a row is
+  drifted. Release targets and runs without a person (`--yes`, `--apply`, CI,
+  agents) offer no `p`.
 - Without a terminal for the live part but with a terminal on stdin, a line
   prompt `Upload 6 files to production? [y/N]` asks instead.
 - Without any terminal nothing is asked: staging and dev need `--yes`, LIVE

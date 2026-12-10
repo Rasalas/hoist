@@ -50,7 +50,7 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | `hoist mark [commit] [--yes] [--plan \| --apply ID] [--force] [--json]` | Write the deploy marker for a commit once every file of it matches the server. |
 | `hoist backup [paths...] [--exclude PATTERN]... [--full] [--jobs N] [--archive] [--to DIR] [--with-release] [--list] [--prune --keep N] [--json]` | Copy the server into a local snapshot. |
 | `hoist restore [snapshot-id] [paths...] [--delete] [--exclude PATTERN]... [--fast] [-n] [--yes] [--plan \| --apply ID] [--from DIR] [--json]` | Put the server back to a snapshot. |
-| `hoist clean [remote-dir] [-n] [--yes] [--prune] [--plan \| --apply ID]` | Remove temp files that interrupted runs left on the server; `--prune` old releases. |
+| `hoist clean [remote-dir] [-n] [--yes] [--prune] [--old-docroot] [--plan \| --apply ID]` | Remove temp files that interrupted runs left on the server; `--prune` old releases, `--old-docroot` the folder `hoist docroot` set aside. |
 | `hoist unlock [--yes]` | Show who holds the deploy lock and remove it. |
 | `hoist doctor [--json]` | Check over HTTP(S) that the site does not serve `.hoist/` or risky files on the server. Needs `url`. |
 | `hoist ls [remote-path]` | List a remote directory (paths are relative to the remote root unless they start with `/`). |
@@ -375,11 +375,11 @@ Task output shows as a spinner with the last lines; plain output prints `==> [1/
 
 - `status` shows the live release, its tasks and the docroot; `verify` checks the live release against the checksums recorded at push time (`sha256sum -c` on the server, no downloads) and skips shared paths; `mark` records the live release in the marker.
 - `edit`, `browse` and `ls` start at the remote root and show where links point; only shared files can be edited. `backup` copies `shared/` and the marker (`--with-release` adds the live release); `restore` writes only below `shared/`.
-- `clean` removes staging folders, temp links, leftovers and kept docroot folders; `--prune` also removes releases beyond `keep_releases`. `doctor` checks the live web root.
+- `clean` removes staging folders, temp links and leftovers; `--prune` also removes releases beyond `keep_releases`, `--old-docroot` the folder `hoist docroot` set aside (listed as kept otherwise). `doctor` checks the live web root.
 
 #### Docroot
 
-Where the hosting panel serves a fixed folder such as `~/public_html`, set `docroot` and run `hoist docroot` once after the first release is live. The plan shows what the folder holds that the release does not (uploads belong in `shared`). hoist creates a link to `current/<public_dir>` under a temp name, renames the folder to `public_html.hoist-old-<id>` and renames the link into place; for an instant between the two renames the folder is missing. The old folder stays on the server: `hoist rollback <backup id>` puts it back, `hoist clean` removes it when you no longer need it.
+Where the hosting panel serves a fixed folder such as `~/public_html`, set `docroot` and run `hoist docroot` once after the first release is live. The plan shows what the folder holds that the release does not (uploads belong in `shared`). hoist creates a link to `current/<public_dir>` under a temp name, renames the folder to `public_html.hoist-old-<id>` and renames the link into place; for an instant between the two renames the folder is missing. The old folder stays on the server: `hoist rollback <backup id>` puts it back, `hoist clean --old-docroot` removes it when you no longer need it; plain `hoist clean` lists it as kept.
 
 #### Running a task
 

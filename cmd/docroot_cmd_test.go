@@ -76,13 +76,17 @@ func TestDocrootConversionAndRollback(t *testing.T) {
 		t.Errorf("second rollback %d %s", code, errOut)
 	}
 
-	// Converted again, hoist clean offers the old folder.
+	// Converted again, hoist clean keeps the old folder unless asked.
 	if _, errOut, code := run(t, dir, "docroot", "--yes"); code != 0 {
 		t.Fatal(errOut)
 	}
 	aside = asideOf(mem)
 	out, errOut, code = run(t, dir, "clean", "--yes")
-	if code != 0 || !strings.Contains(out, "hoist rollback cannot put it back") || asideOf(mem) != "" {
+	if code != 0 || !strings.Contains(out, "kept "+aside+"/") || !strings.Contains(out, "--old-docroot removes it") || asideOf(mem) != aside {
+		t.Fatalf("clean without the flag %d %q\n%s\n%s", code, aside, out, errOut)
+	}
+	out, errOut, code = run(t, dir, "clean", "--old-docroot", "--yes")
+	if code != 0 || !strings.Contains(out, "hoist rollback of the docroot change cannot put it back") || asideOf(mem) != "" {
 		t.Fatalf("clean %d %q\n%s\n%s", code, aside, out, errOut)
 	}
 	if l, ok := mem.Link("public_html"); !ok || l != "/www/current" {

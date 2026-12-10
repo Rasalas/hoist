@@ -492,3 +492,30 @@ func TestBackupsAreOwnerOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestMkdirIsRecordedAndRolledBackWhileEmpty(t *testing.T) {
+	f := newFixture(t, nil, map[string]string{"www/a.php": "A", "www/file": "F"})
+	if _, err := InspectDirs(f.srv, []string{"www/file/sub"}); err == nil {
+		t.Error("a file in the way should be an error")
+	}
+	in, err := InspectDirs(f.srv, []string{"www/new/deep"})
+	if err != nil || !reflect.DeepEqual(in.NewDirs, []string{"www/new", "www/new/deep"}) {
+		t.Fatalf("new dirs = %v, %v", in, err)
+	}
+	m := &Manifest{ID: "m1", Kind: KindMkdir, Target: "t", RemoteRoot: "www"}
+	out := Execute(context.Background(), f.srv, &Job{RemoteRoot: "www", Inspection: in, BackupDir: f.backup, Manifest: m,
+		Mkdirs: []string{"www/new/deep"}}, nil)
+	if out.State != Complete || !f.srv.Dirs["www/new/deep"] {
+		t.Fatalf("mkdir: %+v", out)
+	}
+	rp, err := PlanRollback(m, f.backup)
+	if err != nil || !reflect.DeepEqual(rp.RemoveDirs, []string{"www/new/deep", "www/new"}) {
+		t.Fatalf("rollback plan = %+v, %v", rp, err)
+	}
+	_ = f.srv.Upload(strings.NewReader("x"), "www/new/keep.txt", false)
+	out = Execute(context.Background(), f.srv, &Job{RemoteRoot: "www", Inspection: &Inspection{}, BackupDir: t.TempDir(),
+		Manifest: &Manifest{ID: "rb", Kind: KindRollback}, RemoveDirs: rp.RemoveDirs}, nil)
+	if out.State != Complete || f.srv.Dirs["www/new/deep"] || !f.srv.Dirs["www/new"] {
+		t.Errorf("rollback should remove only the empty folder: %+v %v", out, f.srv.Dirs)
+	}
+}

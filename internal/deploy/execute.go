@@ -48,6 +48,9 @@ type Job struct {
 	RemoveMarker bool
 	Leftovers    []string // removed before phase 1
 	RemoveDirs   []string // removed (if empty) after the deletes
+	// Mkdirs are folders to create in phase 2; Inspection.NewDirs lists
+	// every missing level so a rollback removes them again.
+	Mkdirs []string
 }
 
 // Items returns uploads followed by deletes, the order of Outcome.Results.
@@ -210,6 +213,19 @@ func (r *runner) run() Outcome {
 		}
 		applied = append(applied, i)
 		r.emit(StageSwap, i, Done, it.Size, nil, time.Since(t0))
+	}
+	for _, d := range job.Mkdirs {
+		r.emit(StageSwap, -1, Running, 0, nil, 0)
+		err := r.c.MkdirAll(d)
+		if err == nil {
+			var e remote.Entry
+			if e, err = r.c.Stat(d); err == nil && !e.IsDir {
+				err = fmt.Errorf("%s exists and is not a folder", d)
+			}
+		}
+		if err != nil {
+			return r.restore(applied, -1, fmt.Errorf("create %s: %w", d, err), StageSwap, out)
+		}
 	}
 	for j, it := range job.Deletes {
 		i := r.nUp + j

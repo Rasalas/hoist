@@ -197,3 +197,13 @@ func replace(rename func(from, to string) error, remove func(string) error, tmp,
 	_ = remove(bak)
 	return nil
 }
+
+// Home returns the login directory when the client knows it, else "/".
+func Home(c Client) string {
+	if h, ok := c.(interface{ Home() string }); ok {
+		if d := h.Home(); d != "" {
+			return d
+		}
+	}
+	return "/"
+}

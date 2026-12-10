@@ -123,3 +123,6 @@ func IsConnLost(err error) bool {
 	}
 	return false
 }
+
+// Home is the login directory of the wrapped client.
+func (r *reconnecting) Home() string { return Home(r.Client) }

@@ -26,6 +26,7 @@ const (
 	KindRollback = "rollback"
 	KindEdit     = "edit"    // hoist edit of one server file
 	KindRestore  = "restore" // hoist restore from a snapshot
+	KindMkdir    = "mkdir"   // a folder created from the remote picker
 )
 
 // Manifest states.

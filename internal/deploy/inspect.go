@@ -220,3 +220,34 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	c.n += int64(n)
 	return n, err
 }
+
+// InspectDirs checks folders a run will create: missing levels go to
+// NewDirs (parents first), and a file in the way is an error.
+func InspectDirs(c remote.Client, dirs []string) (*Inspection, error) {
+	in := &Inspection{byRemote: map[string]int{}}
+	seen := map[string]bool{}
+	for _, d := range dirs {
+		var missing []string
+		for p := path.Clean(d); p != "/" && p != "." && p != ""; p = path.Dir(p) {
+			e, err := c.Stat(p)
+			if errors.Is(err, fs.ErrNotExist) {
+				missing = append(missing, p)
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("check %s: %w", p, err)
+			}
+			if !e.IsDir {
+				return nil, fmt.Errorf("%s is a file, not a folder", p)
+			}
+			break
+		}
+		for i := len(missing) - 1; i >= 0; i-- {
+			if !seen[missing[i]] {
+				seen[missing[i]] = true
+				in.NewDirs = append(in.NewDirs, missing[i])
+			}
+		}
+	}
+	return in, nil
+}

@@ -196,7 +196,10 @@ func isTLSRefused(err error) bool {
 }
 
 func (c *ftpClient) Security() string { return c.security }
-func (c *ftpClient) Plaintext() bool  { return c.plaintext }
+
+// Home is the login directory.
+func (c *ftpClient) Home() string    { return c.home }
+func (c *ftpClient) Plaintext() bool { return c.plaintext }
 
 func (c *ftpClient) List(dir string) ([]Entry, error) {
 	c.mu.Lock()

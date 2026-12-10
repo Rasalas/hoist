@@ -136,7 +136,15 @@ func expandHome(p string) string {
 }
 
 func (c *sftpClient) Security() string { return "SFTP" }
-func (c *sftpClient) Plaintext() bool  { return false }
+
+// Home is the login directory.
+func (c *sftpClient) Home() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	wd, _ := c.sftp.Getwd()
+	return wd
+}
+func (c *sftpClient) Plaintext() bool { return false }
 
 func (c *sftpClient) List(dir string) ([]Entry, error) {
 	c.mu.Lock()

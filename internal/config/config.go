@@ -15,6 +15,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -211,12 +212,6 @@ func (t *Target) Login() string {
 	return url.User(t.User).String() + "@" + t.Host
 }
 
-// Release-folder layout below RemoteRoot.
-const (
-	CurrentLink = "current"
-	SharedDir   = "shared"
-)
-
 // IsReleases reports whether runs deploy into release folders behind a
 // current symlink: strategy releases, or auto on protocol ssh.
 func (t *Target) IsReleases() bool {
@@ -252,7 +247,7 @@ func (t *Target) MetaRoot() string { return t.RemoteRoot }
 // its current symlink for a releases target.
 func (t *Target) LiveRoot() string {
 	if t.IsReleases() {
-		return remote.Join(t.RemoteRoot, CurrentLink)
+		return remote.Join(t.RemoteRoot, meta.CurrentLink)
 	}
 	return t.RemoteRoot
 }
@@ -260,7 +255,7 @@ func (t *Target) LiveRoot() string {
 // SharedRoot holds files that outlive releases; empty for other targets.
 func (t *Target) SharedRoot() string {
 	if t.IsReleases() {
-		return remote.Join(t.RemoteRoot, SharedDir)
+		return remote.Join(t.RemoteRoot, meta.SharedDir)
 	}
 	return ""
 }

@@ -65,6 +65,10 @@ type Marker struct {
 	Backup string `json:"backup,omitempty"`
 	// Mark is set by hoist mark: "verified", or "forced" when files did not match.
 	Mark string `json:"mark,omitempty"`
+	// Release is the release current points at, on release targets (ADR 035).
+	Release string `json:"release,omitempty"`
+	// Overlay lists the working-tree paths an uncommitted release carries.
+	Overlay []string `json:"overlay,omitempty"`
 }
 
 var commitRE = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -113,11 +117,12 @@ var leftoverRE = regexp.MustCompile(`^\..+\.hoist-[0-9a-f]+\.tmp(\.bak)?$`)
 func IsLeftover(name string) bool { return leftoverRE.MatchString(name) }
 
 // IsReserved reports whether a slash-separated path belongs to hoist: it
-// lies in a .hoist folder or is a leftover temp file. Runs never deploy,
-// edit, snapshot or report such paths as the site's files.
+// lies in a .hoist folder or a staging release folder, or is a leftover
+// temp file. Runs never deploy, edit, snapshot or report such paths as the
+// site's files.
 func IsReserved(p string) bool {
 	for _, seg := range strings.Split(path.Clean(p), "/") {
-		if seg == Dir {
+		if seg == Dir || IsStaging(seg) {
 			return true
 		}
 	}

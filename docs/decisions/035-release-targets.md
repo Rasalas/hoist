@@ -31,7 +31,15 @@ Hosts with SSH access allow what FTP cannot: build a complete new version next t
 
 ### Metadata
 
-See the section added with the metadata types below.
+`internal/meta` owns every name below: the layout constants (`releases`, `current`, `shared`, which config uses too), `ReleasePath`, `StagingPath` (`releases/<id>.hoist-staging`), `CurrentPath` and `CurrentTempPath` (`.current.hoist-<run>.tmp`, an ordinary leftover name).
+
+- Release id: `20261210T091500Z-8e41b07` (UTC creation time, short commit), `-wip` when working-tree changes were overlaid (owner decision 4). `NewReleaseID`, `IsReleaseID`, `ReleaseTime`.
+- `.hoist/releases/<id>.json` is a `ReleaseRecord`: schema, id, state (`staging`, `active`, `retired`), commit, branch, `uncommitted` and `overlay` (the overlaid paths), `base` (the release a partial push copied), `previous`, created/activated time, user, hoist version, target, backup id. `Store.ReadRelease`, `WriteRelease`, `ListReleases`, `RemoveRelease`.
+- `.hoist/releases/<id>.sha256` holds the sha256 of each file of the release in `sha256sum -c` format (GNU escaping for `\` and newlines), for drift checks against the live release instead of the commit alone. `FormatSums`, `ParseSums`, `Store.WriteReleaseSums`, `ReadReleaseSums`.
+- The deploy marker gains `release` and `overlay`; `uncommitted` keeps its meaning. All fields are additive and left out when empty, so markers of other targets do not change.
+- Staging folders count as reserved (`IsStaging`, `IsReserved`), and `FindReleaseLeftovers` lists them together with temp `current` links for `hoist clean`.
+
+The owner's "dirty" flag is the existing `uncommitted` field, in the marker and the record alike.
 
 ## Consequences
 

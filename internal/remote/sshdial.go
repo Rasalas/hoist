@@ -86,7 +86,7 @@ func (o Options) login(ctx context.Context, via *ssh.Client, h sshHost, key ssh.
 	defer keys.close()
 	auths := []ssh.AuthMethod{ssh.PublicKeysCallback(keys.get)}
 	if password != nil {
-		auths = append(auths, passwordAuths(password)...)
+		auths = append(auths, passwordAuths(password, &keys.asked)...)
 	}
 
 	hk := o.HostKeys
@@ -146,13 +146,14 @@ func (o Options) login(ctx context.Context, via *ssh.Client, h sshHost, key ssh.
 	return ssh.NewClient(sc, chans, reqs), nil
 }
 
-// passwordAuths asks for the password only if the server gets that far.
-func passwordAuths(password SecretFunc) []ssh.AuthMethod {
+// passwordAuths asks for the password only if the server gets that far;
+// asked records that it did.
+func passwordAuths(password SecretFunc, asked *bool) []ssh.AuthMethod {
 	var once sync.Once
 	var pw string
 	var pwErr error
 	get := func() (string, error) {
-		once.Do(func() { pw, pwErr = password() })
+		once.Do(func() { *asked = true; pw, pwErr = password() })
 		return pw, pwErr
 	}
 	return []ssh.AuthMethod{
@@ -182,6 +183,7 @@ type signers struct {
 	agentConn net.Conn
 	skipped   []string // encrypted identity files hoist could not use
 	agentKeys int      // keys the agent offered in the last attempt
+	asked     bool     // the server got as far as the password
 }
 
 func (s *signers) openAgent(ctx context.Context, timeout time.Duration) error {
@@ -292,8 +294,9 @@ func (s *signers) explain(err error) error {
 
 // agentHint points at ~/.ssh/config when agent keys may have used up the
 // server's attempts (MaxAuthTries) before the right key or the password.
+// A rejected password is just a wrong password.
 func (s *signers) agentHint(err error, tooMany bool) error {
-	if !tooMany && s.agentKeys == 0 {
+	if !tooMany && (s.agentKeys == 0 || s.asked) {
 		return err
 	}
 	what := "too many keys were offered"

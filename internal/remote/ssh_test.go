@@ -193,12 +193,18 @@ func TestSSHAgentKeysUsingUpAttemptsGetAHint(t *testing.T) {
 		t.Errorf("too many failures: %v", err)
 	}
 
-	// A wrong password after agent keys gets the hint too.
+	// A wrong password after agent keys is just a wrong password.
 	s = newTestSSH(t, nil)
 	o = sshOptions(t, s, map[string]string{"SSH_AUTH_SOCK": sock})
 	o.Password = func() (string, error) { return "wrong", nil }
+	if _, err := Dial(context.Background(), o); !errors.As(err, &ae) || strings.Contains(err.Error(), "IdentitiesOnly") {
+		t.Errorf("wrong password after agent keys: %v", err)
+	}
+
+	// Agent keys without a password to fall back on still get the hint.
+	o.Password = nil
 	if _, err := Dial(context.Background(), o); !errors.As(err, &ae) || !strings.Contains(err.Error(), "IdentityAgent none") {
-		t.Errorf("after agent keys: %v", err)
+		t.Errorf("agent keys, no password: %v", err)
 	}
 
 	// Without an agent a failed login stays as it was.

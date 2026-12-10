@@ -63,7 +63,7 @@ func dialFTP(ctx context.Context, o Options) (Client, error) {
 		conn, err = ftpConnect(ctx, addr, o, tlsExplicit, verify)
 		security = tlsLabel("explicit TLS", verify)
 		if err != nil && verify && isCertError(err) {
-			o.Warn(fmt.Sprintf("%s: TLS certificate not valid (%s); continuing with an unverified TLS connection", t.Host, certReason(err)))
+			o.Warn(certProblem(t, err) + "; continuing with an unverified TLS connection")
 			conn, err = ftpConnect(ctx, addr, o, tlsExplicit, false)
 			security = tlsLabel("explicit TLS", false)
 		}
@@ -72,6 +72,9 @@ func dialFTP(ctx context.Context, o Options) (Client, error) {
 			conn, err = ftpConnect(ctx, addr, o, tlsNone, false)
 			security, plain = "FTP (plaintext)", true
 		}
+	}
+	if err != nil && isCertError(err) {
+		return nil, fmt.Errorf("%s: %w", certProblem(t, err), err)
 	}
 	if err != nil {
 		return nil, err
@@ -110,7 +113,7 @@ func ftpConnect(ctx context.Context, addr string, o Options, mode tlsMode, verif
 	opts := []ftp.DialOption{ftp.DialWithContext(ctx), ftp.DialWithTimeout(o.Timeout)}
 	if mode != tlsNone {
 		cfg := &tls.Config{
-			ServerName:         o.Target.Host,
+			ServerName:         serverName(o.Target),
 			InsecureSkipVerify: !verify, //nolint:gosec // only when the user disabled verification or after a warning
 			MinVersion:         tls.VersionTLS12,
 			// Many servers (ProFTPD, vsftpd) require the data channel to resume the control session.
@@ -144,12 +147,46 @@ func isCertError(err error) bool {
 	return errors.As(err, &cv)
 }
 
-func certReason(err error) string {
-	var cv *tls.CertificateVerificationError
-	if errors.As(err, &cv) {
-		return cv.Err.Error()
+// serverName is the name the certificate must be issued for: tls_server_name
+// when set (connecting by IP to a host whose certificate names the provider),
+// otherwise the host.
+func serverName(t *config.Target) string {
+	if t.TLSServerName != "" {
+		return t.TLSServerName
 	}
-	return err.Error()
+	return t.Host
+}
+
+// certProblem explains a failed certificate check. When the certificate is
+// issued for other names it lists them and points at tls_server_name.
+func certProblem(t *config.Target, err error) string {
+	var cv *tls.CertificateVerificationError
+	if !errors.As(err, &cv) || len(cv.UnverifiedCertificates) == 0 {
+		return t.Host + ": TLS certificate not valid (" + err.Error() + ")"
+	}
+	name := serverName(t)
+	leaf := cv.UnverifiedCertificates[0]
+	names := leaf.DNSNames
+	if len(names) == 0 && leaf.Subject.CommonName != "" {
+		names = []string{leaf.Subject.CommonName}
+	}
+	if len(names) == 0 || leaf.VerifyHostname(name) == nil {
+		return t.Host + ": TLS certificate not trusted (" + cv.Err.Error() + ")"
+	}
+	shown, more := names, ""
+	if len(shown) > 3 {
+		shown, more = shown[:3], fmt.Sprintf(" and %d more", len(names)-3)
+	}
+	msg := fmt.Sprintf("%s: the TLS certificate is issued for %s%s, not for %s", t.Host, strings.Join(shown, ", "), more, name)
+	if t.TLSServerName != "" {
+		return msg
+	}
+	for _, n := range names {
+		if !strings.HasPrefix(n, "*") {
+			return msg + fmt.Sprintf(`; set tls_server_name = %q in the target to verify it against that name`, n)
+		}
+	}
+	return msg + "; set tls_server_name to a name the certificate covers to verify it"
 }
 
 // isTLSRefused reports whether the server rejected AUTH TLS.

@@ -66,6 +66,9 @@ type Target struct {
 	IgnoreFile        string `toml:"ignore_file,omitempty"`
 	UseTempFile       *bool  `toml:"use_temp_file,omitempty"`
 	TLSVerify         *bool  `toml:"tls_verify,omitempty"`
+	// TLSServerName is the name the FTPS certificate is checked against when
+	// it differs from Host, e.g. connecting by IP to a shared host.
+	TLSServerName string `toml:"tls_server_name,omitempty"`
 
 	// Only set when read from sftp.json; never written back.
 	PlainPassword   string `toml:"-"`
@@ -176,6 +179,9 @@ func (t *Target) Validate() error {
 	}
 	if t.Passphrase != "" && !IsSecretRef(t.Passphrase) {
 		return fmt.Errorf("target %q: passphrase must be a reference (keychain:, pass:// or env:)", t.Name)
+	}
+	if t.TLSServerName != "" && t.Protocol == SFTP {
+		return fmt.Errorf("target %q: tls_server_name only applies to ftp, ftps and ftps-implicit", t.Name)
 	}
 	if t.PrivateKey != "" && t.Protocol != SFTP {
 		return fmt.Errorf("target %q: private_key only applies to sftp", t.Name)

@@ -337,3 +337,13 @@ func TestLocalWithoutConfigIsIgnoredWithWarning(t *testing.T) {
 		t.Errorf("warnings = %v", p.Warnings)
 	}
 }
+
+func TestTLSServerName(t *testing.T) {
+	if _, err := ParseTOML([]byte("[targets.a]\nprotocol = \"sftp\"\nhost = \"h\"\nuser = \"u\"\nremote_root = \"/\"\ntls_server_name = \"x\"\n")); err == nil {
+		t.Error("tls_server_name on an sftp target should be rejected")
+	}
+	f, err := ParseTOML([]byte("[targets.a]\nprotocol = \"ftps\"\nhost = \"192.0.2.10\"\nuser = \"u\"\nremote_root = \"/\"\ntls_server_name = \"ftp.provider.invalid\"\n"))
+	if err != nil || f.Targets["a"].TLSServerName != "ftp.provider.invalid" {
+		t.Fatalf("%v %+v", err, f)
+	}
+}

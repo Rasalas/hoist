@@ -24,7 +24,8 @@ type vsEntry struct {
 	RemotePath     string          `json:"remotePath"`
 	Secure         json.RawMessage `json:"secure"`
 	SecureOptions  *struct {
-		RejectUnauthorized *bool `json:"rejectUnauthorized"`
+		RejectUnauthorized *bool  `json:"rejectUnauthorized"`
+		ServerName         string `json:"servername"`
 	} `json:"secureOptions"`
 	Ignore       []string `json:"ignore"`
 	IgnoreFile   string   `json:"ignoreFile"`
@@ -171,6 +172,9 @@ func vsTarget(m map[string]any) (*Target, []string, error) {
 	if e.SecureOptions != nil && e.SecureOptions.RejectUnauthorized != nil && !*e.SecureOptions.RejectUnauthorized {
 		f := false
 		t.TLSVerify = &f
+	}
+	if e.SecureOptions != nil && t.Protocol != SFTP {
+		t.TLSServerName = e.SecureOptions.ServerName
 	}
 	if e.Password != nil && *e.Password != "" {
 		if IsSecretRef(*e.Password) {

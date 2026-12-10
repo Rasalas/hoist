@@ -239,6 +239,7 @@ ignore = ["/tests", "*.md"]
 | `ignore_file` | `.gitignore` | Ignore file relative to the project root. |
 | `use_temp_file` | `true` | Upload everything to temp names first, then rename (two-phase upload). |
 | `tls_verify` | `true` | Verify FTPS certificates. |
+| `tls_server_name` | `host` | Name the FTPS certificate is checked against, when it differs from `host` (connecting by IP to a shared host whose certificate names the provider). `secureOptions.servername` in sftp.json. |
 
 Unknown keys are an error, so typos do not pass silently.
 
@@ -262,8 +263,9 @@ security add-generic-password -U -s hoist -a deploy@ssh.example.com -w
 ### FTP and TLS
 
 - `ftps`: explicit TLS (`AUTH TLS`) is required; the certificate is verified unless `tls_verify = false`.
-- `ftp`: hoist still tries explicit TLS first. If the certificate does not verify, it continues over TLS without verification and warns. Only if the server refuses TLS does it fall back to plaintext, again with a warning. The password is requested only after TLS is up.
+- `ftp`: hoist still tries explicit TLS first. If the certificate does not verify, it continues over TLS without verification and warns; the warning names the host names the certificate was issued for. Only if the server refuses TLS does it fall back to plaintext, again with a warning. The password is requested only after TLS is up.
 - `ftps-implicit`: TLS from the first byte, usually port 990.
+- Shared hosts often issue the certificate for their own name (`ftp.provider.example`), while sftp.json connects by IP or by the customer's domain. Set `tls_server_name = "ftp.provider.example"`: hoist still connects to `host` but verifies the certificate against that name, and the connection counts as verified.
 - Listings must include dotfiles such as `.htaccess`. hoist uses MLSD when the server offers it and it shows them, otherwise `LIST -a`, otherwise plain `LIST` with a warning that dotfiles are missing. It decides once per connection (ADR 014).
 
 ### SFTP host keys

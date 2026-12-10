@@ -334,6 +334,27 @@ func TestFTPSVerified(t *testing.T) {
 	}
 }
 
+// TestTLSServerNameAgainstContainers dials by IP and verifies against the
+// certificate's DNS name, like a shared host whose certificate names the provider.
+func TestTLSServerNameAgainstContainers(t *testing.T) {
+	for _, srv := range ftpsServers {
+		t.Run(srv.service, func(t *testing.T) {
+			pw, _ := password("hoistpw")
+			tg := target(config.FTPS, srv.port)
+			tg.Host, tg.TLSServerName = "127.0.0.1", "localhost"
+			c, err := Dial(context.Background(), Options{Target: tg, Password: pw, RootCAs: serviceCert(t, srv.service)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if c.Security() != "FTP over explicit TLS (verified)" {
+				t.Errorf("security = %q", c.Security())
+			}
+			exercise(t, c)
+		})
+	}
+}
+
 func TestFTPSRejectsUntrustedCert(t *testing.T) {
 	pw, asked := password("hoistpw")
 	_, err := Dial(context.Background(), Options{Target: target(config.FTPS, 2121), Password: pw})

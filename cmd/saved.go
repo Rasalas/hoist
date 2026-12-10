@@ -3,7 +3,6 @@ package cmd
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -41,17 +39,17 @@ type savedPlan struct {
 	ExpiresAt time.Time  `json:"expires_at"`
 	Target    planTarget `json:"target"`
 	// Options are the flags that shape the plan, restored by --apply.
-	Options   planOptions `json:"options"`
-	Base      string      `json:"base,omitempty"`
-	Head      string      `json:"head,omitempty"`
-	Uploads   []planItem  `json:"uploads"`
-	Deletes   []planItem  `json:"deletes"`
-	Identical []planItem  `json:"identical"`
-	Armed     bool        `json:"armed"`
-	Marker    string      `json:"marker"` // sha256 of the deploy marker, "" when there is none
-	RollsBack string      `json:"rolls_back,omitempty"`
-	Snapshot  string      `json:"snapshot,omitempty"`
-	Commit    string      `json:"commit,omitempty"` // hoist mark
+	Options   planOptions       `json:"options"`
+	Base      string            `json:"base,omitempty"`
+	Head      string            `json:"head,omitempty"`
+	Uploads   []deploy.PlanItem `json:"uploads"`
+	Deletes   []deploy.PlanItem `json:"deletes"`
+	Identical []deploy.PlanItem `json:"identical"`
+	Armed     bool              `json:"armed"`
+	Marker    string            `json:"marker"` // sha256 of the deploy marker, "" when there is none
+	RollsBack string            `json:"rolls_back,omitempty"`
+	Snapshot  string            `json:"snapshot,omitempty"`
+	Commit    string            `json:"commit,omitempty"` // hoist mark
 
 	path string
 }
@@ -78,19 +76,6 @@ type planOptions struct {
 	Excludes     []string `json:"excludes,omitempty"` // hoist restore
 }
 
-type planItem struct {
-	Path   string    `json:"path"`
-	Remote string    `json:"remote"`
-	Local  string    `json:"local_sha256,omitempty"`
-	Server planState `json:"server"`
-}
-
-type planState struct {
-	Exists bool   `json:"exists"`
-	Size   int64  `json:"size,omitempty"`
-	Sum    string `json:"sha256,omitempty"`
-}
-
 // jsonPlanRef is the plan block of --plan and --apply JSON output.
 type jsonPlanRef struct {
 	ID        string    `json:"id"`
@@ -110,48 +95,6 @@ func planTargetOf(t *config.Target) planTarget {
 	return planTarget{Name: t.Name, Protocol: t.Protocol, Host: t.Host, Port: t.EffectivePort(), User: t.User, RemoteRoot: t.RemoteRoot}
 }
 
-func stateOf(st deploy.State) planState {
-	if !st.Exists {
-		return planState{}
-	}
-	return planState{Exists: true, Size: st.Size, Sum: hex.EncodeToString(st.Sum[:])}
-}
-
-func fileSum(p string) (string, error) {
-	b, err := os.ReadFile(p)
-	if err != nil {
-		return "", err
-	}
-	s := sha256.Sum256(b)
-	return hex.EncodeToString(s[:]), nil
-}
-
-func markerSum(raw []byte) string {
-	if raw == nil {
-		return ""
-	}
-	s := sha256.Sum256(raw)
-	return hex.EncodeToString(s[:])
-}
-
-// items records the items of a section with their local and server state.
-func (o *op) planItems(items []deploy.Item) ([]planItem, error) {
-	out := []planItem{}
-	for _, it := range items {
-		pi := planItem{Path: it.Rel, Remote: it.Remote}
-		if it.Op == deploy.Upload {
-			sum, err := fileSum(it.Local)
-			if err != nil {
-				return nil, err
-			}
-			pi.Local = sum
-		}
-		pi.Server = stateOf(o.state(it))
-		out = append(out, pi)
-	}
-	return out, nil
-}
-
 // newSavedPlan captures an inspected op.
 func newSavedPlan(command string, f *flow) (*savedPlan, error) {
 	o := f.o
@@ -159,20 +102,14 @@ func newSavedPlan(command string, f *flow) (*savedPlan, error) {
 	if _, err := rand.Read(id); err != nil {
 		return nil, err
 	}
+	snap, err := o.prep.Snapshot(f.armed)
+	if err != nil {
+		return nil, err
+	}
 	t := now().UTC().Truncate(time.Second)
-	sp := &savedPlan{Schema: 1, ID: hex.EncodeToString(id), Command: command, CreatedAt: t, ExpiresAt: t.Add(planTTL),
-		Target: planTargetOf(o.sess.target), Armed: f.armed, Marker: markerSum(o.prevMarker), RollsBack: o.rollsBack, Snapshot: o.snapshot}
-	var err error
-	if sp.Uploads, err = o.planItems(o.uploads); err != nil {
-		return nil, err
-	}
-	if sp.Deletes, err = o.planItems(o.deletes); err != nil {
-		return nil, err
-	}
-	if sp.Identical, err = o.planItems(o.identical); err != nil {
-		return nil, err
-	}
-	return sp, nil
+	return &savedPlan{Schema: 1, ID: hex.EncodeToString(id), Command: command, CreatedAt: t, ExpiresAt: t.Add(planTTL),
+		Target: planTargetOf(o.sess.target), Armed: f.armed, Marker: snap.Marker, RollsBack: o.spec.RollsBack, Snapshot: o.spec.Snapshot,
+		Uploads: snap.Uploads, Deletes: snap.Deletes, Identical: snap.Identical}, nil
 }
 
 // save writes the plan owner-only below .hoist/plans and prunes expired ones.
@@ -253,68 +190,32 @@ func (sp *savedPlan) stale(format string, a ...any) error {
 	return usagef("plan %s is out of date: %s; nothing was changed. Run --plan again.", sp.ID, fmt.Sprintf(format, a...))
 }
 
-// apply checks the inspected op against the plan and runs it.
+// gate is what the gate re-validates at --apply.
+func (sp *savedPlan) gate() *deploy.SavedPlan {
+	return &deploy.SavedPlan{ID: sp.ID, Uploads: sp.Uploads, Deletes: sp.Deletes, Identical: sp.Identical, Armed: sp.Armed, Marker: sp.Marker}
+}
+
+// apply runs the inspected op if the gate finds it unchanged since the plan.
 func (sp *savedPlan) apply(ctx context.Context, f *flow) error {
-	o := f.o
 	f.rep.PlanID = sp.ID
-	if f.armed != sp.Armed {
-		return f.rep.done(sp.stale("deletes were armed differently"))
-	}
-	ups, err := o.planItems(o.uploads)
-	if err != nil {
-		return f.rep.done(failure(err))
-	}
-	dels, err := o.planItems(o.deletes)
-	if err != nil {
-		return f.rep.done(failure(err))
-	}
-	same, err := o.planItems(o.identical)
-	if err != nil {
-		return f.rep.done(failure(err))
-	}
-	// Which files are candidates depends only on the local side; whether one
-	// is identical on the server is covered by the server states below.
-	all := append(append(append([]planItem{}, ups...), dels...), same...)
-	want := append(append(append([]planItem{}, sp.Uploads...), sp.Deletes...), sp.Identical...)
-	if msg := diffItems(want, all, func(p planItem) string { return p.Path + "\x00" + p.Remote }); msg != "" {
-		return f.rep.done(sp.stale("the files differ (%s)", msg))
-	}
-	if msg := diffItems(want, all, func(p planItem) string { return p.Path + "\x00" + p.Local }); msg != "" {
-		return f.rep.done(sp.stale("local content changed (%s)", msg))
-	}
-	if markerSum(o.prevMarker) != sp.Marker {
-		return sp.drifted(f, "the deploy marker changed")
-	}
-	if msg := diffItems(want, all, func(p planItem) string {
-		return p.Path + "\x00" + fmt.Sprint(p.Server.Exists, p.Server.Size, p.Server.Sum)
-	}); msg != "" {
-		return sp.drifted(f, msg)
-	}
-	sel := func(items []deploy.Item, saved []planItem) []deploy.Item {
-		ok := map[string]bool{}
-		for _, p := range saved {
-			ok[p.Remote] = true
-		}
-		var out []deploy.Item
-		for _, it := range items {
-			if ok[it.Remote] {
-				out = append(out, it)
-			}
-		}
-		return out
-	}
-	runUps := sel(o.uploads, sp.Uploads)
-	var runDels []deploy.Item
-	if sp.Armed {
-		runDels = sel(o.deletes, sp.Deletes)
+	req := deploy.Request{Armed: f.armed, Force: sp.Options.Force, Clean: sp.Options.Clean, Confirm: deploy.ConfirmPlan, Plan: sp.gate()}
+	a, err := deploy.Authorize(f.o.prep, req)
+	var stale *deploy.PlanStaleError
+	var drift *deploy.PlanDriftError
+	switch {
+	case errors.As(err, &stale):
+		return f.rep.done(usageErr(err))
+	case errors.As(err, &drift):
+		return sp.drifted(f, drift.Reason)
 	}
 	f.prepare()
 	f.scr.print(view.PlanCard(term.T, f.card(), term.Width))
-	if err := f.checkDrift(runUps, runDels); err != nil {
-		return f.rep.done(err)
+	if err != nil {
+		return f.rep.done(f.gateErr(err))
 	}
-	err = f.execute(ctx, runUps, runDels, sp.Options.Clean)
-	if o.executed {
+	f.forced(a.Forced())
+	err = f.execute(ctx, a)
+	if f.o.prep.Executed() {
 		_ = os.Remove(sp.path)
 	}
 	return err
@@ -326,53 +227,12 @@ func (sp *savedPlan) drifted(f *flow, msg string) error {
 	return f.rep.done(silentExit(exitDrift))
 }
 
-// diffItems compares two item lists by key and names the first differences.
-func diffItems(want, got []planItem, key func(planItem) string) string {
-	a, b := map[string]string{}, map[string]string{}
-	for _, p := range want {
-		a[key(p)] = p.Path
-	}
-	for _, p := range got {
-		b[key(p)] = p.Path
-	}
-	var diff []string
-	for k, p := range a {
-		if _, ok := b[k]; !ok {
-			diff = append(diff, p)
-		}
-	}
-	for k, p := range b {
-		if _, ok := a[k]; !ok {
-			diff = append(diff, p)
-		}
-	}
-	if len(diff) == 0 {
-		return ""
-	}
-	sort.Strings(diff)
-	diff = uniq(diff)
-	if len(diff) > 3 {
-		return strings.Join(diff[:3], ", ") + fmt.Sprintf(" and %d more", len(diff)-3)
-	}
-	return strings.Join(diff, ", ")
-}
-
-func uniq(s []string) []string {
-	var out []string
-	for i, v := range s {
-		if i == 0 || v != s[i-1] {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
 // savePlanFor stores an inspected op as a plan instead of running it.
 func savePlanFor(f *flow, command string, pl *planned) error {
 	f.prepare()
 	f.scr.print(view.PlanCard(term.T, f.card(), term.Width))
 	ups, dels := f.selection(nil, nil)
-	if err := f.checkDrift(ups, dels); err != nil {
+	if _, err := f.check(f.request(ups, dels, f.clean)); err != nil {
 		return f.rep.done(err)
 	}
 	sp, err := newSavedPlan(command, f)
@@ -391,8 +251,13 @@ func savePlanFor(f *flow, command string, pl *planned) error {
 	}
 	sp.Options.Force, sp.Options.Clean = f.force, f.clean
 	if command == "mark" {
-		sp.Commit = f.o.commit
+		sp.Commit = f.o.spec.Commit
 	}
+	return storePlan(f, command, sp)
+}
+
+// storePlan saves sp and prints how to apply it.
+func storePlan(f *flow, command string, sp *savedPlan) error {
 	if err := sp.save(f.o.sess.project.Root); err != nil {
 		return f.rep.done(failure(fmt.Errorf("save the plan: %w", err)))
 	}

@@ -1,0 +1,624 @@
+package deploy
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/remote"
+)
+
+// The gate (ADR 024): every change to a server is Prepare → Authorize →
+// Execute. A Prepared run exists only after inspection backed up what it
+// touches; an Approval exists only after Authorize checked the selection,
+// the arming of deletes, drift and the confirmation; Execute runs an
+// Approval once.
+
+// Spec describes a run before the server is inspected.
+type Spec struct {
+	Kind       string // manifest kind, e.g. KindDeploy
+	Target     string
+	Live       bool // a LIVE target: --yes does not confirm it
+	RemoteRoot string
+	Temp       bool // upload through temp names (two-phase)
+	Backups    Backups
+	Uploads    []Item // candidates; Local is the content source
+	Deletes    []Item
+	Base       BaseFunc // what the server should have before the run (nil: no drift check)
+
+	// Manifest context.
+	Commit, BaseCommit, RollsBack, Snapshot string
+	PrevMarker                              []byte // deployed.json before the run, nil without one
+
+	// Marker decides what a run of the selected uploads does to the deploy
+	// marker: write data, remove it, or neither (nil Marker: leave it).
+	Marker     func(MarkerInput) (data []byte, remove bool)
+	RemoveDirs []string // removed, if empty, after a complete run
+	Mkdirs     []string // folders to create in phase 2
+	// ExtraDrift blocks the run unless forced, like a changed file.
+	ExtraDrift []State
+}
+
+// MarkerInput is what a Spec.Marker decision can depend on.
+type MarkerInput struct {
+	Uploads   []Item // selected
+	Planned   []Item // every upload of the prepared run
+	Identical []Item // uploads the server already had
+	BackupID  string
+}
+
+// Prepared is an inspected run. Only Prepare, PrepareDirs and
+// PrepareLeftovers create one.
+type Prepared struct {
+	id        string
+	c         remote.Client
+	spec      Spec
+	insp      *Inspection
+	uploads   []Item
+	deletes   []Item
+	identical []Item
+	leftovers []remote.Entry // hoist clean: temp files to remove
+	backupID  string
+	backupDir string
+
+	mu       sync.Mutex
+	executed bool
+	kept     bool
+}
+
+// Prepare backs up every server file the candidates touch into a new backup
+// folder, compares them with spec.Base and drops uploads the server already has.
+func Prepare(ctx context.Context, c remote.Client, spec Spec, progress func(done, total int)) (*Prepared, error) {
+	p := newPrepared(c, spec)
+	if err := p.createBackup(); err != nil {
+		return nil, err
+	}
+	items := append(append([]Item{}, spec.Uploads...), spec.Deletes...)
+	in, err := Inspect(ctx, c, spec.RemoteRoot, items, spec.Base, p.backupDir, progress)
+	if err != nil {
+		p.Discard()
+		return nil, err
+	}
+	p.insp = in
+	for _, it := range spec.Uploads {
+		if st, _ := in.State(it.Remote); st.Same {
+			p.identical = append(p.identical, it)
+			if st.Saved != "" {
+				_ = os.Remove(filepath.Join(p.backupDir, filepath.FromSlash(st.Saved))) // unchanged, not worth keeping
+			}
+			continue
+		}
+		p.uploads = append(p.uploads, it)
+	}
+	p.deletes = append([]Item(nil), spec.Deletes...)
+	return p, nil
+}
+
+// PrepareDirs checks the folders in spec.Mkdirs. The backup records the
+// missing levels, so a rollback removes them while they are empty.
+func PrepareDirs(ctx context.Context, c remote.Client, spec Spec) (*Prepared, error) {
+	in, err := InspectDirs(ctx, c, spec.Mkdirs)
+	if err != nil {
+		return nil, err
+	}
+	if len(in.NewDirs) == 0 {
+		return nil, fmt.Errorf("%s already exists", strings.Join(spec.Mkdirs, ", "))
+	}
+	p := newPrepared(c, spec)
+	if err := p.createBackup(); err != nil {
+		return nil, err
+	}
+	p.insp = in
+	return p, nil
+}
+
+// PrepareLeftovers finds temp files of interrupted runs below dir for hoist
+// clean. Nothing is backed up: they were never live.
+func PrepareLeftovers(ctx context.Context, c remote.Client, spec Spec, dir string, skip func(rel string, isDir bool) bool) (*Prepared, error) {
+	found, err := meta.FindLeftovers(ctx, c, spec.RemoteRoot, dir, skip)
+	if err != nil {
+		return nil, err
+	}
+	p := newPrepared(c, spec)
+	p.insp = &Inspection{byRemote: map[string]int{}}
+	p.leftovers = found
+	for _, e := range found {
+		p.insp.Leftovers = append(p.insp.Leftovers, e.Path)
+	}
+	return p, nil
+}
+
+func newPrepared(c remote.Client, spec Spec) *Prepared {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return &Prepared{id: hex.EncodeToString(b[:]), c: c, spec: spec}
+}
+
+func (p *Prepared) createBackup() error {
+	id, dir, err := p.spec.Backups.Create(time.Now(), p.spec.Target)
+	if err != nil {
+		return fmt.Errorf("create backup folder: %w", err)
+	}
+	p.backupID, p.backupDir = id, dir
+	return nil
+}
+
+// Uploads are the candidate uploads the server does not have yet.
+func (p *Prepared) Uploads() []Item { return p.uploads }
+
+// Deletes are the delete candidates.
+func (p *Prepared) Deletes() []Item { return p.deletes }
+
+// Identical are uploads the server already has; they are not run.
+func (p *Prepared) Identical() []Item { return p.identical }
+
+// LeftoverEntries are the temp files hoist clean found.
+func (p *Prepared) LeftoverEntries() []remote.Entry { return p.leftovers }
+
+// Leftovers are temp files of interrupted runs next to the items (or found by hoist clean).
+func (p *Prepared) Leftovers() []string { return p.insp.Leftovers }
+
+// NewDirs are the folders the run creates, parents first.
+func (p *Prepared) NewDirs() []string { return p.insp.NewDirs }
+
+// State is what the inspection found for an item.
+func (p *Prepared) State(it Item) State {
+	st, _ := p.insp.State(it.Remote)
+	return st
+}
+
+// Drift lists what blocks a selection unless forced.
+func (p *Prepared) Drift(ups, dels []Item) []State {
+	return append(p.insp.Drifted(append(append([]Item{}, ups...), dels...)), p.spec.ExtraDrift...)
+}
+
+// Spec is what the run was prepared from.
+func (p *Prepared) Spec() Spec { return p.spec }
+
+// BackupID names the backup folder ("" for hoist clean).
+func (p *Prepared) BackupID() string { return p.backupID }
+
+// BackupDir is the backup folder.
+func (p *Prepared) BackupDir() string { return p.backupDir }
+
+// Executed reports whether Execute ran this run.
+func (p *Prepared) Executed() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.executed
+}
+
+// Kept reports whether the run changed the server, so its backup stays.
+func (p *Prepared) Kept() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.kept
+}
+
+// Discard removes the backup folder unless a run changed the server.
+func (p *Prepared) Discard() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.backupDir != "" && !p.kept {
+		_ = os.RemoveAll(p.backupDir)
+	}
+}
+
+// ConfirmKind says how a run was confirmed.
+type ConfirmKind int
+
+const (
+	// ConfirmNone: nobody confirmed yet; Check passes, Authorize refuses.
+	ConfirmNone ConfirmKind = iota
+	// ConfirmInteractive: a person chose the primary button or answered yes in a terminal.
+	ConfirmInteractive
+	// ConfirmYes: --yes, which confirms staging and dev targets only.
+	ConfirmYes
+	// ConfirmPlan: --apply with a saved plan, re-validated against the inspection.
+	ConfirmPlan
+)
+
+// Request is what the caller asks Authorize to approve.
+type Request struct {
+	Uploads []Item // selected uploads; each must belong to the prepared run
+	Deletes []Item // selected deletes; dropped unless Armed
+	Armed   bool   // deletes take part: --delete, d, or a command whose deletes are its purpose
+	Force   bool   // drift does not block
+	Clean   bool   // remove the leftovers found next to the items first
+	// Leftovers selects which leftovers to remove with Clean; nil means all.
+	Leftovers []string
+	Confirm   ConfirmKind
+	Plan      *SavedPlan // ConfirmPlan: what --plan stored
+}
+
+// Errors of the gate. The command maps them to exit codes.
+var (
+	ErrUnconfirmed  = errors.New("the run was not confirmed")                   // exit 2
+	ErrYesOnLive    = errors.New("--yes only confirms staging and dev targets") // exit 2
+	ErrNotApproved  = errors.New("deploy: Execute needs an approval from Authorize")
+	ErrApprovalUsed = errors.New("deploy: this run was already executed")
+)
+
+// DriftError lists files that changed on the server (exit 3).
+type DriftError struct{ States []State }
+
+func (e *DriftError) Error() string {
+	return fmt.Sprintf("%d %s changed on the server", len(e.States), map[bool]string{true: "file", false: "files"}[len(e.States) == 1])
+}
+
+// PlanStaleError means the local side no longer matches a saved plan (exit 2).
+type PlanStaleError struct{ ID, Reason string }
+
+func (e *PlanStaleError) Error() string {
+	return fmt.Sprintf("plan %s is out of date: %s; nothing was changed. Run --plan again.", e.ID, e.Reason)
+}
+
+// PlanDriftError means the server changed since a plan was saved (exit 3).
+type PlanDriftError struct{ ID, Reason string }
+
+func (e *PlanDriftError) Error() string {
+	return "the server changed since plan " + e.ID + ": " + e.Reason
+}
+
+// CanConfirm reports whether kind can confirm a run on a target before
+// anything is prepared: --yes never confirms LIVE.
+func CanConfirm(live bool, kind ConfirmKind) error {
+	switch kind {
+	case ConfirmInteractive, ConfirmPlan:
+		return nil
+	case ConfirmYes:
+		if live {
+			return ErrYesOnLive
+		}
+		return nil
+	}
+	return ErrUnconfirmed
+}
+
+// Checked is a selection that passed Check: it belongs to the run, deletes
+// are armed, and drift is absent or forced.
+type Checked struct {
+	Uploads, Deletes []Item
+	Leftovers        []string // removed first; empty unless Clean
+	Forced           []State  // drift that --force overrides
+}
+
+// Check applies the rules that do not depend on confirmation: every item
+// belongs to the prepared run, deletes are dropped unless armed, and drift
+// blocks unless forced. A plan request is validated against the inspection first.
+func (p *Prepared) Check(req Request) (Checked, error) {
+	if req.Confirm == ConfirmPlan {
+		if req.Plan == nil {
+			return Checked{}, errors.New("deploy: a plan confirmation needs the saved plan")
+		}
+		ups, dels, leftovers, err := p.matchPlan(req.Plan, req.Armed)
+		if err != nil {
+			return Checked{}, err
+		}
+		req.Uploads, req.Deletes = ups, dels
+		if p.leftovers != nil {
+			req.Leftovers = leftovers
+		}
+	}
+	var ch Checked
+	var err error
+	if ch.Uploads, err = p.subset("upload", req.Uploads, p.uploads); err != nil {
+		return Checked{}, err
+	}
+	if req.Armed {
+		if ch.Deletes, err = p.subset("delete", req.Deletes, p.deletes); err != nil {
+			return Checked{}, err
+		}
+	}
+	if req.Clean {
+		ch.Leftovers = p.insp.Leftovers
+		if req.Leftovers != nil {
+			ok := map[string]bool{}
+			for _, l := range p.insp.Leftovers {
+				ok[l] = true
+			}
+			ch.Leftovers = nil
+			for _, l := range req.Leftovers {
+				if !ok[l] {
+					return Checked{}, fmt.Errorf("deploy: %s is not a leftover of this run", l)
+				}
+				ch.Leftovers = append(ch.Leftovers, l)
+			}
+		}
+	}
+	if drift := p.Drift(ch.Uploads, ch.Deletes); len(drift) > 0 {
+		if !req.Force {
+			return Checked{}, &DriftError{States: drift}
+		}
+		ch.Forced = drift
+	}
+	return ch, nil
+}
+
+// subset keeps the prepared items named in sel, in prepared order.
+func (p *Prepared) subset(what string, sel, all []Item) ([]Item, error) {
+	byRemote := map[string]Item{}
+	for _, it := range all {
+		byRemote[it.Remote] = it
+	}
+	want := map[string]bool{}
+	for _, it := range sel {
+		if prep, ok := byRemote[it.Remote]; !ok || prep != it {
+			return nil, fmt.Errorf("deploy: %s %s is not part of the prepared run", what, it.Rel)
+		}
+		want[it.Remote] = true
+	}
+	var out []Item
+	for _, it := range all {
+		if want[it.Remote] {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+// Approval lets Execute run one prepared selection once.
+type Approval struct{ s *sealed }
+
+type sealed struct {
+	prep *Prepared
+	ch   Checked
+	used bool
+}
+
+// Leftovers are the approved temp files hoist clean removes.
+func (a Approval) Leftovers() []string {
+	if a.s == nil {
+		return nil
+	}
+	return a.s.ch.Leftovers
+}
+
+// Forced is the drift the approval overrides with --force.
+func (a Approval) Forced() []State {
+	if a.s == nil {
+		return nil
+	}
+	return a.s.ch.Forced
+}
+
+// Selection is what the approval runs.
+func (a Approval) Selection() (ups, dels []Item) {
+	if a.s == nil {
+		return nil, nil
+	}
+	return a.s.ch.Uploads, a.s.ch.Deletes
+}
+
+// Authorize checks req (see Check) and the confirmation: an interactive
+// confirmation or a matching saved plan confirms any target, --yes only
+// staging and dev.
+func Authorize(p *Prepared, req Request) (Approval, error) {
+	if p == nil || p.insp == nil {
+		return Approval{}, errors.New("deploy: nothing was prepared")
+	}
+	ch, err := p.Check(req)
+	if err != nil {
+		return Approval{}, err
+	}
+	if err := CanConfirm(p.spec.Live, req.Confirm); err != nil {
+		return Approval{}, err
+	}
+	return Approval{s: &sealed{prep: p, ch: ch}}, nil
+}
+
+// Execute runs an approved selection with the client it was inspected
+// with. It consumes the approval and the prepared run; a run that left the
+// server unchanged drops its backup folder.
+func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
+	if a.s == nil || a.s.prep == nil {
+		return Outcome{State: Unchanged, Err: ErrNotApproved}
+	}
+	p := a.s.prep
+	p.mu.Lock()
+	if a.s.used || p.executed {
+		p.mu.Unlock()
+		return Outcome{State: Unchanged, Err: ErrApprovalUsed}
+	}
+	a.s.used, p.executed = true, true
+	p.mu.Unlock()
+
+	s, ch := p.spec, a.s.ch
+	j := &runJob{RemoteRoot: s.RemoteRoot, Uploads: ch.Uploads, Deletes: ch.Deletes, Temp: s.Temp, Inspection: p.insp,
+		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs}
+	if p.backupDir != "" {
+		j.Manifest = &Manifest{ID: p.backupID, Kind: s.Kind, Target: s.Target, RemoteRoot: s.RemoteRoot, CreatedAt: time.Now().UTC().Truncate(time.Second),
+			Commit: s.Commit, Base: s.BaseCommit, RollsBack: s.RollsBack, Snapshot: s.Snapshot, HadMarker: s.PrevMarker != nil, PreviousMarker: s.PrevMarker}
+	}
+	if s.Marker != nil {
+		j.Marker, j.RemoveMarker = s.Marker(MarkerInput{Uploads: ch.Uploads, Planned: p.uploads, Identical: p.identical, BackupID: p.backupID})
+	}
+	out := execute(ctx, p.c, j, on)
+	out.Marker = j.Marker
+	out.MarkerChanged = out.State == Complete && (j.Marker != nil || j.RemoveMarker)
+	p.mu.Lock()
+	p.kept = out.State != Unchanged
+	p.mu.Unlock()
+	if !p.Kept() {
+		p.Discard()
+	}
+	return out
+}
+
+// SavedPlan is the part of a saved plan the gate re-validates at --apply.
+type SavedPlan struct {
+	ID        string
+	Uploads   []PlanItem
+	Deletes   []PlanItem
+	Identical []PlanItem
+	Armed     bool
+	Marker    string // sha256 of deployed.json, "" without one
+}
+
+// PlanItem is one file of a saved plan: its local content and the server
+// state it was checked against.
+type PlanItem struct {
+	Path   string     `json:"path"`
+	Remote string     `json:"remote"`
+	Local  string     `json:"local_sha256,omitempty"`
+	Server PlanServer `json:"server"`
+}
+
+// PlanServer is a server file as a plan saw it.
+type PlanServer struct {
+	Exists bool   `json:"exists"`
+	Size   int64  `json:"size,omitempty"`
+	Sum    string `json:"sha256,omitempty"`
+}
+
+// Snapshot records the prepared run for --plan.
+func (p *Prepared) Snapshot(armed bool) (SavedPlan, error) {
+	sp := SavedPlan{Armed: armed, Marker: MarkerSum(p.spec.PrevMarker)}
+	var err error
+	if sp.Uploads, err = p.planItems(p.uploads); err != nil {
+		return sp, err
+	}
+	if sp.Deletes, err = p.planItems(p.deletes); err != nil {
+		return sp, err
+	}
+	if sp.Identical, err = p.planItems(p.identical); err != nil {
+		return sp, err
+	}
+	for _, e := range p.leftovers {
+		rel, _ := remote.Rel(p.spec.RemoteRoot, e.Path)
+		sp.Deletes = append(sp.Deletes, PlanItem{Path: rel, Remote: e.Path, Server: PlanServer{Exists: true, Size: e.Size}})
+	}
+	return sp, nil
+}
+
+// MarkerSum is the sha256 of a deploy marker as stored, "" without one.
+func MarkerSum(raw []byte) string {
+	if raw == nil {
+		return ""
+	}
+	return hexSum(sha256.Sum256(raw))
+}
+
+func (p *Prepared) planItems(items []Item) ([]PlanItem, error) {
+	out := []PlanItem{}
+	for _, it := range items {
+		pi := PlanItem{Path: it.Rel, Remote: it.Remote}
+		if it.Op == Upload {
+			_, sum, err := hashFile(it.Local)
+			if err != nil {
+				return nil, err
+			}
+			pi.Local = hexSum(sum)
+		}
+		if st := p.State(it); st.Exists {
+			pi.Server = PlanServer{Exists: true, Size: st.Size, Sum: hexSum(st.Sum)}
+		}
+		out = append(out, pi)
+	}
+	return out, nil
+}
+
+// matchPlan compares the inspection with a saved plan and returns the
+// plan's selection. The local side must match exactly (exit 2), the server
+// must not have changed (exit 3).
+func (p *Prepared) matchPlan(sp *SavedPlan, armed bool) (ups, dels []Item, leftovers []string, err error) {
+	stale := func(f string, a ...any) error { return &PlanStaleError{ID: sp.ID, Reason: fmt.Sprintf(f, a...)} }
+	if p.leftovers != nil {
+		// hoist clean plans only server files, so any difference is a server change.
+		stale = func(f string, a ...any) error { return &PlanDriftError{ID: sp.ID, Reason: fmt.Sprintf(f, a...)} }
+	}
+	if armed != sp.Armed {
+		return nil, nil, nil, stale("deletes were armed differently")
+	}
+	cur, err := p.Snapshot(armed)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// Which files are candidates depends only on the local side; whether one
+	// is identical on the server is covered by the server states below.
+	all := append(append(append([]PlanItem{}, cur.Uploads...), cur.Deletes...), cur.Identical...)
+	want := append(append(append([]PlanItem{}, sp.Uploads...), sp.Deletes...), sp.Identical...)
+	if msg := diffPlanItems(want, all, func(i PlanItem) string { return i.Path + "\x00" + i.Remote }); msg != "" {
+		return nil, nil, nil, stale("the files differ (%s)", msg)
+	}
+	if msg := diffPlanItems(want, all, func(i PlanItem) string { return i.Path + "\x00" + i.Local }); msg != "" {
+		return nil, nil, nil, stale("local content changed (%s)", msg)
+	}
+	if cur.Marker != sp.Marker && p.leftovers == nil {
+		return nil, nil, nil, &PlanDriftError{ID: sp.ID, Reason: "the deploy marker changed"}
+	}
+	if msg := diffPlanItems(want, all, func(i PlanItem) string {
+		return i.Path + "\x00" + fmt.Sprint(i.Server.Exists, i.Server.Size, i.Server.Sum)
+	}); msg != "" {
+		return nil, nil, nil, &PlanDriftError{ID: sp.ID, Reason: msg}
+	}
+	pick := func(items []Item, saved []PlanItem) []Item {
+		ok := map[string]bool{}
+		for _, s := range saved {
+			ok[s.Remote] = true
+		}
+		var out []Item
+		for _, it := range items {
+			if ok[it.Remote] {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	ups = pick(p.uploads, sp.Uploads)
+	if sp.Armed {
+		dels = pick(p.deletes, sp.Deletes)
+	}
+	for _, i := range sp.Deletes {
+		if p.leftovers != nil {
+			leftovers = append(leftovers, i.Remote)
+		}
+	}
+	return ups, dels, leftovers, nil
+}
+
+// diffPlanItems compares two item lists by key and names the first differences.
+func diffPlanItems(want, got []PlanItem, key func(PlanItem) string) string {
+	a, b := map[string]string{}, map[string]string{}
+	for _, i := range want {
+		a[key(i)] = i.Path
+	}
+	for _, i := range got {
+		b[key(i)] = i.Path
+	}
+	var diff []string
+	for k, path := range a {
+		if _, ok := b[k]; !ok {
+			diff = append(diff, path)
+		}
+	}
+	for k, path := range b {
+		if _, ok := a[k]; !ok {
+			diff = append(diff, path)
+		}
+	}
+	if len(diff) == 0 {
+		return ""
+	}
+	sort.Strings(diff)
+	var uniq []string
+	for i, v := range diff {
+		if i == 0 || v != diff[i-1] {
+			uniq = append(uniq, v)
+		}
+	}
+	if len(uniq) > 3 {
+		return strings.Join(uniq[:3], ", ") + fmt.Sprintf(" and %d more", len(uniq)-3)
+	}
+	return strings.Join(uniq, ", ")
+}

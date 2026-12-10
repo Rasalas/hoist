@@ -62,7 +62,7 @@ func (l *live) del(rel string) Item {
 	return Item{Op: Delete, Kind: gitdiff.Deleted, Rel: rel, Remote: remote.Join(l.root, rel)}
 }
 
-func (l *live) job(c remote.Client, ups, dels []Item, base BaseFunc) *Job {
+func (l *live) job(c remote.Client, ups, dels []Item, base BaseFunc) *runJob {
 	l.t.Helper()
 	in, err := Inspect(context.Background(), c, l.root, append(append([]Item{}, ups...), dels...), base, l.backup, nil)
 	if err != nil {
@@ -72,7 +72,7 @@ func (l *live) job(c remote.Client, ups, dels []Item, base BaseFunc) *Job {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	return &Job{RemoteRoot: l.root, Uploads: ups, Deletes: dels, Temp: true, Inspection: in, BackupDir: l.backup,
+	return &runJob{RemoteRoot: l.root, Uploads: ups, Deletes: dels, Temp: true, Inspection: in, BackupDir: l.backup,
 		Manifest: &Manifest{ID: "it", Kind: KindDeploy, Target: "it", RemoteRoot: l.root, HadMarker: raw != nil, PreviousMarker: raw},
 		Marker:   (&meta.Marker{Schema: 1, Commit: sha1, Target: "it"}).Encode()}
 }
@@ -124,7 +124,7 @@ func TestLivePhase1FailureChangesNothing(t *testing.T) {
 			return nil
 		}}
 		ups, dels := l.items()
-		out := Execute(context.Background(), fc, l.job(fc, ups, dels, nil), nil)
+		out := execute(context.Background(), fc, l.job(fc, ups, dels, nil), nil)
 		if out.State != Unchanged || out.Stage != StageUpload {
 			t.Fatalf("outcome = %+v", out)
 		}
@@ -148,7 +148,7 @@ func TestLivePhase2FailureRestores(t *testing.T) {
 			return nil
 		}}
 		ups, dels := l.items()
-		out := Execute(context.Background(), fc, l.job(fc, ups, dels, nil), nil)
+		out := execute(context.Background(), fc, l.job(fc, ups, dels, nil), nil)
 		if out.State != Restored || out.Stage != StageSwap || len(out.RestoreErrs) != 0 {
 			t.Fatalf("outcome = %+v", out)
 		}
@@ -168,7 +168,7 @@ func TestLiveDeployVerifyRollback(t *testing.T) {
 		if d := job.Inspection.Drifted(append(append([]Item{}, ups...), dels...)); len(d) != 0 {
 			t.Fatalf("unexpected drift: %+v", d)
 		}
-		out := Execute(ctx, l.c, job, nil)
+		out := execute(ctx, l.c, job, nil)
 		if out.State != Complete {
 			t.Fatalf("deploy: %+v", out)
 		}
@@ -236,7 +236,7 @@ func TestLiveDeployVerifyRollback(t *testing.T) {
 		if d := in.Drifted(items); len(d) != 0 {
 			t.Fatalf("rollback drift: %+v", d)
 		}
-		out = Execute(ctx, l.c, &Job{RemoteRoot: l.root, Uploads: rp.Uploads, Deletes: rp.Deletes, Temp: true, Inspection: in,
+		out = execute(ctx, l.c, &runJob{RemoteRoot: l.root, Uploads: rp.Uploads, Deletes: rp.Deletes, Temp: true, Inspection: in,
 			BackupDir: rb, Manifest: &Manifest{ID: "rb", Kind: KindRollback}, Marker: rp.Marker, RemoveMarker: rp.RemoveMarker, RemoveDirs: rp.RemoveDirs}, nil)
 		if out.State != Complete {
 			t.Fatalf("rollback: %+v", out)

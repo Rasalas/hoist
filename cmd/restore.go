@@ -234,7 +234,7 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, pro
 		case deploy.VerifyMissing:
 			kind = gitdiff.Added
 		}
-		o.uploads = append(o.uploads, deploy.Item{Op: deploy.Upload, Kind: kind, Rel: ch.Rel, Local: locals[ch.Rel], Remote: ch.Remote, Size: ch.LocalSize})
+		o.spec.Uploads = append(o.spec.Uploads, deploy.Item{Op: deploy.Upload, Kind: kind, Rel: ch.Rel, Local: locals[ch.Rel], Remote: ch.Remote, Size: ch.LocalSize})
 	}
 	if restoreFlags.delete {
 		scope := r.paths
@@ -250,7 +250,7 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, pro
 		}
 		for _, e := range files {
 			if _, ok := r.m.File(e.Rel); !ok {
-				o.deletes = append(o.deletes, deploy.Item{Op: deploy.Delete, Kind: gitdiff.Deleted, Rel: e.Rel, Remote: e.Path})
+				o.spec.Deletes = append(o.spec.Deletes, deploy.Item{Op: deploy.Delete, Kind: gitdiff.Deleted, Rel: e.Rel, Remote: e.Path})
 			}
 		}
 	}
@@ -258,12 +258,13 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool, pro
 	if err != nil && raw == nil {
 		return err
 	}
-	r.current, o.prevMarker, o.snapshot = cur, raw, r.m.ID
+	r.current, o.spec.PrevMarker, o.spec.Snapshot = cur, raw, r.m.ID
 	if mk, err := meta.ParseMarker(r.m.Marker); err == nil {
-		o.commit = mk.Commit
+		o.spec.Commit = mk.Commit
 	}
+	o.spec.Marker = r.marker
 	r.o = o
-	if dry || len(o.uploads)+len(o.deletes) == 0 {
+	if dry || len(o.spec.Uploads)+len(o.spec.Deletes) == 0 {
 		return nil
 	}
 	return o.inspect(ctx, func(done, total int) {
@@ -275,34 +276,32 @@ func (r *restoreRun) hasMarker() bool {
 	return len(r.m.Marker) > 0 && string(r.m.Marker) != "null"
 }
 
-// setMarker decides what a run of ups does to the deploy marker: only a full
+// marker decides what a run does to the deploy marker: only a full
 // restore puts back the snapshot's marker (or removes the current one).
-func (r *restoreRun) setMarker(ups []deploy.Item) {
-	o := r.o
-	o.marker, o.removeMarker = nil, false
-	full := len(r.paths) == 0 && r.m.Full() && len(restoreFlags.excludes) == 0 && len(ups) == len(o.uploads)
-	if !full || sameJSON(o.prevMarker, r.m.Marker) {
-		return
+func (r *restoreRun) marker(in deploy.MarkerInput) ([]byte, bool) {
+	prev := r.o.spec.PrevMarker
+	full := len(r.paths) == 0 && r.m.Full() && len(restoreFlags.excludes) == 0 && len(in.Uploads) == len(in.Planned)
+	if !full || sameJSON(prev, r.m.Marker) {
+		return nil, false
 	}
-	if r.hasMarker() {
-		// The manifest re-indents the marker; write it in deployed.json's own layout.
-		var c, mk bytes.Buffer
-		if json.Compact(&c, r.m.Marker) != nil || json.Indent(&mk, c.Bytes(), "", "  ") != nil {
-			mk.Reset()
-			mk.Write(r.m.Marker)
-		}
-		mk.WriteByte('\n')
-		o.marker = func(int, string) []byte { return mk.Bytes() }
-	} else if o.prevMarker != nil {
-		o.removeMarker = true
+	if !r.hasMarker() {
+		return nil, prev != nil
 	}
+	// The manifest re-indents the marker; write it in deployed.json's own layout.
+	var c, mk bytes.Buffer
+	if json.Compact(&c, r.m.Marker) != nil || json.Indent(&mk, c.Bytes(), "", "  ") != nil {
+		mk.Reset()
+		mk.Write(r.m.Marker)
+	}
+	mk.WriteByte('\n')
+	return mk.Bytes(), false
 }
 
 func (r *restoreRun) markerNote() string {
 	if len(r.paths) > 0 || !r.m.Full() || len(restoreFlags.excludes) > 0 {
 		return "partial restore: the deploy marker stays as it is"
 	}
-	if sameJSON(r.o.prevMarker, r.m.Marker) {
+	if sameJSON(r.o.spec.PrevMarker, r.m.Marker) {
 		return ""
 	}
 	if r.hasMarker() {
@@ -354,14 +353,14 @@ func (r *restoreRun) run(saved *savedPlan) error {
 	}
 	o := r.o
 	defer o.discard()
-	rep.Uploads, rep.Deletes = filesJSON(o.uploads), filesJSON(o.deletes)
-	rep.MarkerChecked, rep.Marker, rep.Backup = true, r.current, o.backupID
-	for _, it := range o.identical {
+	rep.Uploads, rep.Deletes = filesJSON(o.uploads()), filesJSON(o.deletes())
+	rep.MarkerChecked, rep.Marker, rep.Backup = true, r.current, o.backupID()
+	for _, it := range o.identical() {
 		rep.Identical = append(rep.Identical, it.Rel)
 	}
-	f := &flow{scr: scr, o: o, rep: rep, verb: "Restore", prep: "on", armed: true, yes: restoreFlags.yes && !t.IsLive(),
-		plan: view.Plan{Title: "Restore", Meta: []string{"snapshot " + r.m.ID}}, before: func(ups, _ []deploy.Item) { r.setMarker(ups) }}
-	r.setMarker(o.uploads)
+	// Deletes exist only with --delete, which arms them (ADR 017).
+	f := &flow{scr: scr, o: o, rep: rep, verb: "Restore", prep: "on", armed: restoreFlags.delete, yes: restoreFlags.yes && !t.IsLive(),
+		plan: view.Plan{Title: "Restore", Meta: []string{"snapshot " + r.m.ID}}}
 	if n := r.markerNote(); n != "" {
 		f.plan.Notes = append(f.plan.Notes, view.Muted(n))
 	}
@@ -371,7 +370,7 @@ func (r *restoreRun) run(saved *savedPlan) error {
 	if saved != nil {
 		return saved.apply(ctx, f)
 	}
-	if len(o.uploads)+len(o.deletes) == 0 {
+	if len(o.uploads())+len(o.deletes()) == 0 {
 		f.plan.Empty = "Nothing to restore: the server already matches snapshot " + r.m.ID + "."
 		scr.print(view.PlanCard(term.T, f.card(), term.Width))
 		rep.Result = "nothing"
@@ -388,9 +387,9 @@ func (r *restoreRun) run(saved *savedPlan) error {
 		err := savePlanFor(f, "restore", nil)
 		return err
 	}
-	ups, dels, clean, err := f.confirm("restore")
+	a, err := f.confirm("restore")
 	if err != nil {
 		return rep.done(err)
 	}
-	return f.execute(ctx, ups, dels, clean)
+	return f.execute(ctx, a)
 }

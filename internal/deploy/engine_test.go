@@ -79,14 +79,14 @@ func baseOf(m map[string]string) BaseFunc {
 	}
 }
 
-func (f *fixture) job(c remote.Client, ups, dels []Item, base BaseFunc) *Job {
+func (f *fixture) job(c remote.Client, ups, dels []Item, base BaseFunc) *runJob {
 	f.t.Helper()
 	in, err := Inspect(context.Background(), c, "www", append(append([]Item{}, ups...), dels...), base, f.backup, nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	marker := (&meta.Marker{Schema: 1, Commit: sha1, Target: "t"}).Encode()
-	return &Job{RemoteRoot: "www", Uploads: ups, Deletes: dels, Temp: true, Inspection: in, BackupDir: f.backup,
+	return &runJob{RemoteRoot: "www", Uploads: ups, Deletes: dels, Temp: true, Inspection: in, BackupDir: f.backup,
 		Manifest: &Manifest{ID: "b1", Kind: KindDeploy, Target: "t", RemoteRoot: "www"}, Marker: marker}
 }
 
@@ -152,7 +152,7 @@ func TestExecuteSwapsDeletesAndWritesMarkerLast(t *testing.T) {
 	job := f.job(fc, []Item{f.up("a.php", gitdiff.Modified), f.up("sub/b.php", gitdiff.Added)}, []Item{del("old.php")}, baseOf(map[string]string{"a.php": "A1", "old.php": "O"}))
 	job.Leftovers = job.Inspection.Leftovers
 	var stages []Stage
-	out := Execute(context.Background(), fc, job, func(e Event) {
+	out := execute(context.Background(), fc, job, func(e Event) {
 		if e.Status != Running || e.Bytes == 0 {
 			if len(stages) == 0 || stages[len(stages)-1] != e.Stage {
 				stages = append(stages, e.Stage)
@@ -219,7 +219,7 @@ func TestPhase1FailureLeavesServerUntouched(t *testing.T) {
 		return nil
 	}}
 	job := f.job(fc, []Item{f.up("a.php", gitdiff.Modified), f.up("c.php", gitdiff.Added), f.up("n/b.php", gitdiff.Added)}, []Item{del("old.php")}, nil)
-	out := Execute(context.Background(), fc, job, nil)
+	out := execute(context.Background(), fc, job, nil)
 	if out.State != Unchanged || out.Stage != StageUpload || out.Live() {
 		t.Fatalf("outcome = %+v", out)
 	}
@@ -243,7 +243,7 @@ func TestCancelDuringPhase1ChangesNothing(t *testing.T) {
 	before := f.files()
 	ctx, cancel := context.WithCancel(context.Background())
 	job := f.job(f.srv, []Item{f.up("a.php", gitdiff.Modified), f.up("b.php", gitdiff.Added)}, nil, nil)
-	out := Execute(ctx, f.srv, job, func(e Event) {
+	out := execute(ctx, f.srv, job, func(e Event) {
 		if e.Stage == StageUpload && e.Status == Staged {
 			cancel()
 		}
@@ -265,7 +265,7 @@ func TestPhase2FailureRestoresSwappedFiles(t *testing.T) {
 		return nil
 	}
 	job := f.job(fc, []Item{f.up("a.php", gitdiff.Modified), f.up("b.php", gitdiff.Modified), f.up("c.php", gitdiff.Added), f.up("d/e.php", gitdiff.Added)}, []Item{del("old.php")}, nil)
-	out := Execute(context.Background(), fc, job, nil)
+	out := execute(context.Background(), fc, job, nil)
 	if out.State != Restored || out.Stage != StageSwap || len(out.RestoreErrs) != 0 || out.Live() {
 		t.Fatalf("outcome = %+v", out)
 	}
@@ -295,7 +295,7 @@ func TestDeleteFailureRestoresEverything(t *testing.T) {
 		return nil
 	}}
 	job := f.job(fc, []Item{f.up("a.php", gitdiff.Modified)}, []Item{del("x.php"), del("y.php")}, nil)
-	out := Execute(context.Background(), fc, job, nil)
+	out := execute(context.Background(), fc, job, nil)
 	if out.State != Restored || out.Stage != StageDelete {
 		t.Fatalf("outcome = %+v", out)
 	}
@@ -322,7 +322,7 @@ func TestFailedRestoreIsInconsistent(t *testing.T) {
 		return nil
 	}
 	job := f.job(fc, []Item{f.up("a.php", gitdiff.Modified), f.up("b.php", gitdiff.Modified)}, nil, nil)
-	out := Execute(context.Background(), fc, job, nil)
+	out := execute(context.Background(), fc, job, nil)
 	if out.State != Inconsistent || len(out.RestoreErrs) != 1 || !out.Live() {
 		t.Fatalf("outcome = %+v", out)
 	}
@@ -338,7 +338,7 @@ func TestMarkerFailureKeepsFilesLive(t *testing.T) {
 		return nil
 	}}
 	job := f.job(fc, []Item{f.up("a.php", gitdiff.Modified)}, nil, nil)
-	out := Execute(context.Background(), fc, job, nil)
+	out := execute(context.Background(), fc, job, nil)
 	if out.State != MarkerFailed || !out.Live() {
 		t.Fatalf("outcome = %+v", out)
 	}
@@ -360,7 +360,7 @@ func TestWithoutTempFilesFailureStillRestores(t *testing.T) {
 	}}
 	job := f.job(fc, []Item{f.up("a.php", gitdiff.Modified), f.up("b.php", gitdiff.Modified)}, nil, nil)
 	job.Temp = false
-	out := Execute(context.Background(), fc, job, nil)
+	out := execute(context.Background(), fc, job, nil)
 	if out.State != Restored || !reflect.DeepEqual(f.files(), before) {
 		t.Errorf("outcome %v, server %v", out.State, f.files())
 	}
@@ -419,7 +419,7 @@ func TestRollbackRestoresOriginalState(t *testing.T) {
 	job := f.job(f.srv, []Item{f.up("a.php", gitdiff.Modified), f.up("n/b.php", gitdiff.Added)}, []Item{del("old.php"), del("never-there.php")}, nil)
 	_, raw, _ := meta.Store{C: f.srv, Root: "www"}.ReadMarker(context.Background())
 	job.Manifest.HadMarker, job.Manifest.PreviousMarker = raw != nil, raw
-	if out := Execute(context.Background(), f.srv, job, nil); out.State != Complete {
+	if out := execute(context.Background(), f.srv, job, nil); out.State != Complete {
 		t.Fatalf("deploy: %+v", out)
 	}
 
@@ -440,7 +440,7 @@ func TestRollbackRestoresOriginalState(t *testing.T) {
 	if d := in.Drifted(append(rp.Uploads, rp.Deletes...)); len(d) != 0 {
 		t.Fatalf("unexpected drift: %+v", d)
 	}
-	out := Execute(context.Background(), f.srv, &Job{RemoteRoot: "www", Uploads: rp.Uploads, Deletes: rp.Deletes, Temp: true, Inspection: in,
+	out := execute(context.Background(), f.srv, &runJob{RemoteRoot: "www", Uploads: rp.Uploads, Deletes: rp.Deletes, Temp: true, Inspection: in,
 		BackupDir: rb, Manifest: &Manifest{ID: "rb", Kind: KindRollback}, Marker: rp.Marker, RemoveDirs: rp.RemoveDirs}, nil)
 	if out.State != Complete {
 		t.Fatalf("rollback: %+v", out)
@@ -458,7 +458,7 @@ func TestRollbackRestoresOriginalState(t *testing.T) {
 	job2 := f.job(f.srv, []Item{f.up("a.php", gitdiff.Modified)}, nil, nil)
 	job2.BackupDir = t.TempDir()
 	job2.Inspection, _ = Inspect(context.Background(), f.srv, "www", job2.Uploads, nil, job2.BackupDir, nil)
-	Execute(context.Background(), f.srv, job2, nil)
+	execute(context.Background(), f.srv, job2, nil)
 	_ = f.srv.Upload(context.Background(), strings.NewReader("hotfix"), "www/a.php")
 	rp, _ = PlanRollback(job2.Manifest, job2.BackupDir)
 	in, _ = Inspect(context.Background(), f.srv, "www", rp.Uploads, func(it Item) (Expect, error) { return rp.Expect[it.Remote], nil }, t.TempDir(), nil)
@@ -510,7 +510,7 @@ func TestMkdirIsRecordedAndRolledBackWhileEmpty(t *testing.T) {
 		t.Fatalf("new dirs = %v, %v", in, err)
 	}
 	m := &Manifest{ID: "m1", Kind: KindMkdir, Target: "t", RemoteRoot: "www"}
-	out := Execute(context.Background(), f.srv, &Job{RemoteRoot: "www", Inspection: in, BackupDir: f.backup, Manifest: m,
+	out := execute(context.Background(), f.srv, &runJob{RemoteRoot: "www", Inspection: in, BackupDir: f.backup, Manifest: m,
 		Mkdirs: []string{"www/new/deep"}}, nil)
 	if out.State != Complete || !f.srv.Dirs["www/new/deep"] {
 		t.Fatalf("mkdir: %+v", out)
@@ -520,7 +520,7 @@ func TestMkdirIsRecordedAndRolledBackWhileEmpty(t *testing.T) {
 		t.Fatalf("rollback plan = %+v, %v", rp, err)
 	}
 	_ = f.srv.Upload(context.Background(), strings.NewReader("x"), "www/new/keep.txt")
-	out = Execute(context.Background(), f.srv, &Job{RemoteRoot: "www", Inspection: &Inspection{}, BackupDir: t.TempDir(),
+	out = execute(context.Background(), f.srv, &runJob{RemoteRoot: "www", Inspection: &Inspection{}, BackupDir: t.TempDir(),
 		Manifest: &Manifest{ID: "rb", Kind: KindRollback}, RemoveDirs: rp.RemoveDirs}, nil)
 	if out.State != Complete || f.srv.Dirs["www/new/deep"] || !f.srv.Dirs["www/new"] {
 		t.Errorf("rollback should remove only the empty folder: %+v %v", out, f.srv.Dirs)

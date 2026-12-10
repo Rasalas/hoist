@@ -142,12 +142,7 @@ func runMark(cmd *cobra.Command, args []string) error {
 	}
 
 	o := newOp(s, c, deploy.KindMark)
-	o.commit, o.prevMarker = commit, raw
-	if err := o.inspect(ctx, nil); err != nil {
-		return rep.fail(failure(err))
-	}
-	defer o.discard()
-	rep.Backup = o.backupID
+	o.spec.Commit, o.spec.PrevMarker = commit, raw
 	mark := "verified"
 	if !matched {
 		mark = "forced"
@@ -156,15 +151,21 @@ func runMark(cmd *cobra.Command, args []string) error {
 	if head, err := pl.repo.ResolveExact("HEAD", "HEAD"); err == nil && head.Head == commit {
 		branch = pl.repo.Branch()
 	}
-	o.marker = func(_ int, backupID string) []byte {
+	newMarker := func(backupID string) []byte {
 		m := &meta.Marker{Schema: meta.MarkerSchema, Commit: commit, Branch: branch, DeployedAt: time.Now().UTC().Truncate(time.Second),
 			User: localUser(), HoistVersion: Version, Target: t.Name, Backup: backupID, Mark: mark}
 		return m.Encode()
 	}
+	o.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) { return newMarker(in.BackupID), false }
+	if err := o.inspect(ctx, nil); err != nil {
+		return rep.fail(failure(err))
+	}
+	defer o.discard()
+	rep.Backup = o.backupID()
 	f := &flow{scr: scr, o: o, rep: rep, verb: "Mark", force: markFlags.force, yes: markFlags.yes && !t.IsLive(),
 		extra: 1, done: "deploy marker written",
 		plan: view.Plan{Title: "Mark", Meta: []string{pl.repo.Describe(commit)},
-			Notes: []view.Part{view.Muted(markerChange(current, o.marker(0, "")))}},
+			Notes: []view.Part{view.Muted(markerChange(current, newMarker("")))}},
 		ask: func(int, int, int64) string {
 			return "Record " + gitdiff.Short(commit) + " as deployed on " + t.Name + "?"
 		}}
@@ -174,10 +175,11 @@ func runMark(cmd *cobra.Command, args []string) error {
 	case markFlags.plan:
 		return savePlanFor(f, "mark", nil)
 	}
-	if _, _, _, err := f.confirm("mark"); err != nil {
+	a, err := f.confirm("mark")
+	if err != nil {
 		return rep.done(err)
 	}
-	return f.execute(ctx, nil, nil, false)
+	return f.execute(ctx, a)
 }
 
 // markVerify compares every file of commit with the server, like hoist verify.

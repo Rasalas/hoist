@@ -167,16 +167,16 @@ func pushOp(ctx context.Context, pl *planned, c remote.Client, progress func(don
 		return nil, failure(err)
 	}
 	o := newOp(pl.sess, c, deploy.KindDeploy)
-	o.uploads = append(append([]deploy.Item{}, pl.plan.Uploads...), pl.includes...)
-	o.deletes = pl.plan.Deletes
-	o.prevMarker = pl.markerRaw
+	o.spec.Uploads = append(append([]deploy.Item{}, pl.plan.Uploads...), pl.includes...)
+	o.spec.Deletes = pl.plan.Deletes
+	o.spec.PrevMarker = pl.markerRaw
 	if pl.rng != nil || pl.mode == modeAll {
-		o.commit = pl.head()
+		o.spec.Commit = pl.head()
 	}
-	o.baseCommit = pl.baseCommit()
-	o.baseLabel = "base " + gitdiff.Short(o.baseCommit)
+	o.spec.BaseCommit = pl.baseCommit()
+	o.baseLabel = "base " + gitdiff.Short(o.spec.BaseCommit)
 	var blobs *gitdiff.Blobs
-	if pl.repo != nil && o.baseCommit != "" {
+	if pl.repo != nil && o.spec.BaseCommit != "" {
 		b, err := pl.repo.OpenBlobs()
 		if err != nil {
 			return nil, failure(err)
@@ -184,13 +184,13 @@ func pushOp(ctx context.Context, pl *planned, c remote.Client, progress func(don
 		blobs = b
 		defer blobs.Close()
 	}
-	o.base, o.baseNote = pl.baseFunc(blobs)
-	o.marker = func(uploads int, backupID string) []byte {
-		if !pl.complete(uploads) {
-			return nil
+	o.spec.Base, o.baseNote = pl.baseFunc(blobs)
+	o.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) {
+		if !pl.complete(fromGit(in.Uploads) + fromGit(in.Identical)) {
+			return nil, false
 		}
-		m, _ := pl.newMarker(backupID)
-		return m
+		m, _ := pl.newMarker(in.BackupID)
+		return m, false
 	}
 	if pl.empty() {
 		return o, nil
@@ -199,7 +199,7 @@ func pushOp(ctx context.Context, pl *planned, c remote.Client, progress func(don
 		return nil, failure(err)
 	}
 	pl.includes = nil
-	for _, it := range o.uploads {
+	for _, it := range o.uploads() {
 		if it.Include {
 			pl.includes = append(pl.includes, it)
 		}
@@ -230,7 +230,7 @@ func pushRun(pl *planned, saved *savedPlan) error {
 	o, err := pushOp(ctx, pl, client, scr.checkProgress)
 	scr.stop()
 	scr.print(scr.targetCard(pl.sess, append(connStatus(client, conn), markerPart(pl.marker, pl.markerRead)...)))
-	if saved != nil && pl.markerRead && markerSum(pl.markerRaw) != saved.Marker {
+	if saved != nil && pl.markerRead && deploy.MarkerSum(pl.markerRaw) != saved.Marker {
 		// A new marker moves the base, so check it before the plan is compared.
 		return saved.drifted(&flow{scr: scr, rep: rep}, "the deploy marker changed")
 	}
@@ -251,8 +251,8 @@ func pushRun(pl *planned, saved *savedPlan) error {
 		return rep.done(nil)
 	}
 	defer o.discard()
-	rep.Backup = o.backupID
-	for _, it := range o.identical {
+	rep.Backup = o.backupID()
+	for _, it := range o.identical() {
 		rep.Identical = append(rep.Identical, it.Rel)
 	}
 	if o.baseNote != "" {
@@ -261,7 +261,7 @@ func pushRun(pl *planned, saved *savedPlan) error {
 	if saved != nil {
 		return saved.apply(ctx, f)
 	}
-	if len(o.uploads)+len(o.deletes) == 0 {
+	if len(o.uploads())+len(o.deletes()) == 0 {
 		f.plan.Empty = "Nothing to hoist: the server already has every planned file. The deploy marker was not changed."
 		f.scr.print(view.PlanCard(term.T, f.card(), term.Width))
 		rep.Result = "nothing"
@@ -270,16 +270,16 @@ func pushRun(pl *planned, saved *savedPlan) error {
 	if pushFlags.plan {
 		return savePlanFor(f, "push", pl)
 	}
-	ups, dels, clean, err := f.confirm("push")
+	a, err := f.confirm("push")
 	if err != nil {
 		return rep.done(err)
 	}
-	if len(ups)+len(dels) == 0 {
+	if ups, dels := a.Selection(); len(ups)+len(dels) == 0 {
 		scr.print(term.T.Styles.Muted.Render("Nothing selected; nothing changed. Pass --delete to delete the files listed above."))
 		rep.Result = "nothing"
 		return rep.done(nil)
 	}
-	return f.execute(ctx, ups, dels, clean)
+	return f.execute(ctx, a)
 }
 
 // rangeMeta is the plan card's context: the commit range or mode.
@@ -305,13 +305,13 @@ func rangeMeta(pl *planned) []string {
 func planNotes(pl *planned, o *op) []view.Part {
 	th := term.T
 	var notes []view.Part
-	if o != nil {
-		if n := len(o.identical); n > 0 {
+	if o != nil && o.prep != nil {
+		if n := len(o.identical()); n > 0 {
 			notes = append(notes, view.Muted(fmt.Sprintf("%d %s already identical on the server and not listed", n, plural(n, "file is", "files are"))))
 		}
-		if o.baseNote != "" {
-			notes = append(notes, view.Warn(th, o.baseNote))
-		}
+	}
+	if o != nil && o.baseNote != "" {
+		notes = append(notes, view.Warn(th, o.baseNote))
 	}
 	if n := len(pl.dirty); n > 0 {
 		notes = append(notes, view.Muted(fmt.Sprintf("%d uncommitted %s not in this plan (--uncommitted includes them)", n, plural(n, "file"))))
@@ -391,7 +391,7 @@ func offlineCard(pl *planned, armed bool, notes []view.Part) string {
 }
 
 func relBackup(o *op) string {
-	return strings.TrimPrefix(o.backupDir, o.sess.project.Root+string(os.PathSeparator))
+	return strings.TrimPrefix(o.backupDir(), o.sess.project.Root+string(os.PathSeparator))
 }
 
 // runReport collects the --json result of push and rollback.

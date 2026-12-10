@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,8 +34,6 @@ type flow struct {
 	extra    int                               // changes that are not files (folders, the marker)
 	done     string                            // what a run of only such changes did, for the result card
 	ask      func(n, d int, size int64) string // overrides the question
-	// before runs right before Execute with the final selection.
-	before func(ups, dels []deploy.Item)
 }
 
 // maxCountSize keeps line counting away from large files.
@@ -42,11 +41,10 @@ const maxCountSize = 4 << 20
 
 // state is what Inspect found for an item (nothing before an inspection).
 func (o *op) state(it deploy.Item) deploy.State {
-	if o.insp == nil {
+	if o.prep == nil {
 		return deploy.State{}
 	}
-	st, _ := o.insp.State(it.Remote)
-	return st
+	return o.prep.State(it)
 }
 
 // serverCopy reads the backed-up server version of an item (nil when absent).
@@ -55,7 +53,7 @@ func (o *op) serverCopy(it deploy.Item) ([]byte, bool) {
 	if !st.Exists || st.Saved == "" {
 		return nil, false
 	}
-	b, err := os.ReadFile(filepath.Join(o.backupDir, filepath.FromSlash(st.Saved)))
+	b, err := os.ReadFile(filepath.Join(o.backupDir(), filepath.FromSlash(st.Saved)))
 	return b, err == nil
 }
 
@@ -121,10 +119,10 @@ func (o *op) itemDiff(it deploy.Item) string {
 // prepare computes the rows of the plan.
 func (f *flow) prepare() {
 	f.files, f.deletes = nil, nil
-	for _, it := range f.o.uploads {
+	for _, it := range f.o.uploads() {
 		f.files = append(f.files, f.o.viewFile(it))
 	}
-	for _, it := range f.o.deletes {
+	for _, it := range f.o.deletes() {
 		v := f.o.viewFile(it)
 		v.Off = !f.armed
 		f.deletes = append(f.deletes, v)
@@ -161,12 +159,12 @@ func (f *flow) question(n, d int, size int64) string {
 
 // selection applies a confirmed choice to the op's items.
 func (f *flow) selection(files, deletes []bool) (ups, dels []deploy.Item) {
-	for i, it := range f.o.uploads {
+	for i, it := range f.o.uploads() {
 		if files == nil || files[i] {
 			ups = append(ups, it)
 		}
 	}
-	for i, it := range f.o.deletes {
+	for i, it := range f.o.deletes() {
 		if (deletes == nil && f.armed) || (deletes != nil && deletes[i]) {
 			dels = append(dels, it)
 		}
@@ -174,81 +172,126 @@ func (f *flow) selection(files, deletes []bool) (ups, dels []deploy.Item) {
 	return ups, dels
 }
 
-// confirm shows the plan and asks. It returns the items to run.
-func (f *flow) confirm(command string) (ups, dels []deploy.Item, clean bool, err error) {
+// request is what the flow asks the gate for, before anyone confirmed it.
+func (f *flow) request(ups, dels []deploy.Item, clean bool) deploy.Request {
+	return deploy.Request{Uploads: ups, Deletes: dels, Armed: f.armed, Force: f.force, Clean: clean}
+}
+
+// confirm shows the plan and asks. It returns the approval to run.
+func (f *flow) confirm(command string) (deploy.Approval, error) {
 	t := f.o.sess.target
 	f.prepare()
 	f.scr.print(view.PlanCard(term.T, f.card(), term.Width))
-	clean = f.clean
-	leftovers := 0
-	if f.o.insp != nil {
-		leftovers = len(f.o.insp.Leftovers)
-		f.rep.Leftovers = append(f.rep.Leftovers, f.o.insp.Leftovers...)
-	}
-	interactive := ui.interactive && !f.yes && jsonW == nil
-	if !interactive {
-		ups, dels = f.selection(nil, nil)
-		if err := f.checkDrift(ups, dels); err != nil {
-			return nil, nil, false, err
-		}
-		if leftovers > 0 && !clean {
-			f.scr.notice(fmt.Sprintf("%d temp %s from an interrupted run", leftovers, plural(leftovers, "file")),
-				view.Muted("left in place; pass --clean or run hoist clean to remove them"))
-		}
-	}
-	switch {
-	case f.yes:
-		return ups, dels, clean, nil
-	case interactive:
+	leftovers := len(f.o.prep.Leftovers())
+	f.rep.Leftovers = append(f.rep.Leftovers, f.o.prep.Leftovers()...)
+	if ui.interactive && !f.yes && jsonW == nil {
 		res, err := tui.RunReview(tui.ReviewInput{Theme: term.T, Verb: f.verb, Target: t.Name, Env: envLabel(t), Plan: f.card(),
-			Armed: f.armed, Force: f.force, Leftovers: leftovers, Clean: clean, Ask: f.question, Extra: f.extra,
+			Armed: f.armed, Force: f.force, Leftovers: leftovers, Clean: f.clean, Ask: f.question, Extra: f.extra,
 			Diff: func(del bool, i int) string {
 				if del {
-					return f.o.itemDiff(f.o.deletes[i])
+					return f.o.itemDiff(f.o.deletes()[i])
 				}
-				return f.o.itemDiff(f.o.uploads[i])
+				return f.o.itemDiff(f.o.uploads()[i])
 			}}, term.Width, term.Height())
 		fmt.Fprintln(term.W)
 		if err != nil {
-			return nil, nil, false, err
+			return deploy.Approval{}, err
 		}
-		ups, dels = f.selection(res.Files, res.Deletes)
-		return ups, dels, res.Clean, nil
+		ups, dels := f.selection(res.Files, res.Deletes)
+		req := f.request(ups, dels, res.Clean)
+		req.Armed, req.Confirm = true, deploy.ConfirmInteractive // the list shows deletes selected only once armed
+		a, err := deploy.Authorize(f.o.prep, req)
+		return a, f.gateErr(err)
+	}
+	ups, dels := f.selection(nil, nil)
+	req := f.request(ups, dels, f.clean)
+	if _, err := f.check(req); err != nil {
+		return deploy.Approval{}, err
+	}
+	if leftovers > 0 && !f.clean {
+		f.scr.notice(fmt.Sprintf("%d temp %s from an interrupted run", leftovers, plural(leftovers, "file")),
+			view.Muted("left in place; pass --clean or run hoist clean to remove them"))
+	}
+	switch {
+	case f.yes:
+		req.Confirm = deploy.ConfirmYes
 	case ui.stdinTTY && jsonW == nil:
-		n, d := len(ups), len(dels)
-		ok, err := promptYesNo(f.question(n, d, 0), false)
+		ok, err := promptYesNo(f.question(len(ups), len(dels), 0), false)
 		if err != nil {
-			return nil, nil, false, err
+			return deploy.Approval{}, err
 		}
 		if !ok {
-			return nil, nil, false, tui.ErrCancelled
+			return deploy.Approval{}, tui.ErrCancelled
 		}
-		return ups, dels, clean, nil
+		req.Confirm = deploy.ConfirmInteractive
 	}
-	return nil, nil, false, refuseUnconfirmed(command, t.IsLive(), f.yes)
+	a, err := deploy.Authorize(f.o.prep, req)
+	if errors.Is(err, deploy.ErrUnconfirmed) || errors.Is(err, deploy.ErrYesOnLive) {
+		return deploy.Approval{}, refuseUnconfirmed(command, t.IsLive(), f.yes)
+	}
+	return a, f.gateErr(err)
+}
+
+// check runs the gate's checks without a confirmation and reports drift.
+func (f *flow) check(req deploy.Request) (deploy.Checked, error) {
+	ch, err := f.o.prep.Check(req)
+	if err != nil {
+		return ch, f.gateErr(err)
+	}
+	f.forced(ch.Forced)
+	return ch, nil
+}
+
+// authorize asks the gate and reports what it refuses.
+func (f *flow) authorize(req deploy.Request) (deploy.Approval, error) {
+	a, err := deploy.Authorize(f.o.prep, req)
+	if err != nil {
+		return a, f.gateErr(err)
+	}
+	f.forced(a.Forced())
+	return a, nil
+}
+
+// gateErr prints what the gate refused and maps it to an exit code.
+func (f *flow) gateErr(err error) error {
+	var de *deploy.DriftError
+	if errors.As(err, &de) {
+		return f.reportDrift(de.States)
+	}
+	return err
 }
 
 // confirmable refuses before connecting when nobody can confirm the run.
 func confirmable(command string, live, yes, plan bool) error {
-	if plan || (yes && !live) || ui.interactive || ui.stdinTTY {
+	if plan || ui.interactive || ui.stdinTTY {
+		return nil
+	}
+	kind := deploy.ConfirmNone
+	if yes {
+		kind = deploy.ConfirmYes
+	}
+	if deploy.CanConfirm(live, kind) == nil {
 		return nil
 	}
 	return refuseUnconfirmed(command, live, yes)
 }
 
-// checkDrift stops a run whose selection changed on the server (unless --force).
-func (f *flow) checkDrift(ups, dels []deploy.Item) error {
-	drift := f.o.drift(ups, dels)
+// forced notes drift that --force overrides.
+func (f *flow) forced(drift []deploy.State) {
+	if len(drift) == 0 {
+		return
+	}
 	for _, st := range drift {
 		f.rep.Drift = append(f.rep.Drift, jsonDrift{st.Item.Rel, st.Drift})
 	}
-	if len(drift) == 0 {
-		return nil
-	}
-	if f.force {
-		f.scr.notice(fmt.Sprintf("--force: replacing %d %s changed on the server", len(drift), plural(len(drift), "file")),
-			view.Muted("the server copies are in "+relBackup(f.o)))
-		return nil
+	f.scr.notice(fmt.Sprintf("--force: replacing %d %s changed on the server", len(drift), plural(len(drift), "file")),
+		view.Muted("the server copies are in "+relBackup(f.o)))
+}
+
+// reportDrift explains files that changed on the server; nothing runs (exit 3).
+func (f *flow) reportDrift(drift []deploy.State) error {
+	for _, st := range drift {
+		f.rep.Drift = append(f.rep.Drift, jsonDrift{st.Item.Rel, st.Drift})
 	}
 	f.rep.Result = "drift"
 	var parts []view.Part
@@ -285,10 +328,11 @@ func refuseUnconfirmed(command string, live, yes bool) error {
 	return silentExit(exitUsage)
 }
 
-// execute runs the selection with live progress and prints the result card.
-func (f *flow) execute(ctx context.Context, ups, dels []deploy.Item, clean bool) error {
+// execute runs an approved selection with live progress and prints the result card.
+func (f *flow) execute(ctx context.Context, a deploy.Approval) error {
 	o, scr := f.o, f.scr
 	t := o.sess.target
+	ups, dels := a.Selection()
 	items := append(append([]deploy.Item{}, ups...), dels...)
 	var on func(deploy.Event)
 	var live *tui.Live
@@ -302,14 +346,11 @@ func (f *flow) execute(ctx context.Context, ups, dels []deploy.Item, clean bool)
 	default:
 		on = plainEvents(len(items), t.TempFile())
 	}
-	if f.before != nil {
-		f.before(ups, dels)
-	}
-	out, written := o.execute(ctx, ups, dels, clean, on)
+	out := o.execute(ctx, a, on)
+	written := out.Marker
 	if live != nil {
 		live.Stop()
 	}
-	o.finish(&out)
 	f.rep.outcome(out, written)
 	if !scr.quiet {
 		if !scr.anim {
@@ -380,22 +421,22 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome, written []byte) {
 	for _, w := range out.Warnings {
 		parts = append(parts, view.Warn(th, w))
 	}
-	backup := view.Muted(fmt.Sprintf("backup %s %s undo with hoist rollback %s", o.backupID, th.Glyphs.Sep, o.backupID))
+	backup := view.Muted(fmt.Sprintf("backup %s %s undo with hoist rollback %s", o.backupID(), th.Glyphs.Sep, o.backupID()))
 	switch out.State {
 	case deploy.Complete:
 		switch {
 		case f.done != "" && len(out.Results) == 0: // the title already says it
-		case written != nil && o.kind == deploy.KindRollback:
+		case written != nil && o.spec.Kind == deploy.KindRollback:
 			parts = append(parts, view.OK(th, "deploy marker restored"))
 		case written != nil:
 			parts = append(parts, view.OK(th, "deploy marker updated"))
-		case o.kind == deploy.KindDeploy:
+		case o.spec.Kind == deploy.KindDeploy:
 			parts = append(parts, view.Muted("deploy marker not updated (partial deploy)"))
 		case o.marked:
 			parts = append(parts, view.OK(th, "deploy marker restored"))
 		}
 		// Removed folders are not recorded, so a folder-only rollback has nothing to undo.
-		if len(out.Results) > 0 || o.marked || len(o.mkdirs) > 0 {
+		if len(out.Results) > 0 || o.marked || len(o.spec.Mkdirs) > 0 {
 			parts = append(parts, backup)
 		}
 		scr.message(true, "Done "+th.Glyphs.Sep+" "+what, parts...)
@@ -413,7 +454,7 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome, written []byte) {
 		for _, e := range out.RestoreErrs {
 			parts = append(parts, view.Bad(th, "restore "+e.Error()))
 		}
-		parts = append(parts, view.Text(fmt.Sprintf("the originals are in %s; fix the cause and run hoist rollback %s", relBackup(o), o.backupID)))
+		parts = append(parts, view.Text(fmt.Sprintf("the originals are in %s; fix the cause and run hoist rollback %s", relBackup(o), o.backupID())))
 		scr.message(false, "Server in a mixed state: "+errText(out.Err), parts...)
 	case deploy.MarkerFailed:
 		parts = append(parts, view.Muted("the next --since remote uses the previous marker"), backup)

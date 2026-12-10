@@ -202,17 +202,16 @@ func rollbackOp(ctx context.Context, s *session, c remote.Client, m *deploy.Mani
 		}
 	}
 	o := newOp(s, c, deploy.KindRollback)
-	o.uploads, o.deletes = rp.Uploads, rp.Deletes
-	o.base = func(it deploy.Item) (deploy.Expect, error) { return rp.Expect[it.Remote], nil }
+	o.spec.Uploads, o.spec.Deletes = rp.Uploads, rp.Deletes
+	o.spec.Base = func(it deploy.Item) (deploy.Expect, error) { return rp.Expect[it.Remote], nil }
 	o.baseLabel = "as pushed"
-	o.rollsBack, o.prevMarker = m.ID, raw
+	o.spec.RollsBack, o.spec.PrevMarker = m.ID, raw
 	if pm, err := meta.ParseMarker(rp.Marker); err == nil {
-		o.commit = pm.Commit
+		o.spec.Commit = pm.Commit
 	}
-	o.removeMarker, o.removeDirs = rp.RemoveMarker, rp.RemoveDirs
-	if rp.Marker != nil {
-		marker := rp.Marker
-		o.marker = func(int, string) []byte { return marker }
+	o.spec.RemoveDirs = rp.RemoveDirs
+	if rp.Marker != nil || rp.RemoveMarker {
+		o.spec.Marker = func(deploy.MarkerInput) ([]byte, bool) { return rp.Marker, rp.RemoveMarker }
 	}
 	if err := o.inspect(ctx, progress); err != nil {
 		return nil, current, failure(err)
@@ -275,18 +274,18 @@ func rollbackRun(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, saved *
 		return rep.done(err)
 	}
 	defer o.discard()
-	rep.Backup = o.backupID
-	for _, it := range o.identical {
+	rep.Backup = o.backupID()
+	for _, it := range o.identical() {
 		rep.Identical = append(rep.Identical, it.Rel)
 	}
 	f := &flow{scr: scr, o: o, rep: rep, verb: "Roll back", prep: "on", armed: true, force: rollbackFlags.force,
 		yes: rollbackFlags.yes && !t.IsLive(), showDiff: rollbackFlags.showDiff,
 		plan: view.Plan{Title: "Rollback", Meta: []string{"undo " + m.ID}}}
-	if n := len(o.identical); n > 0 {
+	if n := len(o.identical()); n > 0 {
 		f.plan.Notes = append(f.plan.Notes, view.Muted(fmt.Sprintf("%d %s already restored on the server", n, plural(n, "file is", "files are"))))
 	}
-	dirs := removableDirs(ctx, client, o.removeDirs)
-	for _, d := range o.removeDirs {
+	dirs := removableDirs(ctx, client, o.spec.RemoveDirs)
+	for _, d := range o.spec.RemoveDirs {
 		if dirs[d] {
 			f.plan.Notes = append(f.plan.Notes, view.Muted("removes the folder "+d+" (created by "+m.ID+")"))
 		} else if m.Kind == deploy.KindMkdir {
@@ -295,7 +294,7 @@ func rollbackRun(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, saved *
 	}
 	if saved != nil {
 		err := saved.apply(ctx, f)
-		if o.kept && o.executed {
+		if o.prep.Kept() {
 			markRolledBack(o, m)
 		}
 		return err
@@ -309,28 +308,30 @@ func rollbackRun(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, saved *
 		if rollbackFlags.plan {
 			return savePlanFor(f, "rollback", nil)
 		}
-		if _, _, _, err := f.confirm("rollback"); err != nil {
+		a, err := f.confirm("rollback")
+		if err != nil {
 			return rep.done(err)
 		}
-		return f.execute(ctx, nil, nil, false)
+		return f.execute(ctx, a)
 	}
-	if len(o.uploads)+len(o.deletes) == 0 && m.Kind == deploy.KindMark {
+	if len(o.uploads())+len(o.deletes()) == 0 && m.Kind == deploy.KindMark {
 		f.extra, f.done = 1, "deploy marker restored"
 		f.plan.Notes = append(f.plan.Notes, view.Muted(markerChange(current, rp.Marker)))
 		f.ask = func(int, int, int64) string { return "Restore the previous deploy marker on " + t.Name + "?" }
 		if rollbackFlags.plan {
 			return savePlanFor(f, "rollback", nil)
 		}
-		if _, _, _, err := f.confirm("rollback"); err != nil {
+		a, err := f.confirm("rollback")
+		if err != nil {
 			return rep.done(err)
 		}
-		err := f.execute(ctx, nil, nil, false)
-		if o.kept && o.executed {
+		err = f.execute(ctx, a)
+		if o.prep.Kept() {
 			markRolledBack(o, m)
 		}
 		return err
 	}
-	if len(o.uploads)+len(o.deletes) == 0 {
+	if len(o.uploads())+len(o.deletes()) == 0 {
 		f.plan.Empty = "Nothing to roll back: the server already matches the state before " + m.ID + "."
 		scr.print(view.PlanCard(term.T, f.card(), term.Width))
 		rep.Result = "nothing"
@@ -339,12 +340,12 @@ func rollbackRun(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, saved *
 	if rollbackFlags.plan {
 		return savePlanFor(f, "rollback", nil)
 	}
-	ups, dels, clean, err := f.confirm("rollback")
+	a, err := f.confirm("rollback")
 	if err != nil {
 		return rep.done(err)
 	}
-	err = f.execute(ctx, ups, dels, clean)
-	if o.kept && o.executed {
+	err = f.execute(ctx, a)
+	if o.prep.Kept() {
 		markRolledBack(o, m)
 	}
 	return err
@@ -352,12 +353,12 @@ func rollbackRun(s *session, m *deploy.Manifest, rp deploy.RollbackPlan, saved *
 
 // markRolledBack records a completed rollback on the original backup.
 func markRolledBack(o *op, m *deploy.Manifest) {
-	cur, err := o.backups.Load(o.backupID)
+	cur, err := o.spec.Backups.Load(o.backupID())
 	if err != nil || cur.State != deploy.StateDeployed {
 		return
 	}
-	m.RolledBackBy = o.backupID
-	if err := o.backups.Save(m); err != nil {
+	m.RolledBackBy = o.backupID()
+	if err := o.spec.Backups.Save(m); err != nil {
 		term.Warn("could not mark " + m.ID + " as rolled back: " + err.Error())
 	}
 }

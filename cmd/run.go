@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
@@ -14,75 +13,76 @@ import (
 	"github.com/rasalas/hoist/internal/remote"
 )
 
-// op is a push or rollback against a connected server: the candidate items,
-// the remote state they were checked against and the backup folder.
+// op is one run against a connected server: the spec handed to the gate
+// and, once inspected, the prepared run (ADR 024).
 type op struct {
 	sess      *session
 	client    remote.Client
-	kind      string // deploy.KindDeploy or deploy.KindRollback
-	uploads   []deploy.Item
-	deletes   []deploy.Item
-	base      deploy.BaseFunc
+	spec      deploy.Spec
+	prep      *deploy.Prepared
 	baseLabel string // e.g. "base a1b2c3d" for diff headers
 	baseNote  string // why drift is not checked, if it is not
-
-	insp      *deploy.Inspection
-	identical []deploy.Item // uploads the server already has
-	backups   deploy.Backups
-	backupID  string
-	backupDir string
-	executed  bool
-	marked    bool // the run wrote or removed the deploy marker
-	kept      bool
-
-	// manifest fields
-	commit, baseCommit, rollsBack, snapshot string
-	prevMarker                              []byte
-	// marker returns what to write after a run of n uploads (nil: leave it).
-	marker       func(uploads int, backupID string) []byte
-	removeMarker bool
-	removeDirs   []string
-	mkdirs       []string       // folders to create (remote picker)
-	extraDrift   []deploy.State // drift that is not tied to a file, e.g. a newer marker
+	marked    bool   // the run wrote or removed the deploy marker
 }
 
 func newOp(s *session, c remote.Client, kind string) *op {
-	return &op{sess: s, client: c, kind: kind, backups: deploy.Backups{Dir: filepath.Join(s.project.Root, config.BackupsDir)}}
+	t := s.target
+	return &op{sess: s, client: c, spec: deploy.Spec{Kind: kind, Target: t.Name, Live: t.IsLive(), RemoteRoot: t.RemoteRoot, Temp: t.TempFile(),
+		Backups: deploy.Backups{Dir: filepath.Join(s.project.Root, config.BackupsDir)}}}
 }
 
-// inspect downloads the remote files the items touch into a new backup
+// inspect backs up the remote files the candidates touch into a new backup
 // folder and drops uploads the server already has.
 func (o *op) inspect(ctx context.Context, progress func(done, total int)) error {
-	id, dir, err := o.backups.Create(time.Now(), o.sess.target.Name)
+	prep, err := deploy.Prepare(ctx, o.client, o.spec, progress)
 	if err != nil {
-		return fmt.Errorf("create backup folder: %w", err)
-	}
-	o.backupID, o.backupDir = id, dir
-	items := append(append([]deploy.Item{}, o.uploads...), o.deletes...)
-	in, err := deploy.Inspect(ctx, o.client, o.sess.target.RemoteRoot, items, o.base, dir, progress)
-	if err != nil {
-		o.discard()
 		return err
 	}
-	o.insp = in
-	var ups []deploy.Item
-	for _, it := range o.uploads {
-		if st, _ := in.State(it.Remote); st.Same {
-			o.identical = append(o.identical, it)
-			if st.Saved != "" {
-				_ = os.Remove(filepath.Join(dir, filepath.FromSlash(st.Saved))) // unchanged, not worth keeping
-			}
-			continue
-		}
-		ups = append(ups, it)
-	}
-	o.uploads = ups
+	o.prep = prep
 	return nil
 }
 
-// drift lists the states that block the given selection.
-func (o *op) drift(ups, dels []deploy.Item) []deploy.State {
-	return append(o.insp.Drifted(append(append([]deploy.Item{}, ups...), dels...)), o.extraDrift...)
+// uploads are the prepared uploads, or the candidates before an inspection (dry runs).
+func (o *op) uploads() []deploy.Item {
+	if o.prep == nil {
+		return o.spec.Uploads
+	}
+	return o.prep.Uploads()
+}
+
+func (o *op) deletes() []deploy.Item {
+	if o.prep == nil {
+		return o.spec.Deletes
+	}
+	return o.prep.Deletes()
+}
+
+func (o *op) identical() []deploy.Item {
+	if o.prep == nil {
+		return nil
+	}
+	return o.prep.Identical()
+}
+
+func (o *op) backupID() string {
+	if o.prep == nil {
+		return ""
+	}
+	return o.prep.BackupID()
+}
+
+func (o *op) backupDir() string {
+	if o.prep == nil {
+		return ""
+	}
+	return o.prep.BackupDir()
+}
+
+// discard drops the backup unless a run changed the server.
+func (o *op) discard() {
+	if o.prep != nil {
+		o.prep.Discard()
+	}
 }
 
 // diff shows how the server copy differs from what hoist expected there.
@@ -90,7 +90,7 @@ func (o *op) diff(st deploy.State) string {
 	if !st.Exists {
 		return ""
 	}
-	server, err := os.ReadFile(filepath.Join(o.backupDir, filepath.FromSlash(st.Saved)))
+	server, err := os.ReadFile(filepath.Join(o.backupDir(), filepath.FromSlash(st.Saved)))
 	if err != nil {
 		return err.Error()
 	}
@@ -114,23 +114,11 @@ func (o *op) diff(st deploy.State) string {
 	return d
 }
 
-// execute runs the selection. Leftovers are removed first when clean is set.
-func (o *op) execute(ctx context.Context, ups, dels []deploy.Item, clean bool, on func(deploy.Event)) (deploy.Outcome, []byte) {
-	o.executed = true
-	t := o.sess.target
-	m := &deploy.Manifest{ID: o.backupID, Kind: o.kind, Target: t.Name, RemoteRoot: t.RemoteRoot, CreatedAt: time.Now().UTC().Truncate(time.Second),
-		Commit: o.commit, Base: o.baseCommit, RollsBack: o.rollsBack, Snapshot: o.snapshot, HadMarker: o.prevMarker != nil, PreviousMarker: o.prevMarker}
-	job := &deploy.Job{RemoteRoot: t.RemoteRoot, Uploads: ups, Deletes: dels, Temp: t.TempFile(), Inspection: o.insp,
-		BackupDir: o.backupDir, Manifest: m, RemoveMarker: o.removeMarker, RemoveDirs: o.removeDirs, Mkdirs: o.mkdirs}
-	if o.marker != nil {
-		job.Marker = o.marker(fromGit(ups)+fromGit(o.identical), o.backupID)
-	}
-	if clean {
-		job.Leftovers = o.insp.Leftovers
-	}
-	out := deploy.Execute(ctx, o.client, job, on)
-	o.marked = out.State == deploy.Complete && (job.Marker != nil || job.RemoveMarker)
-	return out, job.Marker
+// execute runs an approved selection.
+func (o *op) execute(ctx context.Context, a deploy.Approval, on func(deploy.Event)) deploy.Outcome {
+	out := deploy.Execute(ctx, a, on)
+	o.marked = out.MarkerChanged
+	return out
 }
 
 // fromGit counts items that are not include-pattern files; only those decide
@@ -143,21 +131,6 @@ func fromGit(items []deploy.Item) int {
 		}
 	}
 	return n
-}
-
-// finish removes the backup unless a run changed the server.
-func (o *op) finish(out *deploy.Outcome) {
-	if out == nil || out.State == deploy.Unchanged {
-		o.discard()
-		return
-	}
-	o.kept = true
-}
-
-func (o *op) discard() {
-	if o.backupDir != "" && !o.kept {
-		_ = os.RemoveAll(o.backupDir)
-	}
 }
 
 // exitCode maps an outcome to the documented exit codes.
@@ -185,38 +158,27 @@ func failedCount(out deploy.Outcome) int {
 	return n
 }
 
-// mkdirOp prepares creating a folder: a backup folder whose manifest records
-// the new levels, so hoist rollback removes them while they are empty.
-func mkdirOp(ctx context.Context, s *session, c remote.Client, dir string) (*op, error) {
-	o := newOp(s, c, deploy.KindMkdir)
-	in, err := deploy.InspectDirs(ctx, c, []string{dir})
-	if err != nil {
-		return nil, err
-	}
-	if len(in.NewDirs) == 0 {
-		return nil, fmt.Errorf("%s already exists", dir)
-	}
-	id, bdir, err := o.backups.Create(time.Now(), s.target.Name)
-	if err != nil {
-		return nil, fmt.Errorf("create backup folder: %w", err)
-	}
-	o.backupID, o.backupDir, o.insp, o.mkdirs = id, bdir, in, []string{dir}
-	if _, raw, err := (meta.Store{C: c, Root: s.target.RemoteRoot}).ReadMarker(ctx); err == nil || raw != nil {
-		o.prevMarker = raw
-	}
-	return o, nil
-}
-
-// createFolder creates dir on the server through the deploy engine.
+// createFolder creates dir on the server through the gate; the person
+// confirmed it in the picker.
 func createFolder(ctx context.Context, s *session, c remote.Client, dir string) (string, error) {
-	o, err := mkdirOp(ctx, s, c, dir)
+	o := newOp(s, c, deploy.KindMkdir)
+	o.spec.Mkdirs = []string{dir}
+	if _, raw, err := (meta.Store{C: c, Root: s.target.RemoteRoot}).ReadMarker(ctx); err == nil || raw != nil {
+		o.spec.PrevMarker = raw
+	}
+	prep, err := deploy.PrepareDirs(ctx, c, o.spec)
 	if err != nil {
 		return "", err
 	}
-	out, _ := o.execute(ctx, nil, nil, false, nil)
-	o.finish(&out)
+	o.prep = prep
+	defer o.discard()
+	a, err := deploy.Authorize(prep, deploy.Request{Confirm: deploy.ConfirmInteractive})
+	if err != nil {
+		return "", err
+	}
+	out := o.execute(ctx, a, nil)
 	if out.State != deploy.Complete {
 		return "", fmt.Errorf("create %s: %v", dir, out.Err)
 	}
-	return o.backupID, nil
+	return o.backupID(), nil
 }

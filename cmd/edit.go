@@ -262,10 +262,10 @@ func (e *editSession) prepareOp(ctx context.Context) (*op, error) {
 		return nil, err
 	}
 	o := newOp(e.sess, e.client, deploy.KindEdit)
-	o.uploads = []deploy.Item{e.item(len(content))}
-	o.base = func(deploy.Item) (deploy.Expect, error) { return deploy.ExpectContent(e.orig), nil }
+	o.spec.Uploads = []deploy.Item{e.item(len(content))}
+	o.spec.Base = func(deploy.Item) (deploy.Expect, error) { return deploy.ExpectContent(e.orig), nil }
 	o.baseLabel = "when you started editing"
-	o.prevMarker = raw
+	o.spec.PrevMarker = raw
 	if err := o.inspect(ctx, nil); err != nil {
 		return nil, err
 	}
@@ -399,19 +399,28 @@ func (e *editSession) review(ctx context.Context, scr *screen, preconfirmed bool
 		return "", failure(err)
 	}
 	defer o.discard()
-	if drift := o.drift(o.uploads, nil); len(drift) > 0 {
-		return "", e.driftExit(scr, o.diff(drift[0]))
-	}
-	if len(o.uploads) == 0 {
+	if len(o.uploads()) == 0 {
 		scr.print(term.T.Styles.Muted.Render("The server already has this content; nothing uploaded."))
 		return "server already up to date", nil
 	}
+	confirm := deploy.ConfirmInteractive // the review above asked
+	if preconfirmed {
+		confirm = deploy.ConfirmYes
+	}
+	a, err := deploy.Authorize(o.prep, deploy.Request{Uploads: o.uploads(), Confirm: confirm})
+	var de *deploy.DriftError
+	if errors.As(err, &de) {
+		return "", e.driftExit(scr, o.diff(de.States[0]))
+	}
+	if err != nil {
+		return "", usageErr(err)
+	}
 	f := &flow{scr: scr, o: o, rep: newRunReport("edit", nil), verb: "Upload", prep: "to"}
-	if err := f.execute(ctx, o.uploads, nil, false); err != nil {
+	if err := f.execute(ctx, a); err != nil {
 		return "", err
 	}
 	e.offerWorkingTree()
-	return fmt.Sprintf("Uploaded %s (backup %s)", e.rel, o.backupID), nil
+	return fmt.Sprintf("Uploaded %s (backup %s)", e.rel, o.backupID()), nil
 }
 
 // browseEdit runs hoist edit from hoist browse, with the TUI suspended.

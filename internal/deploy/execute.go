@@ -32,14 +32,15 @@ func (s Stage) String() string {
 	return [...]string{"clean", "upload", "swap", "delete", "marker", "restore"}[s]
 }
 
-// Job is a prepared run: the items, the remote state they were checked
-// against, and the backup folder that holds the originals.
-type Job struct {
+// runJob is an approved run: the items, the remote state they were checked
+// against, and the backup folder that holds the originals. Only Execute
+// builds one, from an Approval.
+type runJob struct {
 	RemoteRoot string
 	Uploads    []Item // Local is the content source
 	Deletes    []Item
-	Temp       bool // two-phase: temp names first, renames after all uploads succeeded
-	Inspection *Inspection
+	Temp       bool        // two-phase: temp names first, renames after all uploads succeeded
+	Inspection *Inspection // never nil
 	BackupDir  string
 	Manifest   *Manifest // the caller fills kind, target, commits and the previous marker
 	// Marker is written after everything else succeeded. With RemoveMarker
@@ -54,7 +55,7 @@ type Job struct {
 }
 
 // Items returns uploads followed by deletes, the order of Outcome.Results.
-func (j *Job) Items() []Item { return append(append([]Item{}, j.Uploads...), j.Deletes...) }
+func (j *runJob) Items() []Item { return append(append([]Item{}, j.Uploads...), j.Deletes...) }
 
 // OutcomeState says what a run left on the server.
 type OutcomeState string
@@ -77,6 +78,10 @@ type Outcome struct {
 	Cleaned     []string
 	Warnings    []string
 	Took        time.Duration
+	// Marker is what the run wrote as deployed.json (nil: none written);
+	// MarkerChanged is set when it wrote or removed the marker.
+	Marker        []byte
+	MarkerChanged bool
 }
 
 // Live reports whether the run changed live files.
@@ -88,7 +93,7 @@ type runner struct {
 	ctx     context.Context // checked between phase-1 uploads only
 	live    context.Context // for remote calls: a started step always finishes
 	c       remote.Client
-	job     *Job
+	job     *runJob
 	on      func(Event)
 	results []Result
 	nUp     int
@@ -110,12 +115,12 @@ func (r *runner) emit(stage Stage, i int, status Status, bytes int64, err error,
 	r.on(Event{Stage: stage, Index: i, Item: it, Status: status, Bytes: bytes, Err: err, Took: took})
 }
 
-// Execute runs a job in two phases. Phase 1 uploads every file to a temp name
+// execute runs a job in two phases. Phase 1 uploads every file to a temp name
 // next to its target; a failure or cancel there removes the temp files and
 // leaves the server as it was. Phase 2 renames all temp files into place,
 // applies the deletes and writes the marker; it ignores cancellation, and a
 // failure puts the originals back from the backup.
-func Execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Outcome {
+func execute(ctx context.Context, c remote.Client, job *runJob, on func(Event)) Outcome {
 	start := time.Now()
 	if on == nil {
 		on = func(Event) {}
@@ -291,9 +296,6 @@ func (r *runner) abortPhase1(from int) {
 }
 
 func (r *runner) removeNewDirs() {
-	if r.job.Inspection == nil {
-		return
-	}
 	dirs := r.job.Inspection.NewDirs
 	for i := len(dirs) - 1; i >= 0; i-- {
 		_ = r.c.RemoveDir(r.live, dirs[i])

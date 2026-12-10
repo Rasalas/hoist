@@ -55,9 +55,6 @@ func run(t *testing.T, dir string, args ...string) (stdout, stderr string, code 
 	t.Helper()
 	var out, errb bytes.Buffer
 	rt := *testRuntime(t)
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = real // as os.Getwd reports it (macOS: /var is /private/var)
-	}
 	rt.Stdout, rt.Stderr, rt.Dir = &out, &errb, dir
 	root := newRootCmd(&rt)
 	root.SetArgs(args)

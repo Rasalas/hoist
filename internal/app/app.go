@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/rasalas/hoist/internal/realpath"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -49,7 +50,7 @@ func (a *App) LoadProject() (*config.Project, error) {
 	if explicit != "" {
 		explicit = a.AbsPath(explicit)
 	}
-	p, err := config.Load(a.RT.Dir, explicit)
+	p, err := config.Load(a.dir(), explicit)
 	if errors.Is(err, config.ErrNotFound) {
 		return nil, Usagef("%v\n\nCreate one with `hoist init` (or `hoist init --from-vscode`), or pass --config", err)
 	}
@@ -91,16 +92,21 @@ func (a *App) LoadSession() (*Session, error) {
 // AbsPath resolves a local path argument against the working directory.
 func (a *App) AbsPath(p string) string {
 	p = expandHome(p)
-	if filepath.IsAbs(p) {
-		return filepath.Clean(p)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(a.dir(), p)
 	}
-	return filepath.Join(a.RT.Dir, p)
+	return realpath.Path(p)
 }
+
+// dir is the working directory with its links resolved, as git reports paths.
+func (a *App) dir() string { return realpath.Dir(a.RT.Dir) }
 
 // RelPath shows a path relative to the working directory when it lies below it.
 func (a *App) RelPath(p string) string {
-	if r, err := filepath.Rel(a.RT.Dir, p); err == nil && !strings.HasPrefix(r, "..") {
-		return r
+	for _, d := range []string{a.dir(), a.RT.Dir} {
+		if r, err := filepath.Rel(d, p); err == nil && !strings.HasPrefix(r, "..") {
+			return r
+		}
 	}
 	return p
 }

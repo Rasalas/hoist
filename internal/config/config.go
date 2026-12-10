@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/rasalas/hoist/internal/realpath"
 	"net/url"
 	"os"
 	"path"
@@ -578,6 +579,7 @@ func Load(dir, explicit string) (*Project, error) {
 		if err != nil {
 			return nil, err
 		}
+		abs = realpath.Path(abs)
 		root := filepath.Dir(abs)
 		if b := filepath.Base(root); b == ".vscode" || b == Dir {
 			root = filepath.Dir(root)
@@ -588,6 +590,7 @@ func Load(dir, explicit string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	dir = realpath.Dir(dir)
 	for {
 		for _, name := range []string{FileName, VSCodeFile} {
 			p := filepath.Join(dir, name)

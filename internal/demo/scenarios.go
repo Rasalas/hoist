@@ -98,10 +98,6 @@ func Setup(ctx context.Context, rt *app.Runtime, parent string, sc Scenario, fas
 	if err != nil {
 		return nil, err
 	}
-	// The shell's working directory must be the path git reports (macOS: /var is /private/var).
-	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = real
-	}
 	s = &Session{Dir: dir, state: state{Hoist: "1", Scenario: sc.Name, Fast: fast}}
 	defer func() {
 		if r := recover(); r != nil {

@@ -181,7 +181,7 @@ func TestParseVSCodeErrors(t *testing.T) {
 }
 
 func TestLoadPrefersHoistTOMLAndSearchesUpward(t *testing.T) {
-	root := t.TempDir()
+	root := realTemp(t)
 	must(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
 	must(t, os.MkdirAll(filepath.Join(root, ".vscode"), 0o755))
 	must(t, os.MkdirAll(filepath.Join(root, "a", "b"), 0o755))
@@ -268,7 +268,7 @@ func writeCfg(t *testing.T, root, name, content string) {
 }
 
 func TestLocalOverridesMergeOverConfig(t *testing.T) {
-	root := t.TempDir()
+	root := realTemp(t)
 	writeCfg(t, root, FileName, `default = "prod"
 [targets.prod]
 protocol = "sftp"
@@ -312,7 +312,7 @@ user = "me"
 }
 
 func TestLocalOverrideErrorsNameTheFile(t *testing.T) {
-	root := t.TempDir()
+	root := realTemp(t)
 	writeCfg(t, root, FileName, "[targets.a]\nprotocol=\"sftp\"\nhost=\"h\"\nuser=\"u\"\n")
 	writeCfg(t, root, LocalFileName, "[targets.a]\npasword=\"env:X\"\n")
 	if _, err := Load(root, ""); err == nil || !strings.Contains(err.Error(), "config.local.toml") || !strings.Contains(err.Error(), "pasword") {
@@ -326,7 +326,7 @@ func TestLocalOverrideErrorsNameTheFile(t *testing.T) {
 }
 
 func TestLocalWithoutConfigIsIgnoredWithWarning(t *testing.T) {
-	root := t.TempDir()
+	root := realTemp(t)
 	writeCfg(t, root, VSCodeFile, `{"host":"v.test","username":"u"}`)
 	writeCfg(t, root, LocalFileName, "[targets.a]\npassword=\"env:X\"\n")
 	p, err := Load(root, "")
@@ -514,6 +514,32 @@ func TestDeleteLimits(t *testing.T) {
 	for cfg, want := range map[string]string{"max_deletes = -1\n": "max_deletes must be", "max_deletes_percent = 101\n": "between 0 (off) and 100", "max_deletes_percent = -5\n": "between 0"} {
 		if _, err := ParseTOML([]byte(ftp + cfg)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v", cfg, err)
+		}
+	}
+}
+
+// realTemp is a temp folder as git reports it (macOS: /private/var).
+func realTemp(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// A project reached through a link has its real path as root, like git's.
+func TestLoadThroughALinkedFolder(t *testing.T) {
+	root := realTemp(t)
+	writeCfg(t, root, FileName, "[targets.x]\nprotocol=\"sftp\"\nhost=\"t.test\"\nuser=\"u\"\n")
+	link := filepath.Join(realTemp(t), "shop")
+	if err := os.Symlink(root, link); err != nil {
+		t.Skip(err)
+	}
+	for _, c := range [][2]string{{link, ""}, {t.TempDir(), filepath.Join(link, FileName)}} {
+		p, err := Load(c[0], c[1])
+		if err != nil || p.Root != root || p.Source != FileName {
+			t.Errorf("Load(%s, %q) = %+v, %v; want root %s", c[0], c[1], p, err, root)
 		}
 	}
 }

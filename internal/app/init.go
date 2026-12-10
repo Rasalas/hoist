@@ -29,7 +29,7 @@ type InitOptions struct {
 
 // Init creates .hoist/config.toml in the working directory (hoist init).
 func (a *App) Init(ctx context.Context, o InitOptions) error {
-	cwd := a.RT.Dir
+	cwd := a.dir()
 	dest := filepath.Join(cwd, config.FileName)
 	if _, err := os.Stat(dest); err == nil && !o.Force {
 		return Usagef("%s already exists (use --force to overwrite)", config.FileName)

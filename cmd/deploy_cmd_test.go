@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -340,4 +341,27 @@ func TestCleanOnLiveNeedsAPlan(t *testing.T) {
 	if got := mem.Paths(); len(got) != 1 || got[0] != "/www/index.php" {
 		t.Errorf("server after clean: %v", got)
 	}
+}
+
+// A project reached through a link (a linked project folder, macOS /var)
+// plans its files, never "outside local root".
+func TestPushThroughALinkedProjectFolder(t *testing.T) {
+	t.Parallel()
+	dir := project(t, "staging")
+	link := filepath.Join(t.TempDir(), "shop")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skip(err)
+	}
+	mem := fakeServer(t, atBase())
+	write(t, dir, "src/new.php", "new")
+	for _, args := range [][]string{{"push", "--yes", "--json"}, {"push", "--yes", "--json", "-u", "src"}} {
+		out, errOut, code := run(t, link, args...)
+		if code != 0 || strings.Contains(out, "outside local root") {
+			t.Fatalf("%v: code %d\n%s\n%s", args, code, out, errOut)
+		}
+	}
+	if got := mustGet(t, mem, "/www/index.php"); got != "v2" {
+		t.Errorf("index.php = %q", got)
+	}
+	mustGet(t, mem, "/www/src/new.php")
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/rasalas/hoist/internal/realpath"
 	"io"
 	"os"
 	"os/exec"
@@ -63,7 +64,7 @@ func Open(dir string) (*Repo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("not a git repository: %w", err)
 	}
-	return &Repo{Root: strings.TrimSpace(out)}, nil
+	return &Repo{Root: realpath.Dir(filepath.FromSlash(strings.TrimSpace(out)))}, nil
 }
 
 // ErrNoBase means no default base branch exists.

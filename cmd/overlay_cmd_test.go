@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -227,7 +226,6 @@ func TestSelectedOverlayDeleteRuns(t *testing.T) {
 	dir, mem := uncommittedPush(t)
 	git(t, dir, "checkout", "index.php")
 	rt := *testRuntime(t)
-	dir, _ = filepath.EvalSymlinks(dir) // as os.Getwd reports it
 	var out bytes.Buffer
 	rt.Stdout, rt.Stderr, rt.Dir = &out, &out, dir
 	o, ix := presenter.New(&rt, presenter.Options{})

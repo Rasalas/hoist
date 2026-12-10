@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/rasalas/hoist/internal/realpath"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/secret"
 	"github.com/rasalas/hoist/internal/task"
@@ -57,19 +58,20 @@ type Runtime struct {
 	Attached func(*exec.Cmd) error
 }
 
-// cacheDir is the folder of build checkouts and caches.
+// cacheDir is the folder of build checkouts and caches, its links resolved
+// like the project's paths.
 func (rt *Runtime) cacheDir() (string, error) {
 	if rt.CacheDir != "" {
-		return rt.CacheDir, nil
+		return realpath.Dir(rt.CacheDir), nil
 	}
 	if v := rt.Getenv("HOIST_CACHE_DIR"); v != "" {
-		return v, nil
+		return realpath.Dir(v), nil
 	}
 	d, err := os.UserCacheDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(d, "hoist"), nil
+	return realpath.Dir(filepath.Join(d, "hoist")), nil
 }
 
 // Getenv reads one variable of the runtime's environment.

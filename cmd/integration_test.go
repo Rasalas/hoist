@@ -356,6 +356,44 @@ func TestLiveIncludeDeletesRemoveEmptiedFolders(t *testing.T) {
 	})
 }
 
+// Uncommitted uploads are recorded and the next push cleans up after them (ADR 036).
+func TestLiveOverlay(t *testing.T) {
+	testservers.Each(t, func(t *testing.T, s testservers.Server) {
+		dir, root := liveProject(t, s)
+		h := "--trust-host-key"
+		if out, errOut, code := run(t, dir, "push", "--yes", h, "--all"); code != 0 {
+			t.Fatalf("--all: %d\n%s\n%s", code, out, errOut)
+		}
+		write(t, dir, "index.php", "wip")
+		write(t, dir, "probe.php", "probe")
+		if out, errOut, code := run(t, dir, "push", "--yes", h, "-u"); code != 0 {
+			t.Fatalf("-u: %d\n%s\n%s", code, out, errOut)
+		}
+		out, errOut, code := run(t, dir, "status", h)
+		if code != 0 || !strings.Contains(out, "+ 2 uncommitted files: index.php, probe.php") {
+			t.Fatalf("status: %d\n%s\n%s", code, out, errOut)
+		}
+		git(t, dir, "checkout", "index.php")
+		out, errOut, code = run(t, dir, "push", "--yes", h, "--json")
+		var doc struct {
+			Result  string `json:"result"`
+			Written struct {
+				Overlay []string `json:"overlay"`
+			} `json:"written_marker"`
+		}
+		if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 0 || doc.Result != "complete" || strings.Join(doc.Written.Overlay, ",") != "probe.php" {
+			t.Fatalf("push: %d %v\n%s\n%s", code, err, out, errOut)
+		}
+		srv := liveClient(t, s, root)
+		if got := srv.get(t, "index.php"); got != "v1" {
+			t.Errorf("index.php = %q, want the committed v1", got)
+		}
+		if got := srv.get(t, "probe.php"); got != "probe" {
+			t.Errorf("probe.php = %q", got)
+		}
+	})
+}
+
 func liveClient(t *testing.T, s testservers.Server, root string) *liveConn {
 	return &liveConn{Client: s.Dial(t, root), root: root}
 }

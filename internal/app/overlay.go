@@ -114,6 +114,20 @@ func (pl *planned) addOverlay() error {
 		items = append(kept.Uploads, kept.Deletes...)
 	}
 	pl.overlay = items
+	// The overlay rows cover these; the note on uncommitted files left out does not count them.
+	covered := map[string]bool{}
+	for _, it := range items {
+		if rel, err := filepath.Rel(pl.repo.Root, filepath.Join(m.LocalDir, filepath.FromSlash(it.Rel))); err == nil {
+			covered[filepath.ToSlash(rel)] = true
+		}
+	}
+	var dirty []string
+	for _, d := range pl.dirty {
+		if !covered[d] {
+			dirty = append(dirty, d)
+		}
+	}
+	pl.dirty = dirty
 	return nil
 }
 

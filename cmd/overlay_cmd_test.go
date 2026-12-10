@@ -74,7 +74,7 @@ func TestUncommittedUploadsAreListedAndCleanedUpByTheNextPush(t *testing.T) {
 	if got := mustGet(t, mem, "/www/test.php"); got != "probe" {
 		t.Errorf("--yes deleted test.php: %q", got)
 	}
-	if !strings.Contains(out, "offered again until a person reviews a push") {
+	if !strings.Contains(out, "offered again until a person reviews a push") || strings.Contains(out, "not in this plan") {
 		t.Errorf("push --yes should explain the kept file:\n%s", out)
 	}
 	// Without a person the untracked file stays listed.

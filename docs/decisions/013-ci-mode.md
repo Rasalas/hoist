@@ -1,6 +1,6 @@
 # 013. Non-interactive CI mode with JSON output
 
-**Status:** Accepted
+**Status:** Accepted. The LIVE confirmation (`--confirm-host`) is superseded by [019](019-confirmation-and-plan-apply.md).
 
 ## Context
 

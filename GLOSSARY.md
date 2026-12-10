@@ -9,7 +9,7 @@ One named deploy destination: protocol, server, login and remote root.
 _Avoid_: profile, server, site (sftp.json "profiles" become targets)
 
 **LIVE target**:
-A target that is not marked staging or dev; uploads to it need the host name confirmed.
+A target that is not marked staging or dev. Changes to it are confirmed in a terminal, or run from a saved plan with `--apply`; `--yes` never confirms them.
 _Avoid_: production, prod
 
 **Remote root**:
@@ -31,6 +31,18 @@ _Avoid_: from-commit, last deploy
 **Plan**:
 The uploads and delete candidates derived from a range or from explicit paths, after ignore rules.
 _Avoid_: changeset
+
+**Saved plan**:
+A plan stored by `--plan` under `.hoist/plans/` together with the local content and the server state it was checked against. It expires after 24 hours.
+_Avoid_: dry run (a dry run saves nothing and does not connect)
+
+**Plan id**:
+The 8-character hex name of a saved plan, e.g. `3f9c2a1b`. Owner-only and never committed, because it lets anyone run that plan.
+_Avoid_: token, ticket
+
+**Apply**:
+Running a saved plan with `--apply <plan id>`: exactly the plan, refused (exit 2 or 3) if the files, the server or the deploy marker differ from when it was saved.
+_Avoid_: execute, replay
 
 **Include pattern**:
 A target pattern that deploys files the ignore file excludes, such as built assets or `vendor/`; git has no history for them, so ranges leave them out unless the push compares them with the server (`--with-includes`).
@@ -92,6 +104,14 @@ _Avoid_: commit, activate
 **Leftover**:
 A temporary or `.bak` file an interrupted run left on the server.
 _Avoid_: junk, orphan
+
+**Mark**:
+Writing the deploy marker for a commit without uploading, after a verify found every file of that commit on the server (`hoist mark`). A forced mark skips the match and says so in the marker.
+_Avoid_: tag, adopt
+
+**Picker**:
+The inline navigator of remote folders and files used by `hoist init`, `hoist edit` without a path and `hoist browse`. Folders it creates are backed up and can be rolled back.
+_Avoid_: file dialog, browser (for the picker alone)
 
 **Verify**:
 Comparing the server with the files of a commit without changing anything.

@@ -8,8 +8,8 @@ hoist replaces the "open every changed file in VS Code and hit save so the SFTP 
 hoist push
  → base: the commit in the server's deploy marker
  → download and compare the 5 files it will replace, back them up locally
- → review: 5 files, 2 remote deletes (off), target LIVE sftp://deploy@ftp.example.com:22/var/www
- → type the host name to confirm
+ → print the target (LIVE sftp://deploy@ftp.example.com:22/var/www) and the plan: 5 files, 2 remote deletes (off)
+ → enter uploads, esc cancels
  → upload all 5 to temp names, then rename them into place, then write the marker
 ```
 
@@ -28,11 +28,13 @@ Optional tools: `security` (macOS Keychain, built in) and the Proton Pass CLI `p
 ```bash
 cd my-client-site
 hoist init --from-vscode      # write .hoist/config.toml from .vscode/sftp.json, move the password to the Keychain
+hoist init                    # or: ask for the server, connect, pick the remote folder
 hoist status                  # what changed since the deployed commit
 hoist push --dry-run          # what would happen, without connecting
 hoist push                    # check the server, review, confirm, upload
 hoist verify                  # does the server match HEAD?
 hoist rollback                # undo the last push
+hoist mark                    # server deployed some other way? record HEAD after checking every file
 ```
 
 Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
@@ -42,16 +44,17 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | Command | What it does |
 | --- | --- |
 | `hoist status [--since REF \| --since-date DATE] [-u] [--offline] [--porcelain] [--json] [paths...]` | List added (A), modified (M), deleted (D) and renamed (R) files after ignore rules. |
-| `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [--with-includes [--fast]] [-n] [--yes] [--confirm-host HOST] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
+| `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [--with-includes [--fast]] [-n] [--yes] [--plan \| --apply ID] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
 | `hoist verify [--since REF \| --since-date DATE] [--ref REF] [--extra] [--fast] [--json] [paths...]` | Compare the server with the files of HEAD. |
-| `hoist rollback [backup-id] [--list] [-n] [--yes] [--confirm-host HOST] [--force] [--json]` | Restore the server from a backup. |
+| `hoist rollback [backup-id] [--list] [-n] [--yes] [--plan \| --apply ID] [--force] [--json]` | Restore the server from a backup. |
+| `hoist mark [commit] [--yes] [--plan \| --apply ID] [--force] [--json]` | Write the deploy marker for a commit once every file of it matches the server. |
 | `hoist backup [paths...] [--exclude PATTERN]... [--full] [--jobs N] [--archive] [--to DIR] [--list] [--prune --keep N] [--json]` | Copy the server into a local snapshot. |
-| `hoist restore [snapshot-id] [paths...] [--delete] [--exclude PATTERN]... [--fast] [-n] [--yes] [--confirm-host HOST] [--from DIR] [--json]` | Put the server back to a snapshot. |
+| `hoist restore [snapshot-id] [paths...] [--delete] [--exclude PATTERN]... [--fast] [-n] [--yes] [--plan \| --apply ID] [--from DIR] [--json]` | Put the server back to a snapshot. |
 | `hoist clean [remote-dir] [-n] [--yes]` | Remove temp files that interrupted runs left on the server. |
 | `hoist ls [remote-path]` | List a remote directory (paths are relative to the remote root unless they start with `/`). |
-| `hoist edit <remote-path> [--max-size SIZE] [--yes] [--confirm-host HOST]` | Edit one server file in your editor; uploads it with a backup after a diff and confirmation. |
-| `hoist browse [remote-path]` | TUI: remote tree, text preview, download to a local path, `e` to edit a file. |
-| `hoist init [--from-vscode]` | Create `.hoist/config.toml` and add the private files to `.gitignore`. |
+| `hoist edit [remote-path] [--max-size SIZE] [--yes]` | Edit one server file in your editor; uploads it with a backup after a diff and confirmation. Without a path, pick the file on the server. |
+| `hoist browse [remote-path]` | Navigate the server: `g` downloads, `e` edits, `n` creates a folder. |
+| `hoist init [--from-vscode]` | Create `.hoist/config.toml` (asking for the server and letting you pick the remote folder) and add the private files to `.gitignore`. |
 
 Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that connect over SFTP also take `--trust-host-key`.
 
@@ -81,13 +84,17 @@ After a complete push hoist writes `.hoist/deployed.json` below the remote root,
 
 A push is complete when it deploys a whole range without path restrictions and nothing was deselected, or with `--all`. Pushes of explicit paths never move the marker, because the server would then claim a commit it only partly has.
 
-`status` and `push` read the marker and use its commit as the base; the banner shows it as `deployed:`. `status --offline` skips the connection. When the marker names a commit your clone does not have (a shallow CI checkout, an unpushed commit from a colleague), hoist stops and asks for a full fetch or `--since`.
+`status` and `push` read the marker and use its commit as the base; the target card shows it as `deployed <commit>`. `status --offline` skips the connection. When the marker names a commit your clone does not have (a shallow CI checkout, an unpushed commit from a colleague), hoist stops and asks for a full fetch or `--since`.
+
+### Marking a server that was deployed another way
+
+A server uploaded by hand or by another tool has no marker, so `--since remote` has nothing to start from. `hoist mark` (or `hoist mark <commit>`) compares every file of the commit with the server, like `hoist verify`, and writes the marker only when all of them match. A mismatch lists the differences and exits 3. `--force` writes the marker anyway after confirmation; the marker then says `"mark": "forced"` and `hoist status` shows it. The marker write is backed up, so `hoist rollback` puts the previous marker back.
 
 ### Checking the server before a push
 
 Before anything changes, hoist downloads every server file the push will overwrite or delete and compares it with the same file at the base commit. Added files that already exist on the server are compared too. Size only decides quickly that something differs; otherwise the content decides.
 
-- Files whose server copy differs (drift) stop the push with exit 3. The TUI marks them and blocks confirmation; `v` shows the diff, `space` deselects the file. Plain output lists them; `--show-diff` adds unified diffs.
+- Files whose server copy differs (drift) stop the push with exit 3. In a terminal the plan marks them and Upload stays disabled until you deselect them (↑ into the list, `space`); `enter` on a row shows its diff. Plain output lists them; `--show-diff` adds unified diffs.
 - `--force` uploads anyway.
 - Files that already have the new content are left out of the run.
 - With explicit paths and no usable marker, or for files deployed through `include`, there is no base to compare with. hoist says so and only takes the backup.
@@ -99,7 +106,7 @@ The downloaded originals go to `.hoist/backups/<UTC time>-<target>/` with a `man
 ```bash
 hoist rollback --list                 # all backups with state, commit and what undid what
 hoist rollback                        # newest completed push or edit of the target that was not rolled back
-hoist rollback 20261210T093000Z-production --confirm-host ssh.example.com
+hoist rollback 20261210T093000Z-production
 ```
 
 A rollback puts the originals back, removes the files the push created (and folders that end up empty) and restores the previous marker. It goes through the same check, review and confirmation as a push: if the server's marker belongs to a later deploy, or a file changed since the push, it stops with exit 3 unless `--force`. The rollback takes its own backup, so it can be undone with `hoist rollback <its id>`. Running `hoist rollback` again walks further back.
@@ -108,10 +115,10 @@ Backups are local. A rollback works on the machine that pushed, or in CI only if
 
 ### Editing a server file
 
-`hoist edit .htaccess` downloads one file, opens it in `$VISUAL`, `$EDITOR`, `code --wait` (when VS Code is on PATH) or `vi`, and once the editor closes shows a diff and asks before uploading. Paths are relative to the remote root unless they start with `/`. In `hoist browse`, `e` does the same for the file under the cursor.
+`hoist edit .htaccess` downloads one file, opens it in `$VISUAL`, `$EDITOR`, `code --wait` (when VS Code is on PATH) or `vi`, and once the editor closes shows a diff and asks before uploading. Paths are relative to the remote root unless they start with `/`. Without a path, hoist lets you pick the file on the server. In `hoist browse`, `e` does the same for the file under the cursor.
 
 - The copy lives in a private temp folder (`hoist-edit-*`, readable by you only) that hoist removes when it exits, also after ctrl+c or an editor error.
-- In the review, `e` (TUI) or `e` at the prompt (plain) reopens the editor with your edits.
+- In the review, **Edit again** (`e`) reopens the editor with your edits; plain mode asks `[u]pload, [e]dit again or [q]uit`.
 - Right before uploading, hoist downloads the file again. If someone changed it since you opened it, nothing is uploaded (exit 3): hoist shows their change and keeps your edited copy in the temp folder so you can merge it.
 - The upload is backed up like a push (kind `edit` in `hoist rollback --list`), so `hoist rollback` undoes it. The deploy marker does not move.
 - If git tracks the file, a later push of it would report drift. hoist says so and offers to write the new content into your working tree too.
@@ -134,7 +141,7 @@ hoist backup --list
 hoist backup --prune --keep 5                    # keep the newest 5 complete snapshots
 hoist restore --dry-run                          # what would change (connects)
 hoist restore                                    # newest complete snapshot
-hoist restore 20261210T093000Z-production wp-content/themes --confirm-host www.example.com
+hoist restore 20261210T093000Z-production wp-content/themes
 ```
 
 - **Incremental.** Files whose size and modification time match the previous snapshot are hard-linked from it, so each snapshot is complete but only changed files are downloaded. `--full` downloads everything. FTP servers that report times to the minute can hide a same-size change within that minute; `--full` rules that out.
@@ -166,10 +173,10 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
 
 ### Confirmation and safety
 
-- Every target is **LIVE** unless `env = "staging"` or `env = "dev"`. sftp.json targets are always LIVE.
-- In a terminal, `push` and `rollback` open a review screen: toggle files with `space`, arm remote deletes with `d`, confirm with `enter`. LIVE targets require typing the host name; staging/dev targets require moving focus from **Cancel** to **Upload**.
-- Without a terminal (CI, pipes, `--json`), LIVE needs `--confirm-host <host>`; `--yes` alone is refused. Staging/dev accept `--yes`.
-- Remote deletes need `--delete` (or `d` in the TUI). Deleting a file that is already gone counts as success.
+- Every target is **LIVE** unless `env = "staging"` or `env = "dev"`. sftp.json targets are always LIVE. The target card at the top of every command shows which one you are on, LIVE in red.
+- In a terminal, `push`, `rollback`, `restore`, `edit`, `mark` and `clean` print the plan and then ask with two buttons. **Upload** has the focus: `enter` or `y` runs it, `esc` or `n` cancels. Keys you typed before the question appeared are thrown away. `↑` opens the file list: `space` toggles a file or folder, `enter` shows its diff, `/` filters, `d` arms remote deletes, `esc` goes back.
+- Without a terminal (CI, pipes, `--json`), staging and dev accept `--yes`. LIVE needs a saved plan: `--plan` checks the server, prints the plan and saves it with an id; `--apply <id>` runs exactly that plan within 24 hours. It refuses with exit 2 if the plan is unknown or expired or your files changed, and with exit 3 if the server changed. `--yes` alone is refused on LIVE. `--confirm-host` no longer exists and exits 2.
+- Remote deletes need `--delete` (or `d` in the review). Deleting a file that is already gone counts as success.
 - `--dry-run` never opens a connection, so it shows the plan against the merge-base or `--since`, not the marker.
 - When the server rejects the password, hoist asks for it once more in an interactive session.
 - `ctrl+c` during phase 1 stops and cleans up; press it twice to quit immediately.
@@ -195,6 +202,7 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
   config.local.toml    gitignored, merged over config.toml
   backups/             gitignored
   snapshots/           gitignored (hoist backup)
+  plans/               gitignored (--plan), readable by you only
 ```
 
 `.hoist/config.local.toml` holds personal overrides, such as another password reference or your own staging folder. Tables merge key by key; arrays and values replace. `hoist init` adds the private paths to `.gitignore`.
@@ -250,7 +258,7 @@ hoist looks for a password in this order and asks at most once per run (twice if
 1. The `password` reference: `keychain:` via macOS `security`, `pass://` via `pass-cli item view <uri>`, `env:` from the environment. If it fails, hoist continues with the next step.
 2. A plaintext `password` from sftp.json, with a warning recommending `hoist init --from-vscode`.
 3. The Keychain item `hoist/<user>@<host>`.
-4. A prompt (a modal in the TUI). On macOS you can tick "Save to macOS Keychain"; hoist stores it only after the server accepted the login, under the reference from step 1 if that was a `keychain:` reference, otherwise under step 3's name.
+4. A prompt. On macOS hoist then asks whether to save it to the macOS Keychain; hoist stores it only after the server accepted the login, under the reference from step 1 if that was a `keychain:` reference, otherwise under step 3's name.
 
 hoist writes secrets nowhere except the Keychain. To store one by hand:
 
@@ -282,11 +290,11 @@ Target names: the slugged `name` (or `default`), `config-N` for unnamed array en
 
 ## Output modes
 
-- In a terminal: colors and the TUI.
+- In a terminal: colors; everything is printed into the normal scrollback and only the question or progress at the bottom is redrawn. Nothing switches to a full-screen view.
 - Piped, `TERM=dumb` or `--plain`: plain lines without escape codes, ASCII symbols; prompts fall back to the terminal (`/dev/tty`) when one exists.
 - `NO_COLOR` (even empty) removes colors but keeps bold/reverse. `HOIST_COLOR_SCHEME=light|dark` overrides detection. `HOIST_ASCII=1` forces ASCII symbols.
 - `hoist status --porcelain` prints `KIND<TAB>PATH` (renames: `R<TAB>OLD<TAB>NEW`).
-- `--json` on `status`, `push`, `verify`, `rollback`, `backup` and `restore` prints one JSON document on stdout and moves everything else to stderr. Prompts and the TUI are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; `files` entries for them carry `"include": true`) and `include_changes` (include files that differ by size, present when non-zero); verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. restore uses push's document with `command: "restore"` and `snapshot`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`. New fields may appear; existing ones keep their names and meaning within a schema version.
+- `--json` on `status`, `push`, `verify`, `rollback`, `backup` and `restore` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; `files` entries for them carry `"include": true`) and `include_changes` (include files that differ by size, present when non-zero); verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`. New fields may appear; existing ones keep their names and meaning within a schema version.
 
 ## CI
 
@@ -303,41 +311,97 @@ password = "env:HOIST_PASSWORD"
 include = ["/vendor/"]
 ```
 
-GitHub Actions:
+Unattended runs on a LIVE target take two steps: `--plan` saves exactly what will happen, `--apply <id>` runs it and refuses if anything changed in between (exit 2 for your side, exit 3 for the server). Put the approval between the two. The apply job must see the same commit and the same built files (include patterns are compared by content), so build in the plan job and pass the workspace on, or build deterministically.
+
+GitHub Actions, with the apply job waiting for a reviewer through a protected environment:
 
 ```yaml
-deploy:
-  runs-on: ubuntu-latest
-  steps:
-    - uses: actions/checkout@v4
-      with:
-        fetch-depth: 0              # the marker commit must be in the clone
-    - uses: actions/setup-go@v5
-      with: { go-version: stable }
-    - run: go install github.com/rasalas/hoist@latest
-    - run: composer install --no-dev --optimize-autoloader
-    - run: hoist push --since remote --delete --confirm-host ftp.example.com --json > hoist.json
-      env:
-        HOIST_PASSWORD: ${{ secrets.HOIST_PASSWORD }}
-    - uses: actions/upload-artifact@v4
-      if: always()
-      with:
-        name: hoist-backup
-        path: |
-          hoist.json
-          .hoist/backups/
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      plan_id: ${{ steps.plan.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0              # the marker commit must be in the clone
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - run: go install github.com/rasalas/hoist@latest
+      - run: composer install --no-dev --optimize-autoloader
+      - id: plan
+        run: |
+          hoist push --since remote --delete --plan --json > plan.json
+          echo "id=$(jq -r .plan.id plan.json)" >> "$GITHUB_OUTPUT"
+        env:
+          HOIST_PASSWORD: ${{ secrets.HOIST_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hoist-plan
+          include-hidden-files: true
+          path: |
+            plan.json
+            .hoist/plans/
+            vendor/
+
+  apply:
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: production           # required reviewers read plan.json first
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - run: go install github.com/rasalas/hoist@latest
+      - uses: actions/download-artifact@v4
+        with: { name: hoist-plan }
+      - run: hoist push --apply ${{ needs.plan.outputs.plan_id }} --json > hoist.json
+        env:
+          HOIST_PASSWORD: ${{ secrets.HOIST_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hoist-backup
+          include-hidden-files: true
+          path: |
+            hoist.json
+            .hoist/backups/
 ```
 
-GitLab CI:
+GitLab CI, with a manual apply job:
 
 ```yaml
-deploy:
+stages: [plan, deploy]
+
+plan:
+  stage: plan
   image: golang:1.27
   variables:
-    GIT_DEPTH: 0                    # full history for the marker commit
+    GIT_DEPTH: 0                      # full history for the marker commit
+  script:
+    - apt-get update -qq && apt-get install -qq -y jq
+    - go install github.com/rasalas/hoist@latest
+    - hoist push --since remote --delete --plan --json > plan.json
+    - echo "PLAN_ID=$(jq -r .plan.id plan.json)" > plan.env
+  artifacts:
+    paths: [plan.json, .hoist/plans/]
+    reports:
+      dotenv: plan.env
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+
+deploy:
+  stage: deploy
+  image: golang:1.27
+  needs: [plan]
+  when: manual                        # someone reads plan.json, then starts this job
+  variables:
+    GIT_DEPTH: 0
   script:
     - go install github.com/rasalas/hoist@latest
-    - hoist push --since remote --delete --confirm-host ftp.example.com --json > hoist.json
+    - hoist push --apply "$PLAN_ID" --json > hoist.json
   artifacts:
     when: always
     paths: [hoist.json, .hoist/backups/]
@@ -345,7 +409,19 @@ deploy:
     - if: $CI_COMMIT_BRANCH == "main"
 ```
 
-`HOIST_PASSWORD` is a masked CI variable. For the first deploy there is no marker yet, so `--since remote` stops with exit 2: run it once with `--since <ref>`, `--since-date` or `--all`. `hoist verify --fast` afterwards checks every file by size; for staging targets replace `--confirm-host` with `--yes`. SFTP in CI needs the host key, either in `known_hosts` or with `--trust-host-key` on the first run.
+`HOIST_PASSWORD` is a masked CI variable. A plan is valid for 24 hours. For the first deploy there is no marker yet, so `--since remote` stops with exit 2: run `hoist mark` once if the server already has a known commit, or deploy once with `--since <ref>`, `--since-date` or `--all`. Staging and dev targets can skip the plan and use `hoist push --since remote --yes`. SFTP in CI needs the host key, either in `known_hosts` or with `--trust-host-key` on the first run.
+
+## Using hoist from an AI agent
+
+An agent runs hoist without a terminal, so hoist never asks it anything: staging and dev need `--yes`, LIVE needs a plan that a person has seen. Give the agent this loop:
+
+1. `hoist status --json` and `hoist verify --json` are read-only and safe to run at any time.
+2. `hoist push --plan --json` (or `rollback`, `restore`, `mark`) checks the server and saves the plan. Show the person the files, deletes and drift from that document, and the plan id.
+3. Only after the person agrees: `hoist push --apply <id> --json`.
+4. Exit 2 from `--apply` means your side changed (files, HEAD, config) or the plan expired: make a new plan and ask again. Exit 3 means the server changed since the plan, or files differ from what hoist expected: stop and show the person `--show-diff` output. Never add `--force` on your own.
+5. Exit 4 means the server is in a mixed state: report the listed files and the backup id; `hoist rollback <id>` is the person's call.
+
+`hoist edit` needs an editor and a terminal and refuses to run without one. `--confirm-host` is gone; `--yes` does not confirm LIVE targets. Plan ids let anyone with the project folder run that plan for 24 hours, so do not paste them anywhere public.
 
 ## Examples
 
@@ -353,8 +429,9 @@ deploy:
 # Upload a single file, like saving it in VS Code
 hoist push wp-content/themes/acme/functions.php
 
-# Everything since the last release tag, including deletions, from CI
-hoist push --since v2.3.0 --delete --confirm-host ssh.example.com
+# Everything since the last release tag, including deletions, without a terminal
+hoist push --since v2.3.0 --delete --plan        # prints the plan and its id
+hoist push --apply 3f9c2a1b
 
 # Everything committed since the 1st of November
 hoist status --since-date 2026-11-01
@@ -375,9 +452,15 @@ hoist verify --extra
 # Fix the server's .htaccess with a backup and a diff
 hoist edit .htaccess
 
+# Edit a file you have to find first
+hoist edit
+
 # What is on the server?
 hoist ls wp-content/plugins
 hoist browse
+
+# The server already has v2.3.0 but no marker
+hoist mark v2.3.0
 ```
 
 ## Development

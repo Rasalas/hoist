@@ -1,6 +1,6 @@
 # 005. Targets are LIVE unless marked otherwise
 
-**Status:** Accepted
+**Status:** Superseded by [019](019-confirmation-and-plan-apply.md)
 
 ## Context
 

@@ -8,7 +8,7 @@ Charm has published v2 under `charm.land/*/v2` and marks `github.com/charmbracel
 
 ## Decision
 
-hoist uses bubbletea v1.3, lipgloss v1.1 and bubbles v0.21. All styling lives in `internal/ui/theme`, so a later migration touches that package and the two screen models in `internal/ui/tui`.
+hoist uses bubbletea v1.3, lipgloss v1.1 and bubbles v0.21. All styling lives in `internal/ui/theme`, so a later migration touches that package and the inline programs in `internal/ui/tui` (ADR 018).
 
 ## Consequences
 

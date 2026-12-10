@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -150,5 +151,87 @@ func TestReleasesOnSSH(t *testing.T) {
 	out, errOut, code := run(t, dir, "rollback", "--yes", "--trust-host-key")
 	if code != 0 || current() != third || get("current/index.php") != "v3" {
 		t.Fatalf("rollback: exit %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+// TestReleaseCommandsOnSSH runs the other commands against a release target.
+func TestReleaseCommandsOnSSH(t *testing.T) {
+	s := testservers.SSH
+	root := testservers.Root(t)
+	docroot := strings.Replace(root, "www/it-", "html-it-", 1)
+	dir := releaseProject(t, root, fmt.Sprintf("docroot = \"~/%s\"\n[tasks.hello]\nrun = \"echo hi-$HOIST_RELEASE_ID; pwd\"\n[tasks.bad]\nrun = \"echo nope; exit 3\"\n", docroot))
+	write(t, dir, ".env.example", "APP_KEY=\n")
+	c := s.Dial(t, "")
+	sc, _ := remote.AsShell(c)
+	ctx := context.Background()
+	get := func(p string) string {
+		t.Helper()
+		var b bytes.Buffer
+		if err := c.Download(ctx, p, &b, 0); err != nil {
+			t.Fatalf("download %s: %v", p, err)
+		}
+		return b.String()
+	}
+	if err := c.MkdirAll(ctx, docroot); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Upload(ctx, strings.NewReader("old site"), docroot+"/index.html"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = sc.Exec(context.Background(), "rm -rf -- "+remote.ShellQuote(docroot)+" "+remote.ShellQuote(docroot)+".hoist-old-*", remote.ExecOptions{}) })
+	must := func(want int, args ...string) string {
+		t.Helper()
+		out, errOut, code := run(t, dir, append([]string{"--plain"}, append(args, "--trust-host-key")...)...)
+		if code != want {
+			t.Fatalf("%v: exit %d, want %d\n%s\n%s", args, code, want, out, errOut)
+		}
+		return out + errOut
+	}
+
+	// edit --from creates the missing shared .env, then the first push works.
+	editEnv(t, `sed -i.bak 's/APP_KEY=/APP_KEY=it/' "$1"; rm -f "$1.bak"`)
+	must(0, "edit", ".env", "--from", ".env.example", "--yes")
+	rt := testRuntime(t)
+	rt.StdinTTY, rt.StdoutTTY = false, false
+	if got := get(root + "/shared/.env"); got != "APP_KEY=it\n" {
+		t.Fatalf("shared .env = %q", got)
+	}
+	must(0, "push", "--yes")
+	l, _ := sc.ReadLink(ctx, root+"/current")
+	id := strings.TrimPrefix(l, "releases/")
+
+	if out := must(0, "verify"); !strings.Contains(out, "release "+id) {
+		t.Errorf("verify:\n%s", out)
+	}
+	if out := must(0, "task", "run", "hello", "--yes"); !strings.Contains(out, "hi-"+id) || !strings.Contains(out, root+"/releases/"+id) {
+		t.Errorf("task run:\n%s", out)
+	}
+	if out := must(4, "task", "run", "bad", "--yes"); !strings.Contains(out, "nope") {
+		t.Errorf("failing task:\n%s", out)
+	}
+
+	// backup and restore of shared/.
+	out := must(0, "backup")
+	snap := regexp.MustCompile(`\d{8}T\d{6}Z-it\S*`).FindString(out)
+	if err := c.Upload(ctx, strings.NewReader("broken"), root+"/shared/.env"); err != nil {
+		t.Fatal(err)
+	}
+	must(0, "restore", snap, "--yes")
+	if got := get(root + "/shared/.env"); got != "APP_KEY=it\n" {
+		t.Errorf("restored .env = %q", got)
+	}
+
+	// docroot: the folder becomes a link to the live release, rollback puts it back.
+	out = must(0, "docroot", "--yes")
+	if l, err := sc.ReadLink(ctx, docroot); err != nil || l != root+"/current" || get(docroot+"/index.php") != "v1" {
+		t.Fatalf("docroot link %q %v\n%s", l, err, out)
+	}
+	backup := regexp.MustCompile(`undo with hoist rollback (\S+)`).FindStringSubmatch(out)
+	if backup == nil {
+		t.Fatalf("no backup id:\n%s", out)
+	}
+	must(0, "rollback", backup[1], "--yes")
+	if _, err := sc.ReadLink(ctx, docroot); err == nil || get(docroot+"/index.html") != "old site" {
+		t.Errorf("docroot not restored")
 	}
 }

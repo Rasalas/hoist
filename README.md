@@ -50,7 +50,7 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | `hoist mark [commit] [--yes] [--plan \| --apply ID] [--force] [--json]` | Write the deploy marker for a commit once every file of it matches the server. |
 | `hoist backup [paths...] [--exclude PATTERN]... [--full] [--jobs N] [--archive] [--to DIR] [--list] [--prune --keep N] [--json]` | Copy the server into a local snapshot. |
 | `hoist restore [snapshot-id] [paths...] [--delete] [--exclude PATTERN]... [--fast] [-n] [--yes] [--plan \| --apply ID] [--from DIR] [--json]` | Put the server back to a snapshot. |
-| `hoist clean [remote-dir] [-n] [--yes]` | Remove temp files that interrupted runs left on the server. |
+| `hoist clean [remote-dir] [-n] [--yes] [--plan \| --apply ID]` | Remove temp files that interrupted runs left on the server. |
 | `hoist ls [remote-path]` | List a remote directory (paths are relative to the remote root unless they start with `/`). |
 | `hoist edit [remote-path] [--max-size SIZE] [--yes]` | Edit one server file in your editor; uploads it with a backup after a diff and confirmation. Without a path, pick the file on the server. |
 | `hoist browse [remote-path]` | Navigate the server: `g` downloads, `e` edits, `n` creates a folder. |
@@ -159,7 +159,7 @@ hoist restore 20261210T093000Z-production wp-content/themes
 
 If putting files back fails as well, hoist lists those files and exits with 4; the backup still has every original. If only the marker cannot be written, the new files stay live and hoist says the marker is stale.
 
-Killed runs can leave `.hoist-*.tmp` or `.tmp.bak` files behind. `push` notices them next to the files it plans to upload and offers to remove them (`--clean` does it without asking); `hoist clean` searches the whole remote root. With `use_temp_file = false` hoist uploads directly in phase 2 and still restores on failure.
+Killed runs can leave `.hoist-*.tmp` or `.tmp.bak` files behind. `push` notices them next to the files it plans to upload and offers to remove them (`--clean` does it without asking); `hoist clean` searches the whole remote root and is confirmed like a push (`--yes` on staging and dev, `--plan` and `--apply` on LIVE without a terminal). With `use_temp_file = false` hoist uploads directly in phase 2 and still restores on failure.
 
 ### Verify
 

@@ -335,3 +335,45 @@ func TestCleanRemovesLeftovers(t *testing.T) {
 		t.Errorf("server after clean: %v", got)
 	}
 }
+
+func TestCleanOnLiveNeedsAPlan(t *testing.T) {
+	dir := project(t, "")
+	mem := fakeServer(t, map[string]string{
+		"/www/index.php":                 "v2",
+		"/www/.index.php.hoist-ab12.tmp": "half",
+	})
+	if _, _, code := run(t, dir, "clean", "--yes"); code != exitUsage {
+		t.Fatalf("clean --yes on LIVE: code %d", code)
+	}
+	if _, ok := mem.Get("/www/.index.php.hoist-ab12.tmp"); !ok {
+		t.Fatal("--yes removed a leftover on LIVE")
+	}
+	planID := func() string {
+		out, errOut, code := run(t, dir, "clean", "--plan")
+		if code != 0 {
+			t.Fatalf("clean --plan: code %d\n%s\n%s", code, out, errOut)
+		}
+		i := strings.Index(out, "clean --apply ")
+		if i < 0 {
+			t.Fatalf("no apply line:\n%s", out)
+		}
+		return strings.Fields(out[i+len("clean --apply "):])[0]
+	}
+	id := planID()
+	if err := mem.Upload(context.Background(), strings.NewReader("new"), "/www/.a.css.hoist-cd34.tmp"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, code := run(t, dir, "clean", "--apply", id); code != exitDrift {
+		t.Fatalf("apply after a new leftover: code %d", code)
+	}
+	if _, ok := mem.Get("/www/.index.php.hoist-ab12.tmp"); !ok {
+		t.Fatal("a refused plan removed files")
+	}
+	id = planID()
+	if out, errOut, code := run(t, dir, "clean", "--apply", id); code != 0 {
+		t.Fatalf("apply: code %d\n%s\n%s", code, out, errOut)
+	}
+	if got := mem.Paths(); len(got) != 1 || got[0] != "/www/index.php" {
+		t.Errorf("server after clean: %v", got)
+	}
+}

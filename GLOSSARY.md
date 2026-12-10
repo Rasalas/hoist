@@ -89,8 +89,12 @@ _Avoid_: mutex, lease
 The file on the server that records which commit was last deployed completely, by whom and when.
 _Avoid_: stamp, revision file, lock
 
+**Overlay**:
+The paths the deploy marker records as uploaded with content that is in no commit, with what was uploaded. The next push uploads the tracked ones again from git and offers the others as deletes a person must select.
+_Avoid_: dirty files, extras
+
 **Complete deploy**:
-A push that brought the server to HEAD: every planned upload of an unrestricted range, or `--all`. Only a complete deploy updates the deploy marker.
+A push that brought the server to HEAD: every planned upload of an unrestricted range, or `--all`. Only a complete deploy moves the deploy marker's commit; other runs may update its overlay.
 _Avoid_: full deploy
 
 **Drift**:

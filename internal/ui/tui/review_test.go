@@ -287,3 +287,56 @@ func TestReviewRTogglesRiskyFiles(t *testing.T) {
 		t.Errorf("r again deselects only risky files: %+v", m.result().Files)
 	}
 }
+
+func TestReviewOverlayDeletesAreSelectedOnlyOnTheirOwnRow(t *testing.T) {
+	p := view.Plan{Files: []view.File{{Path: "index.php", Sym: view.Modified, Size: 2}},
+		Deletes: []view.File{{Path: "old.php", Sym: view.Removed}}, Budget: 3}
+	for _, n := range []string{"a", "b", "c", "d", "e"} {
+		p.Deletes = append(p.Deletes, view.File{Path: "stray/" + n + ".php", Sym: view.Removed, Overlay: true, Off: true})
+	}
+	m := ready(ReviewInput{Target: "prod", Plan: p, Armed: true, Extra: 1,
+		Ask: func(n, d int, _ int64) string { return fmt.Sprintf("%d/%d", n, d) }})
+	on := func() int {
+		n := 0
+		for _, v := range m.result().Deletes[1:] {
+			if v {
+				n++
+			}
+		}
+		return n
+	}
+	if !m.result().Deletes[0] || on() != 0 {
+		t.Fatalf("armed: only old.php starts selected: %v", m.result().Deletes)
+	}
+	send(m, "d")
+	if m.result().Deletes[0] || on() != 0 {
+		t.Fatalf("d disarms old.php and leaves the rest: %v", m.result().Deletes)
+	}
+	send(m, "d")
+	if !m.result().Deletes[0] || on() != 0 {
+		t.Fatalf("d arms old.php only: %v", m.result().Deletes)
+	}
+	cursorOn(t, m, "stray")
+	send(m, "space")
+	if on() != 0 {
+		t.Fatalf("a folder does not select files uploaded uncommitted: %v", m.result().Deletes)
+	}
+	send(m, "right")
+	cursorOn(t, m, "stray/c.php")
+	send(m, "space")
+	if !m.result().Deletes[3] || on() != 1 {
+		t.Fatalf("space on the row selects it: %v", m.result().Deletes)
+	}
+	if !strings.Contains(m.View(), view.OverlayDeleteHint) {
+		t.Errorf("the hint is missing:\n%s", m.View())
+	}
+	// Nothing selected still confirms: leaving them is a choice (Extra).
+	send(m, "space")
+	cursorOn(t, m, "old.php")
+	send(m, "space")
+	cursorOn(t, m, "index.php")
+	send(m, "space")
+	if q, _ := m.question(); q != "0/0" || m.blocked() != "" {
+		t.Errorf("question %q, blocked %q", q, m.blocked())
+	}
+}

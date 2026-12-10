@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/ui/format"
 )
@@ -47,7 +48,7 @@ func (f *flow) prepare() {
 	}
 	for _, it := range f.o.deletes() {
 		v := f.o.planFile(it)
-		v.Off = !f.armed && it.CaseOf == ""
+		v.Off = (!f.armed && it.CaseOf == "") || it.Overlay
 		f.deletes = append(f.deletes, v)
 	}
 }
@@ -71,10 +72,21 @@ func (f *flow) card() Plan {
 	}
 	p.Notes = append(riskyNotes(f.files, f.o.sess.Target.IsLive() && !f.allowRisky, how), p.Notes...)
 	p.Summary = len(f.files)+len(f.deletes) > 0
-	if offCount(f.deletes) > 0 && p.DeleteNote == "" {
+	if armable(f.deletes) > 0 && p.DeleteNote == "" {
 		p.DeleteNote = "stays on the server unless deletes are armed (d, or --delete)"
 	}
 	return p
+}
+
+// armable counts deletes that arming selects: off, and not from the overlay.
+func armable(files []File) int {
+	n := 0
+	for _, f := range files {
+		if f.Off && !f.Overlay {
+			n++
+		}
+	}
+	return n
 }
 
 func offCount(files []File) int {
@@ -93,6 +105,11 @@ func (f *flow) question(n, d int, size int64) string {
 	if f.ask != nil {
 		return f.ask(n, d, size)
 	}
+	return f.defaultQuestion(n, d)
+}
+
+// defaultQuestion is "Upload 2 files and delete 1 to NAME?".
+func (f *flow) defaultQuestion(n, d int) string {
 	q := fmt.Sprintf("%s %d %s", f.verb, n, plural(n, "file"))
 	if d > 0 {
 		q += fmt.Sprintf(" and delete %d", d)
@@ -108,7 +125,7 @@ func (f *flow) selection(files, deletes []bool) (ups, dels []deploy.Item) {
 		}
 	}
 	for i, it := range f.o.deletes() {
-		if (deletes == nil && (f.armed || it.CaseOf != "")) || (deletes != nil && deletes[i]) {
+		if (deletes == nil && (f.armed || it.CaseOf != "") && !it.Overlay) || (deletes != nil && deletes[i]) {
 			dels = append(dels, it)
 		}
 	}
@@ -351,7 +368,7 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 		case written != nil && o.spec.Kind == deploy.KindRollback:
 			notes = append(notes, okNote("deploy marker restored"))
 		case written != nil:
-			notes = append(notes, okNote("deploy marker updated"))
+			notes = append(notes, okNote(markerUpdated(written)))
 		case o.spec.Kind == deploy.KindDeploy:
 			notes = append(notes, muted("deploy marker not updated (partial deploy)"))
 		case o.marked:
@@ -385,6 +402,15 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 		notes = append(notes, muted("the next --since remote uses the previous marker"), backup)
 		f.a.emit(Message{Kind: MessageWarn, Title: []string{"All files are live, but the deploy marker was not written: " + errText(out.Err)}, Notes: notes})
 	}
+}
+
+// markerUpdated names the commit and overlay a written marker records.
+func markerUpdated(written []byte) string {
+	m, err := meta.ParseMarker(written)
+	if err != nil || len(m.Overlay) == 0 {
+		return "deploy marker updated"
+	}
+	return "deploy marker updated: " + gitdiff.Short(m.Commit) + " + " + overlaySummary(m.Overlay)
 }
 
 func errText(err error) string {

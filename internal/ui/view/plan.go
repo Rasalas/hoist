@@ -36,6 +36,9 @@ type File struct {
 	Off     bool   // not part of the run (deselected, or a delete that is not armed)
 	CaseOf  string // a delete that goes with the case-only rename to this path
 	Risky   string // the pattern that makes an upload risky
+	// Overlay marks a row added because the marker records the path as
+	// uploaded uncommitted; such a delete is selected only on its own row.
+	Overlay bool
 }
 
 // DefaultBudget is how many rows a plan shows before it groups by folder.
@@ -116,6 +119,7 @@ type Row struct {
 	Dir   bool
 	Note  string // plain text, muted after the name; NameW includes it
 	Risky string // why the file is risky, shown below the row
+	Hint  string // muted line below the row
 }
 
 // MakeRow computes the cells of a file or folder row.
@@ -185,8 +189,15 @@ func MakeRow(th theme.Theme, files []File, n *Node) Row {
 		r.Name = f.OldPath + " " + g.Renamed + " " + f.Path
 		r.NameW = lipgloss.Width(r.Name)
 	}
-	if f.CaseOf != "" {
+	switch {
+	case f.CaseOf != "":
 		r.Note = "(old case of " + f.CaseOf + ")"
+	case f.Overlay && f.Sym == Removed:
+		r.Hint = OverlayDeleteHint
+	case f.Overlay:
+		r.Note = "(was uncommitted)"
+	}
+	if r.Note != "" {
 		r.NameW += 1 + lipgloss.Width(r.Note)
 	}
 	switch {
@@ -215,6 +226,9 @@ func num(th theme.Theme, n int, sign string, off bool) string {
 	}
 	return style.Render(sign + strconv.Itoa(n))
 }
+
+// OverlayDeleteHint explains a delete of a file uploaded uncommitted.
+const OverlayDeleteHint = "uploaded uncommitted, not in git"
 
 // RiskyLine explains a risky row.
 func RiskyLine(pattern string) string { return "risky: matches " + pattern }
@@ -339,6 +353,9 @@ func PlanCard(th theme.Theme, p Plan, width int) string {
 			}
 			if r.Risky != "" {
 				lines = append(lines, Fit(th, "  "+st.Warn.Render(th.Glyphs.Warn+" "+r.Risky), w))
+			}
+			if r.Hint != "" {
+				lines = append(lines, Fit(th, "  "+st.Muted.Render(r.Hint), w))
 			}
 		}
 	}

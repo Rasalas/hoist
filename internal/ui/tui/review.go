@@ -114,7 +114,8 @@ func newReview(in ReviewInput, width, height int) *reviewModel {
 	}
 	m.delOn = make([]bool, len(in.Plan.Deletes))
 	for i := range m.delOn {
-		m.delOn[i] = in.Armed || in.Plan.Deletes[i].CaseOf != ""
+		d := in.Plan.Deletes[i]
+		m.delOn[i] = (in.Armed || d.CaseOf != "") && !d.Overlay
 	}
 	// The list starts grouped like the printed plan.
 	budget := in.Plan.Budget
@@ -289,6 +290,9 @@ func (m *reviewModel) rebuild() {
 			if f.Risky != "" {
 				m.lines = append(m.lines, line{text: m.th.Styles.Warn.Render(m.th.Glyphs.Warn + " " + view.RiskyLine(f.Risky))})
 			}
+			if f.Overlay && del {
+				m.lines = append(m.lines, line{text: m.th.Styles.Muted.Render(view.OverlayDeleteHint)})
+			}
 			k := rowKey{del, n.Index}
 			if m.open[k] {
 				d, ok := m.diffs[k]
@@ -406,7 +410,7 @@ func (m *reviewModel) toggle() {
 	if n.Dir {
 		idx = nil
 		for _, i := range n.Files {
-			if del || sel[i] || !m.guarded(i) {
+			if sel[i] || !m.guarded(del, i) {
 				idx = append(idx, i)
 			}
 		}
@@ -420,9 +424,13 @@ func (m *reviewModel) toggle() {
 	}
 }
 
-// guarded reports whether upload i is a risky file left out by default (ADR 033):
-// only r or space on its own row selects it, never a folder.
-func (m *reviewModel) guarded(i int) bool {
+// guarded reports whether row i is selected only on its own row, never
+// through a folder: a risky upload left out by default (ADR 033), or a
+// delete of a file uploaded uncommitted (ADR 036).
+func (m *reviewModel) guarded(del bool, i int) bool {
+	if del {
+		return m.in.Plan.Deletes[i].Overlay
+	}
 	f := m.in.Plan.Files[i]
 	return f.Risky != "" && f.Off
 }
@@ -452,13 +460,17 @@ func (m *reviewModel) toggleRisky() {
 	}
 }
 
+// armDeletes selects every delete, or deselects them when any is on. Deletes
+// of files uploaded uncommitted are left as they are.
 func (m *reviewModel) armDeletes() {
 	any := false
-	for _, on := range m.delOn {
-		any = any || on
+	for i, on := range m.delOn {
+		any = any || (on && !m.guarded(true, i))
 	}
 	for i := range m.delOn {
-		m.delOn[i] = !any
+		if !m.guarded(true, i) {
+			m.delOn[i] = !any
+		}
 	}
 }
 

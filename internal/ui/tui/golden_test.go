@@ -270,6 +270,23 @@ var screens = []struct {
 		p.message(true, "Done"+p.sep()+"1 uploaded (47.1 KB)"+p.sep()+"3 deleted"+p.sep()+"2 empty folders removed in 1.2s", view.OK(p.th, "deploy marker updated"),
 			view.Muted("backup 20261210T091500Z-production"+p.sep()+"undo with hoist rollback 20261210T091500Z-production"))
 	}},
+	{"push-overlay", func(p *page) {
+		p.header("push", "acme-shop"+p.sep()+"production")
+		t := liveTarget(p)
+		t.Status = []view.Part{view.OK(p.th, "signed in with Keychain"), view.Muted("FTPS"),
+			view.Warn(p.th, "deployed 3f9c2a1 + 2 uncommitted files: config/payment.php, public/probe.php"), view.Muted("2026-12-08 09:14 UTC by alex from main")}
+		p.block(view.TargetCard(p.th, t, p.w))
+		files := []view.File{
+			{Path: "app/Http/Controllers/CheckoutController.php", Sym: view.Modified, Add: 12, Del: 3, Lines: true, Size: 6120},
+			{Path: "config/payment.php", Sym: view.Modified, Add: 1, Del: 3, Lines: true, Size: 1210, Overlay: true},
+		}
+		pl := view.Plan{Title: "Plan", Meta: []string{"3f9c2a1..8e41b07", "2 commits", view.Summary(p.th, files)}, Files: files,
+			Deletes: []view.File{{Path: "public/probe.php", Sym: view.Removed, Del: 14, Lines: true, Off: true, Overlay: true}},
+			Notes: []view.Part{view.Note(p.th, "1 file was uploaded uncommitted before: the committed version goes back"),
+				view.Warn(p.th, "1 file was uploaded uncommitted and is not in git: deleted only if selected; left unselected, it stays on the server and is no longer offered")}}
+		p.block(view.PlanCard(p.th, pl, p.w))
+		p.model(review(p, ReviewInput{Plan: pl, Extra: 1}, "up", "end"))
+	}},
 	{"push-drift-blocked", func(p *page) {
 		p.header("push", "acme-shop"+p.sep()+"production")
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))

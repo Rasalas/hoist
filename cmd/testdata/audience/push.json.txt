@@ -42,6 +42,7 @@ $ hoist push --yes --delete --json
   ],
   "skipped": [],
   "includes": [],
+  "overlay": [],
   "result": "complete",
   "exit_code": 0,
   "backup": "<id>-web",

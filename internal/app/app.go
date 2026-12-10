@@ -181,6 +181,8 @@ func (a *App) connect(ctx context.Context, t *config.Target, trust bool) (*conn,
 // markerNotes describe the deploy marker for the target card.
 func markerNotes(m *meta.Marker, read bool) []Note {
 	switch {
+	case m != nil && len(m.Overlay) > 0:
+		return []Note{warnNote("deployed " + gitdiff.Short(m.Commit) + " + " + overlaySummary(m.Overlay)), muted(MarkerSummary(m))}
 	case m != nil:
 		return []Note{muted("deployed "+gitdiff.Short(m.Commit), MarkerSummary(m))}
 	case read:
@@ -198,7 +200,7 @@ func MarkerSummary(m *meta.Marker) string {
 	if m.Branch != "" {
 		s += " from " + m.Branch
 	}
-	if m.Uncommitted {
+	if m.Uncommitted && len(m.Overlay) == 0 {
 		s += ", with uncommitted edits"
 	}
 	switch m.Mark {

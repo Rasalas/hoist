@@ -70,7 +70,7 @@ Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that c
 
   `--since some-branch` also goes through the merge-base, so a diverged branch does not show its own changes inverted. The marker and `--since-date` commits are used as they are.
 - **Uncommitted files** are included only with `-u/--uncommitted` (staged, unstaged and untracked-but-not-ignored).
-- **Content** is read from the working tree, like the VS Code extension. hoist warns when a planned file has uncommitted edits.
+- **Content** is read from the working tree, like the VS Code extension. hoist warns when a planned file has uncommitted edits, and the deploy marker records every path uploaded with content that is in no commit (see [Uncommitted uploads](#uncommitted-uploads)).
 - **Paths.** `hoist push style.css templates/` uploads exactly those files or directories (recursively, ignore rules applied). Combined with `--since`, `--since-date` or `-u`, paths narrow the git changes instead.
 - **`--all`** uploads every deployable file below the local root. Files that are already identical on the server are skipped.
 - **Ignore rules**, gitignore syntax: `.git`, `.vscode` and `.hoist` always; the ignore file (`.gitignore` by default, `ignore_file`/`ignoreFile` to change it); the target's `ignore` patterns, relative to its local root.
@@ -92,9 +92,19 @@ Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that c
 
 After a complete push hoist writes `.hoist/deployed.json` below the remote root, with the commit, branch, time (UTC), user, hoist version, target and backup id, plus `.hoist/.htaccess` denying web access to the folder. The marker is the last thing a push writes. Runs that upload include files also write `.hoist/includes.json` (see include patterns above).
 
-A push is complete when it deploys a whole range without path restrictions and nothing was deselected, or with `--all`. Pushes of explicit paths never move the marker, because the server would then claim a commit it only partly has.
+A push is complete when it deploys a whole range without path restrictions and nothing was deselected, or with `--all`. Pushes of explicit paths never move the marker's commit, because the server would then claim a commit it only partly has.
 
-`status` and `push` read the marker and use its commit as the base; the target card shows it as `deployed <commit>`. `status --offline` skips the connection. When the marker names a commit your clone does not have (a shallow CI checkout, an unpushed commit from a colleague), hoist stops and asks for a full fetch or `--since`.
+`status` and `push` read the marker and use its commit as the base; the target card shows it as `deployed <commit>`, or `deployed <commit> + 2 uncommitted files: a.php, b.php`. `status --offline` skips the connection. When the marker names a commit your clone does not have (a shallow CI checkout, an unpushed commit from a colleague), hoist stops and asks for a full fetch or `--since`.
+
+### Uncommitted uploads
+
+When a push uploads content that is in no commit (`-u`, explicit paths, or planned files with uncommitted edits), the marker lists those paths (`overlay`) with the hash of what was uploaded. Explicit-path pushes keep the marker's commit and only add to the list. The next push takes care of them:
+
+- A listed file that git tracks is uploaded again from git, in its committed version (the working-tree version with `-u`). The plan shows it as `(was uncommitted)`.
+- A listed file that is not in git is offered as a delete under the note "uploaded uncommitted, not in git", deselected, also with `--delete`. Select it in the review (space on its row) to delete it. Confirming without selecting it leaves the file on the server and removes it from the list, so hoist does not ask again. Cancelling keeps it listed.
+- `--yes` and `--apply` never delete such files and keep them listed: they come up again until a person reviews a push.
+- A listed file that someone changed on the server since the upload stops the push with drift (exit 3), like any other file. One that is gone from the server just drops from the list.
+- `hoist rollback` puts the previous list back with the previous marker.
 
 ### Marking a server that was deployed another way
 

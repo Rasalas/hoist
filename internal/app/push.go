@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -46,6 +48,7 @@ func (a *App) Push(ctx context.Context, o PushOptions) error {
 	if err != nil {
 		return err
 	}
+	defer pl.close()
 	if o.WithIncludes && o.NoIncludes {
 		return Usagef("--with-includes and --no-includes contradict each other")
 	}
@@ -98,9 +101,18 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 	if err := pl.checkIncludes(ctx, c); err != nil {
 		return nil, Failure(err)
 	}
+	if err := pl.addOverlay(); err != nil {
+		return nil, Failure(err)
+	}
+	if err := pl.dropGone(ctx, c); err != nil {
+		return nil, Failure(err)
+	}
 	o := a.newOp(pl.sess, c, deploy.KindDeploy)
-	o.spec.Uploads = append(append([]deploy.Item{}, pl.plan.Uploads...), pl.includes...)
-	o.spec.Deletes = append(append([]deploy.Item{}, pl.plan.Deletes...), pl.includeDeletes...)
+	o.spec.Uploads = append(append(append([]deploy.Item{}, pl.plan.Uploads...), pl.includes...), pl.overlayItems(deploy.Upload)...)
+	o.spec.Deletes = append(append(append([]deploy.Item{}, pl.plan.Deletes...), pl.includeDeletes...), pl.overlayItems(deploy.Delete)...)
+	if err := pl.markDirty(o.spec.Uploads); err != nil {
+		return nil, Failure(err)
+	}
 	o.spec.PrevMarker = pl.markerRaw
 	o.spec.CaseTwin = pl.mapper.CaseTwin
 	o.spec.Includes, o.spec.IncludesRaw, o.spec.IncludesKnown = pl.state.Includes, pl.state.IncludesRaw, pl.markerRead
@@ -119,15 +131,8 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 		defer blobs.Close()
 	}
 	o.spec.Base, o.baseNote = pl.baseFunc(blobs)
-	o.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) {
-		// Risky files left out do not make the deploy partial (ADR 033).
-		if !pl.complete(fromGit(in.Uploads) + fromGit(in.Identical) + fromGit(in.LeftOut)) {
-			return nil, false
-		}
-		m, _ := pl.newMarker(in.BackupID)
-		return m, false
-	}
-	if pl.empty() {
+	o.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) { return pl.pushMarker(in), false }
+	if pl.empty() && len(pl.overlayGone) == 0 {
 		return o, nil
 	}
 	if err := o.inspect(ctx, a.checkProgress); err != nil {
@@ -142,9 +147,19 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 	return o, nil
 }
 
-// recordIncludes writes the include manifest when the server already has
-// every include file but the manifest does not record them yet (ADR 029).
-func (a *App) recordIncludes(ctx context.Context, o *op, rep *RunReport) {
+// metaPending reports whether a run of nothing still has something to
+// record: include files the manifest lacks (ADR 029), or overlay paths the
+// server has in their committed version or no longer has (ADR 036).
+func (pl *planned) metaPending(o *op) bool {
+	if o.prep == nil {
+		return false
+	}
+	return o.prep.IncludesPending() || pl.pushMarker(deploy.MarkerInput{Planned: o.uploads(), Identical: o.identical(), PlannedDeletes: o.deletes()}) != nil
+}
+
+// recordMeta writes the include manifest and the marker's overlay without
+// changing a site file (deploy.AuthorizeMeta).
+func (a *App) recordMeta(ctx context.Context, o *op, pl *planned, rep *RunReport) {
 	appr, err := deploy.AuthorizeMeta(o.prep)
 	if err != nil {
 		rep.Warnings = append(rep.Warnings, err.Error())
@@ -159,6 +174,21 @@ func (a *App) recordIncludes(ctx context.Context, o *op, rep *RunReport) {
 		rep.IncludesWritten = true
 		n := len(out.Includes.Files)
 		a.emit(Remark{Text: fmt.Sprintf("Recorded %d include %s in the server's include manifest.", n, plural(n, "file")), Gap: true})
+	}
+	if out.MarkerChanged {
+		rep.MarkerWritten = true
+		rep.Written, _ = meta.ParseMarker(out.Marker)
+		var dropped []string
+		for _, p := range pl.marker.Overlay {
+			if rep.Written == nil || !slices.Contains(rep.Written.Overlay, p) {
+				dropped = append(dropped, p)
+			}
+		}
+		text := "Updated the deploy marker's list of files uploaded uncommitted."
+		if len(dropped) > 0 {
+			text = "The deploy marker no longer lists " + strings.Join(dropped, ", ") + " as uploaded uncommitted: the server has the committed version, or not the file."
+		}
+		a.emit(Remark{Text: text, Gap: true})
 	}
 }
 
@@ -214,6 +244,18 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 	f := &flow{a: a, command: "push", o: o, rep: rep, verb: "Upload", prep: "to", armed: po.Delete, force: po.Force, allowRisky: po.AllowRisky,
 		yes: po.Yes && !t.IsLive(), clean: po.Clean, showDiff: po.ShowDiff,
 		plan: Plan{Title: "Plan", Meta: rangeMeta(pl), Notes: planNotes(pl, o)}}
+	asked := !f.yes && !po.Plan && saved == nil && a.asks()
+	f.plan.Notes = append(f.plan.Notes, pl.overlayNotes(asked, false)...)
+	if n := len(pl.overlayItems(deploy.Delete)); n > 0 && asked {
+		// Leaving them unselected is a choice the run records.
+		f.extra = 1
+		f.ask = func(files, deletes int, size int64) string {
+			if files+deletes == 0 {
+				return fmt.Sprintf("Leave %d %s not in git on %s and stop offering %s?", n, plural(n, "file"), t.Name, plural(n, "it", "them"))
+			}
+			return f.defaultQuestion(files, deletes)
+		}
+	}
 	if saved != nil && pl.empty() {
 		return a.done(rep, saved.stale("there is nothing to upload any more"))
 	}
@@ -224,8 +266,8 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 		if o.prep != nil {
 			defer o.discard()
 			// Include files the server already has are still recorded.
-			if !po.Plan && o.prep.IncludesPending() {
-				a.recordIncludes(ctx, o, rep)
+			if !po.Plan && pl.metaPending(o) {
+				a.recordMeta(ctx, o, pl, rep)
 			}
 		}
 		return a.done(rep, nil)
@@ -245,8 +287,8 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 		f.plan.Empty = "Nothing to hoist: the server already has every planned file. The deploy marker was not changed."
 		f.printPlan()
 		rep.Result = "nothing"
-		if !po.Plan && o.prep.IncludesPending() {
-			a.recordIncludes(ctx, o, rep)
+		if !po.Plan && pl.metaPending(o) {
+			a.recordMeta(ctx, o, pl, rep)
 		}
 		return a.done(rep, nil)
 	}
@@ -258,14 +300,27 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 		return a.done(rep, err)
 	}
 	if ups, dels := appr.Selection(); len(ups)+len(dels) == 0 {
-		a.emit(Remark{Text: "Nothing selected; nothing changed. Pass --delete to delete the files listed above.", Gap: true})
+		if appr.Confirmed() == deploy.ConfirmInteractive && len(pl.overlayItems(deploy.Delete)) > 0 {
+			return f.execute(ctx, appr) // a person left them on the server: the marker stops listing them
+		}
+		a.emit(Remark{Text: nothingSelected(o), Gap: true})
 		rep.Result = "nothing"
-		if o.prep.IncludesPending() {
-			a.recordIncludes(ctx, o, rep)
+		if pl.metaPending(o) {
+			a.recordMeta(ctx, o, pl, rep)
 		}
 		return a.done(rep, nil)
 	}
 	return f.execute(ctx, appr)
+}
+
+// nothingSelected explains an empty selection.
+func nothingSelected(o *op) string {
+	for _, it := range o.deletes() {
+		if !it.Overlay {
+			return "Nothing selected; nothing changed. Pass --delete to delete the files listed above."
+		}
+	}
+	return "Nothing selected; nothing changed."
 }
 
 // applyConflicts rejects flags that would change a saved plan.
@@ -310,6 +365,7 @@ func (a *App) applyPush(ctx context.Context, po PushOptions) error {
 	if err != nil {
 		return err
 	}
+	defer pl.close()
 	pl.noIncludes, pl.fast = o.NoIncludes, o.Fast
 	if err := sp.checkTarget(pl.sess.Target); err != nil {
 		return err
@@ -476,18 +532,23 @@ func offlinePlan(pl *planned, armed, allowRisky bool, notes []Note) Plan {
 		}
 		p.Files = append(p.Files, f)
 	}
-	for _, it := range pl.plan.Deletes {
-		f := File{Path: it.Rel, Change: Removed, Off: !armed && it.CaseOf == "", CaseOf: it.CaseOf}
+	for _, it := range pl.overlayItems(deploy.Upload) {
+		f := File{Path: it.Rel, Size: it.Size, Change: Modified, Risky: it.Risky, Overlay: true,
+			Off: it.Risky != "" && pl.sess.Target.IsLive() && !allowRisky}
+		p.Files = append(p.Files, f)
+	}
+	for _, it := range append(append([]deploy.Item{}, pl.plan.Deletes...), pl.overlayItems(deploy.Delete)...) {
+		f := File{Path: it.Rel, Change: Removed, Off: (!armed && it.CaseOf == "") || it.Overlay, CaseOf: it.CaseOf, Overlay: it.Overlay}
 		if e, err := base(it); err == nil && e.Content != nil {
 			_, f.Del, f.Lines = gitdiff.Count(e.Content, nil)
 			f.Size = e.Size
 		}
 		p.Deletes = append(p.Deletes, f)
 	}
-	if offCount(p.Deletes) > 0 {
+	if armable(p.Deletes) > 0 {
 		p.DeleteNote = "stays on the server unless deletes are armed (--delete)"
 	}
-	if pl.plan.Empty() {
+	if pl.empty() {
 		p.Empty = "Nothing to hoist: no changes in " + rangeLabel(pl) + "."
 	}
 	p.Notes = append(riskyNotes(p.Files, pl.sess.Target.IsLive() && !allowRisky, "--allow-risky"), p.Notes...)
@@ -521,7 +582,7 @@ func rangeLabel(pl *planned) string {
 func (pl *planned) report(command string) PlanReport {
 	r := PlanReport{Command: command, Target: pl.sess.Target, MarkerChecked: pl.markerRead, Marker: pl.marker,
 		Uploads: pl.plan.Uploads, Deletes: append(append([]deploy.Item{}, pl.plan.Deletes...), pl.includeDeletes...), Skipped: pl.plan.Skipped,
-		Includes: pl.includes}
+		Includes: pl.includes, Overlay: pl.overlay}
 	if pl.incl.Mode != "" {
 		ic := pl.incl
 		r.IncludeCheck = &ic

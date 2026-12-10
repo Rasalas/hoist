@@ -41,7 +41,8 @@ $ hoist status --json
     }
   ],
   "skipped": [],
-  "includes": []
+  "includes": [],
+  "overlay": []
 }
 --- stderr
 --- exit 0

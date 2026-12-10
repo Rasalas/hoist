@@ -282,7 +282,8 @@ func (a *App) rollbackRun(ctx context.Context, s *Session, ro RollbackOptions, m
 			return fmt.Sprintf("Remove %d empty %s on %s?", len(dirs), plural(len(dirs), "folder"), t.Name)
 		}
 		return run(false)
-	case len(o.uploads())+len(o.deletes()) == 0 && m.Kind == deploy.KindMark:
+	case len(o.uploads())+len(o.deletes()) == 0 && (m.Kind == deploy.KindMark || m.Kind == deploy.KindDeploy && m.WroteMarker && rp.Marker != nil):
+		// hoist mark, or a push that only changed the marker's overlay (ADR 036).
 		f.extra, f.done = 1, "deploy marker restored"
 		f.plan.Notes = append(f.plan.Notes, muted(markerChange(current, rp.Marker)))
 		f.ask = func(int, int, int64) string { return "Restore the previous deploy marker on " + t.Name + "?" }

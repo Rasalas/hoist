@@ -132,7 +132,7 @@ const maxCountSize = 4 << 20
 
 // planFile describes what an item changes on the server.
 func (o *op) planFile(it deploy.Item) File {
-	f := File{Path: it.Rel, Size: it.Size, Include: it.Include, Risky: it.Risky}
+	f := File{Path: it.Rel, Size: it.Size, Include: it.Include, Risky: it.Risky, Overlay: it.Overlay}
 	st := o.state(it)
 	f.Drift = st.Drift
 	if it.Op == deploy.Delete {
@@ -225,12 +225,12 @@ func (o *op) execute(ctx context.Context, a deploy.Approval, on func(deploy.Even
 	return out
 }
 
-// fromGit counts items that are not include-pattern files; only those decide
-// whether a push deployed its whole range.
+// fromGit counts items that are neither include-pattern files nor added from
+// the overlay; only those decide whether a push deployed its whole range.
 func fromGit(items []deploy.Item) int {
 	n := 0
 	for _, it := range items {
-		if !it.Include {
+		if !it.Include && !it.Overlay {
 			n++
 		}
 	}

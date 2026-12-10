@@ -579,8 +579,9 @@ func (p *Prepared) IncludesPending() bool {
 }
 
 // AuthorizeMeta approves running none of the prepared changes and only
-// recording what the inspection verified in hoist's include manifest. It
-// changes no site file, so it needs no confirmation.
+// recording what the inspection verified: the include manifest, and the
+// deploy marker when Spec.Marker returns one for the empty selection (the
+// overlay, ADR 036). It changes no site file, so it needs no confirmation.
 func AuthorizeMeta(p *Prepared) (Approval, error) {
 	if p == nil || p.insp == nil {
 		return Approval{}, errors.New("deploy: nothing was prepared")
@@ -610,7 +611,12 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 		Includes: s.Includes, IncludesRaw: s.IncludesRaw, Identical: p.identical, Between: s.Between, RetryDelays: s.RetryDelays}
 	if a.s.metaOnly {
 		j.RemoveDirs, j.Mkdirs, j.Leftovers, j.PruneDirs = nil, nil, nil, nil
+		if s.Marker != nil {
+			j.Marker, _ = s.Marker(MarkerInput{Planned: p.uploads, Identical: p.identical, PlannedDeletes: p.deletes})
+		}
 		out := p.strategy.Execute(ctx, p.c, j, on)
+		out.Marker = j.Marker
+		out.MarkerChanged = out.State == Complete && j.Marker != nil
 		p.Discard()
 		return out
 	}

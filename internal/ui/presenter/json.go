@@ -119,6 +119,8 @@ type jsonFile struct {
 	CaseOf string `json:"case_of,omitempty"`
 	// Risky is the pattern that makes an upload risky (ADR 033).
 	Risky string `json:"risky,omitempty"`
+	// Overlay marks a file the marker records as uploaded uncommitted (ADR 036).
+	Overlay bool `json:"overlay,omitempty"`
 }
 
 // jsonIncludeCheck says how a range push compared include files (ADR 029).
@@ -156,6 +158,9 @@ type jsonPlan struct {
 	Lock *jsonLock `json:"lock,omitempty"`
 	// CaseClashes name paths the server would end up with that differ only in case.
 	CaseClashes []string `json:"case_clashes,omitempty"`
+	// Overlay are uploads (from git) and deletes (not in git) of paths the
+	// marker records as uploaded uncommitted (ADR 036).
+	Overlay []jsonFile `json:"overlay"`
 }
 
 // jsonLock is a deploy lock without its token.
@@ -170,7 +175,7 @@ type jsonLock struct {
 func planJSON(p app.PlanReport) jsonPlan {
 	out := jsonPlan{Schema: Schema, Command: p.Command, Target: targetJSON(p.Target), Base: baseJSON(p.Base), MarkerChecked: p.MarkerChecked, Marker: p.Marker,
 		Uploads: filesJSON(p.Uploads), Deletes: filesJSON(p.Deletes), Skipped: []jsonSkip{}, Includes: filesJSON(p.Includes), IncludeChanges: p.IncludeChanges,
-		CaseClashes: p.CaseClashes}
+		CaseClashes: p.CaseClashes, Overlay: filesJSON(p.Overlay)}
 	for _, s := range p.Skipped {
 		out.Skipped = append(out.Skipped, jsonSkip{s.Path, s.Reason})
 	}
@@ -186,7 +191,7 @@ func planJSON(p app.PlanReport) jsonPlan {
 func filesJSON(items []deploy.Item) []jsonFile {
 	out := []jsonFile{}
 	for _, it := range items {
-		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size, Include: it.Include, CaseOf: it.CaseOf, Risky: it.Risky}
+		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size, Include: it.Include, CaseOf: it.CaseOf, Risky: it.Risky, Overlay: it.Overlay}
 		if it.Kind == gitdiff.Renamed {
 			f.OldPath = it.OldRel
 		}

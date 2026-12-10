@@ -134,6 +134,9 @@ type File struct {
 	Off     bool
 	CaseOf  string // a delete that goes with the case-only rename to this path
 	Risky   string // the pattern that makes an upload risky
+	// Overlay marks a row added because the marker records the path as
+	// uploaded uncommitted (ADR 036); such a delete is selected only on its own row.
+	Overlay bool
 }
 
 // Plan is a plan card.

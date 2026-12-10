@@ -40,6 +40,9 @@ type PlanReport struct {
 	Lock *meta.Lock
 	// CaseClashes name paths the server would end up with that differ only in case.
 	CaseClashes []string
+	// Overlay are the uploads and deletes added for paths the marker records
+	// as uploaded uncommitted (ADR 036).
+	Overlay []deploy.Item
 }
 
 // StatusReport is the result of hoist status.

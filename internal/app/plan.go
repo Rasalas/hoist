@@ -64,6 +64,16 @@ type planned struct {
 	includes       []deploy.Item
 	includeDeletes []deploy.Item
 	incl           IncludeCheck
+
+	// overlay are the uploads and deletes a push adds for paths the marker
+	// records as uploaded uncommitted (ADR 036); fromCommit marks uploads of
+	// the committed version, copied to committedDir when the working tree differs.
+	overlay      []deploy.Item
+	fromCommit   map[string]bool
+	committedDir string
+	overlayGone  []string // recorded paths no longer on the server
+	// dirtyUploads are the candidate uploads whose content is in no commit.
+	dirtyUploads deploy.Overlay
 }
 
 func (a *App) newPlanned(rf Range, paths []string) (*planned, error) {
@@ -206,7 +216,7 @@ func (pl *planned) build() error {
 
 // empty reports whether there is nothing to upload or delete, include files counted.
 func (pl *planned) empty() bool {
-	return pl.plan.Empty() && len(pl.includes) == 0 && len(pl.includeDeletes) == 0
+	return pl.plan.Empty() && len(pl.includes) == 0 && len(pl.includeDeletes) == 0 && len(pl.overlay) == 0
 }
 
 // Include check modes, as shown in JSON.
@@ -420,6 +430,18 @@ func (pl *planned) baseCommit() string {
 // the base commit. Files deployed via include patterns have no history, so
 // they are not checked. The note explains a missing base.
 func (pl *planned) baseFunc(blobs *gitdiff.Blobs) (deploy.BaseFunc, string) {
+	base, note := pl.commitBase(blobs)
+	// Paths uploaded uncommitted are expected as hoist uploaded them (ADR 036).
+	rec := pl.marker.OverlayEntries()
+	return func(it deploy.Item) (deploy.Expect, error) {
+		if e, ok := rec[it.Rel]; ok {
+			return deploy.ExpectOverlay(e), nil
+		}
+		return base(it)
+	}, note
+}
+
+func (pl *planned) commitBase(blobs *gitdiff.Blobs) (deploy.BaseFunc, string) {
 	commit := pl.baseCommit()
 	if commit == "" || blobs == nil {
 		return func(it deploy.Item) (deploy.Expect, error) { return pl.includeExpect(it), nil },
@@ -458,8 +480,8 @@ func (pl *planned) includeExpect(it deploy.Item) deploy.Expect {
 	return deploy.Expect{}
 }
 
-// newMarker describes HEAD as deployed. ok is false when there is no commit.
-func (pl *planned) newMarker(backupID string) ([]byte, bool) {
+// newMarker describes HEAD plus the overlay as deployed. ok is false when there is no commit.
+func (pl *planned) newMarker(backupID string, overlay deploy.Overlay) ([]byte, bool) {
 	if pl.repo == nil {
 		return nil, false
 	}
@@ -467,11 +489,11 @@ func (pl *planned) newMarker(backupID string) ([]byte, bool) {
 	if head == "" {
 		return nil, false
 	}
-	dirty := pl.rf.Uncommitted || pl.dirtyPlanned > 0
 	m := &meta.Marker{
 		Schema: meta.MarkerSchema, Commit: head, Branch: pl.repo.Branch(pl.app.RT.Getenv), DeployedAt: pl.app.RT.now().UTC().Truncate(time.Second),
-		User: pl.app.localUser(), HoistVersion: pl.app.RT.Version, Target: pl.sess.Target.Name, Uncommitted: dirty, Backup: backupID,
+		User: pl.app.localUser(), HoistVersion: pl.app.RT.Version, Target: pl.sess.Target.Name, Backup: backupID,
 	}
+	m.SetOverlay(overlay)
 	return m.Encode(), true
 }
 

@@ -64,7 +64,7 @@ func TestLiveCommands(t *testing.T) {
 		// The marker is now the base: nothing to do.
 		out, errOut, code = run(t, dir, "status", h)
 		expect(code, 0, out, errOut)
-		if !strings.Contains(out, "deployed:") || !strings.Contains(out, "Nothing to hoist") {
+		if !strings.Contains(out, "deployed ") || !strings.Contains(out, "Nothing to hoist") {
 			t.Errorf("status:\n%s", out)
 		}
 
@@ -92,7 +92,7 @@ func TestLiveCommands(t *testing.T) {
 		}
 		out, errOut, code = run(t, dir, "push", "--yes", h, "--with-includes")
 		expect(code, 0, out, errOut)
-		if !strings.Contains(out, "INCLUDE FILES (1 file") {
+		if !strings.Contains(out, "vendor/lib.php  3 B") {
 			t.Errorf("include group missing:\n%s", out)
 		}
 		write(t, dir, "vendor/extra.php", "extra")

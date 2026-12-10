@@ -58,6 +58,8 @@ type Job struct {
 	Includes    *meta.Includes
 	IncludesRaw []byte
 	Identical   []Item
+	// Between runs between two remote steps, when the client is idle.
+	Between func(ctx context.Context)
 
 	approved bool // set only by Execute
 }
@@ -191,6 +193,7 @@ func (r *runner) run() Outcome {
 				out.State, out.Err, out.Stage = Unchanged, r.ctx.Err(), StageUpload
 				return out
 			}
+			r.between()
 			tmp := meta.TempName(it.Remote, r.runID)
 			t0 := time.Now()
 			r.emit(StageUpload, i, Running, 0, nil, 0)
@@ -222,6 +225,7 @@ func (r *runner) run() Outcome {
 	}
 	var applied []int
 	for i, it := range job.Uploads {
+		r.between()
 		t0 := time.Now()
 		r.emit(StageSwap, i, Running, 0, nil, 0)
 		var err error
@@ -259,6 +263,7 @@ func (r *runner) run() Outcome {
 	}
 	for j, it := range job.Deletes {
 		i := r.nUp + j
+		r.between()
 		t0 := time.Now()
 		r.emit(StageDelete, i, Running, 0, nil, 0)
 		if err := r.c.Remove(r.live, it.Remote); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -288,6 +293,12 @@ func (r *runner) run() Outcome {
 	}
 	out.State = Complete
 	return out
+}
+
+func (r *runner) between() {
+	if r.job.Between != nil {
+		r.job.Between(r.live)
+	}
 }
 
 // put uploads item i's local file to dest and records what was written.

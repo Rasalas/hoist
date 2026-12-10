@@ -54,6 +54,9 @@ type Spec struct {
 	Includes      *meta.Includes
 	IncludesRaw   []byte
 	IncludesKnown bool
+	// Between runs between two remote steps of Execute, when the client is
+	// idle (the deploy lock renews itself there).
+	Between func(ctx context.Context)
 }
 
 // MarkerInput is what a Spec.Marker decision can depend on.
@@ -493,7 +496,7 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 	s, ch := p.spec, a.s.ch
 	j := &Job{RemoteRoot: s.RemoteRoot, Uploads: ch.Uploads, Deletes: ch.Deletes, Temp: s.Temp, Inspection: p.insp,
 		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs, approved: true,
-		Includes: s.Includes, IncludesRaw: s.IncludesRaw, Identical: p.identical}
+		Includes: s.Includes, IncludesRaw: s.IncludesRaw, Identical: p.identical, Between: s.Between}
 	if a.s.metaOnly {
 		j.RemoveDirs, j.Mkdirs, j.Leftovers = nil, nil, nil
 		out := p.strategy.Execute(ctx, p.c, j, on)

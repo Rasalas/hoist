@@ -217,6 +217,14 @@ _Avoid_: file dialog, browser (for the picker alone)
 Comparing the server with the files of a commit without changing anything.
 _Avoid_: check, audit
 
+**Demo**:
+A throwaway sample project and a simulated server in one temp folder, made by `hoist demo <scenario>`, with a shell in the project. hoist in that shell connects only to the demo's server (`demo.invalid`) and runs only inside the sample project (ADR 048).
+_Avoid_: sandbox, playground, mock server
+
+**Scenario**:
+The starting state of a demo: the project's history and the server's files, prepared so one screen (drift, a long plan, a failing task) appears on the first command.
+_Avoid_: fixture, example
+
 ## Output
 
 **Audience**:

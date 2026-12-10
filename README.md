@@ -39,6 +39,32 @@ hoist mark                    # server deployed some other way? record HEAD afte
 
 Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 
+## Try it without a server
+
+```bash
+hoist demo                    # list the scenarios
+hoist demo push               # a sample project and a simulated server, and a shell in that project
+```
+
+`hoist demo <scenario>` sets up a throwaway sample project (a small PHP shop, or a Laravel app for release targets) and a simulated server in a temp folder, prepared so the interesting screen appears on the first command, and starts your shell in the project. Run the real commands there: `hoist push`, then `hoist status`, `hoist rollback`, `hoist browse`, `hoist pull`, `git commit` and push again. The server keeps its state until you leave the shell with `exit`, which deletes the folder.
+
+| Scenario | Shows |
+| --- | --- |
+| `push` | a normal push: changed and new files, new folders, an updated `vendor/` package, a delete |
+| `long` | a plan of about 270 files, collapsed by folder |
+| `drift`, `drift-conflict` | a file edited on the server; `p` in the review merges it, or ends in a conflict |
+| `risky` | a dump, an `.env` file, `phpinfo.php` and `tests/` left out on LIVE |
+| `mass-delete` | 84 deletes that need `m` (`hoist push --delete`) |
+| `overlay` | an earlier push of uncommitted files, put right by the next push |
+| `release`, `release-fail-before`, `release-fail-after` | a Laravel release with build, migration and cache tasks; a migration that fails before the switch (exit 1), a task that fails after it (exit 4) |
+| `rollback` | undoing the last push |
+| `init` | `hoist init` and the folder picker |
+| `browse` | navigating the server |
+
+- The target is called `demo`, its host `demo.invalid`, and the target card says "demo server, simulated on this machine". Nothing reaches the network: in the demo shell hoist connects only to the simulated server, refuses any other target and refuses to run outside the sample project. Tasks print what composer and artisan would print; nothing runs.
+- `--fast` drops the simulated latency, `--keep` keeps the folder and prints its path, `--norc` starts a bare bash without your rc files (recordings, agents).
+- The GIFs are recorded with [vhs](https://github.com/charmbracelet/vhs) from `docs/demo/*.tape`: `scripts/demo-gifs.sh` renders them into `output/demo/`.
+
 ## Commands
 
 | Command | What it does |
@@ -61,6 +87,7 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | `hoist docroot [--yes] [--plan \| --apply ID]` | Replace a fixed web folder (`docroot`) by a link to the live release, once. |
 | `hoist docroot --remove-old [name] [--force]` | Delete the folder `hoist docroot` set aside, for good; a person types its name. |
 | `hoist init [--from-vscode]` | Create `.hoist/config.toml` (asking for the server and letting you pick the remote folder) and add the private files to `.gitignore`. |
+| `hoist demo [scenario] [--fast] [--keep] [--norc]` | Try hoist on a sample project and a simulated server, in a shell; without a scenario, list them. |
 
 Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that connect over SFTP also take `--trust-host-key`.
 

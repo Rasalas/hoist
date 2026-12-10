@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
@@ -95,7 +96,7 @@ func TestApplyRefusesWhatChanged(t *testing.T) {
 			write(t, dir, ".hoist/config.toml", strings.Replace(string(cfg), `"/www"`, `"/www2"`, 1))
 		}, exitUsage, "was made for target"},
 		{"expired", func(t *testing.T, _ string, _ *remotetest.Mem) {
-			testRuntime(t).Now = func() time.Time { return time.Now().Add(planTTL + time.Minute) }
+			testRuntime(t).Now = func() time.Time { return time.Now().Add(app.PlanTTL + time.Minute) }
 		}, exitUsage, "expired"},
 	}
 	for _, c := range cases {

@@ -135,7 +135,7 @@ func (c *cli) runClean(cmd *cobra.Command, args []string, o *cleanOptions) error
 	}
 	req := deploy.Request{Armed: true, Clean: true}
 	if saved != nil {
-		req.Confirm, req.Plan = deploy.ConfirmPlan, saved.gate()
+		req.Confirm, req.Plan = deploy.ConfirmPlan, saved.Gate()
 		a, err := deploy.Authorize(run.prep, req)
 		var drift *deploy.PlanDriftError
 		if errors.As(err, &drift) {
@@ -147,7 +147,7 @@ func (c *cli) runClean(cmd *cobra.Command, args []string, o *cleanOptions) error
 		scr.print(view.PlanCard(term.T, plan, term.Width))
 		err = cleanRun(ctx, scr, a, len(found))
 		if run.prep.Executed() {
-			_ = os.Remove(saved.path)
+			c.rt.Plans(s.project.Root).Remove(saved.Plan)
 		}
 		return err
 	}

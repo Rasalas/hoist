@@ -1,0 +1,55 @@
+# Release builds (ADR 049). Archive and checksum names are read by
+# internal/update, install.sh and install.ps1: change them together.
+version: 2
+
+project_name: hoist
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: hoist
+    main: .
+    binary: hoist
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/rasalas/hoist/internal/version.version={{ .Version }}
+      - -X github.com/rasalas/hoist/internal/version.commit={{ .FullCommit }}
+      - -X github.com/rasalas/hoist/internal/version.date={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: hoist
+    ids: [hoist]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+# The notes come from CHANGELOG.md (--release-notes in the release workflow).
+changelog:
+  disable: true
+
+release:
+  github:
+    owner: Rasalas
+    name: hoist
+  draft: false
+  prerelease: auto

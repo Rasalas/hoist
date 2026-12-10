@@ -232,7 +232,7 @@ func (m *Mapper) FromChanges(repoRoot string, changes []gitdiff.Change) Plan {
 			p.Skipped = append(p.Skipped, Skip{c.Path, "missing in working tree"})
 			continue
 		case !fi.Mode().IsRegular():
-			p.Skipped = append(p.Skipped, Skip{c.Path, "not a regular file"})
+			p.Skipped = append(p.Skipped, Skip{c.Path, notRegular(fi.Mode())})
 			continue
 		}
 		it := Item{Op: Upload, Kind: c.Kind, Rel: rel, Local: abs, Remote: m.remotePath(rel), Size: fi.Size(), Risky: m.Risk(abs)}
@@ -276,6 +276,14 @@ func (m *Mapper) CaseTwin(rel string) bool {
 	return false
 }
 
+// notRegular is the skip reason for a symlink, socket, device or pipe.
+func notRegular(mode fs.FileMode) string {
+	if mode&fs.ModeSymlink != 0 {
+		return "symbolic link"
+	}
+	return "not a regular file"
+}
+
 // All plans an upload of every deployable file below the local root.
 func (m *Mapper) All() (Plan, error) { return m.FromPaths([]string{m.LocalDir}) }
 
@@ -300,16 +308,23 @@ func (m *Mapper) FromPaths(paths []string) (Plan, error) {
 		if err != nil {
 			return Plan{}, err
 		}
-		fi, err := os.Stat(abs)
+		fi, err := os.Lstat(abs)
 		if err != nil {
 			return Plan{}, fmt.Errorf("%s: %w", arg, err)
 		}
 		if !fi.IsDir() {
-			if m.Excluded(abs, false) {
-				p.Skipped = append(p.Skipped, Skip{arg, "ignored"})
-				continue
+			shown := arg
+			if rel, ok := m.rel(abs); ok {
+				shown = rel
 			}
-			add(abs, fi)
+			switch {
+			case m.Excluded(abs, false):
+				p.Skipped = append(p.Skipped, Skip{shown, "ignored"})
+			case !fi.Mode().IsRegular():
+				p.Skipped = append(p.Skipped, Skip{shown, notRegular(fi.Mode())})
+			default:
+				add(abs, fi)
+			}
 			continue
 		}
 		err = filepath.WalkDir(abs, func(path string, d fs.DirEntry, err error) error {
@@ -325,13 +340,17 @@ func (m *Mapper) FromPaths(paths []string) (Plan, error) {
 			if m.Excluded(path, false) {
 				return nil
 			}
-			if d.Type().IsRegular() {
-				info, err := d.Info()
-				if err != nil {
-					return err
+			if !d.Type().IsRegular() {
+				if rel, ok := m.rel(path); ok {
+					p.Skipped = append(p.Skipped, Skip{rel, notRegular(d.Type())})
 				}
-				add(path, info)
+				return nil
 			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			add(path, info)
 			return nil
 		})
 		if err != nil {

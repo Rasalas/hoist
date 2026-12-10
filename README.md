@@ -82,6 +82,7 @@ Global flags: `-t/--target NAME`, `-c/--config FILE`, `--plain`. Commands that c
   - `--no-includes` leaves include files out. `--with-includes` and `include_with_ranges` from earlier versions are accepted and change nothing.
   - Include files are backed up like everything else, and leaving them out does not make a push partial.
   - The target's own `ignore` patterns still win over `include`.
+- **Symbolic links**, sockets and other non-regular files are never uploaded; the plan lists them as skipped with the reason (`symbolic link`), and `--json` and `--porcelain` include them.
 - **Renames** upload the new path; the old path becomes a remote delete candidate.
 - **Case-only renames** (`Foo.php` → `foo.php`) remove the old name in the same run, without `--delete`: the plan lists it under the deletes as `(old case of foo.php)`, selected, and it is backed up like any delete. hoist also finds old names this way when you push explicit paths: a server file next to an upload whose name differs only in case and that the local tree no longer has. Before deleting, hoist checks that the server lists both names separately; a server that ignores case keeps the file. A plan that would leave two names differing only in case on the server gets a warning.
 
@@ -169,6 +170,10 @@ If the connection drops, hoist reconnects with the same credentials. In phase 1 
 If putting files back fails as well, hoist lists those files and exits with 4; the backup still has every original. If only the marker cannot be written, the new files stay live and hoist says the marker is stale.
 
 Killed runs can leave `.hoist-*.tmp` or `.tmp.bak` files behind. `push` notices them next to the files it plans to upload and offers to remove them (`--clean` does it without asking); `hoist clean` searches the whole remote root and is confirmed like a push (`--yes` on staging and dev, `--plan` and `--apply` on LIVE without a terminal). With `use_temp_file = false` hoist uploads directly in phase 2 and still restores on failure.
+
+### PHP OPcache
+
+PHP keeps compiled scripts in OPcache and checks the files for changes only every `opcache.revalidate_freq` seconds (on some hosts never, with `opcache.validate_timestamps=0`). Right after a deploy the site can therefore run old code, or a mix of old and new files. hoist says so in a muted line after any run that uploaded `.php` files. If the host does not revalidate, reset OPcache from the host's panel or with a small script; a built-in `opcache:reset` task is planned.
 
 ### The deploy lock
 
@@ -331,7 +336,7 @@ Target names: the slugged `name` (or `default`), `config-N` for unnamed array en
 - Piped, `TERM=dumb` or `--plain`: plain lines without escape codes, ASCII symbols; prompts fall back to the terminal (`/dev/tty`) when one exists.
 - `NO_COLOR` (even empty) removes colors but keeps bold/reverse. `HOIST_COLOR_SCHEME=light|dark` overrides detection. `HOIST_ASCII=1` forces ASCII symbols.
 - `hoist status --json` adds `lock` (owner, operation, acquired and expiry time) while another run holds the deploy lock.
-- `hoist status --porcelain` prints `KIND<TAB>PATH` (renames: `R<TAB>OLD<TAB>NEW`).
+- `hoist status --porcelain` prints `KIND<TAB>PATH` (renames: `R<TAB>OLD<TAB>NEW`; skipped files: `!<TAB>PATH<TAB>REASON`, such as `symbolic link`).
 - `--json` on `status`, `push`, `verify`, `rollback`, `backup`, `restore` and `doctor` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `drift`, `nothing`, `locked`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; their entries and those in `files` and `deletes` carry `"include": true`), `include_check` (`mode`: `manifest`, `compare` or `off`, `unchanged`, `folders_listed`, `tampered`), `includes_written`, `case_clashes` and `risky_left_out` (risky files left out on LIVE); uploads that are risky carry `risky` (the pattern); a delete that belongs to a case-only rename carries `case_of` (the new path); verify adds `result` (`match`, `mismatch`), `checked`, `problems` and `extra`. restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`; doctor prints `url`, `result` (`ok`, `exposed`, `error`), `exit_code`, `checks` (`path`, `url`, `status`, `result`: `protected`, `exposed` or `unclear`, `note`) and `unchecked`. New fields may appear; existing ones keep their names and meaning within a schema version.
 
 ## CI

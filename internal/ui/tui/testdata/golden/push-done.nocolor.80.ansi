@@ -23,4 +23,5 @@
 ┃ ✓ [2mdeploy marker updated[0m
 ┃ [2mbackup 20261210T091500Z-production · undo with hoist rollback[0m
 ┃ [2m20261210T091500Z-production[0m
+┃ [2mOPcache may run the old PHP code for a while (revalidate_freq)[0m
 

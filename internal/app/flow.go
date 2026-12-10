@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
+	"strings"
 
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/meta"
@@ -290,6 +292,18 @@ func (f *flow) outcome(out deploy.Outcome) {
 	}
 }
 
+// opcacheNote follows runs that changed .php files.
+const opcacheNote = "OPcache may run the old PHP code for a while (revalidate_freq)"
+
+func uploadedPHP(rs []deploy.Result) bool {
+	for _, r := range rs {
+		if r.Item.Op == deploy.Upload && r.Status == deploy.Done && strings.EqualFold(path.Ext(r.Item.Rel), ".php") {
+			return true
+		}
+	}
+	return false
+}
+
 // result reports the card that ends a run.
 func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 	o := f.o
@@ -338,6 +352,9 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 		// Removed folders are not recorded, so a folder-only rollback has nothing to undo.
 		if len(out.Results) > 0 || o.marked || len(o.spec.Mkdirs) > 0 {
 			notes = append(notes, backup)
+		}
+		if uploadedPHP(out.Results) {
+			notes = append(notes, muted(opcacheNote))
 		}
 		f.a.emit(Message{Kind: MessageOK, Title: append([]string{"Done"}, counts...), Notes: notes})
 	case deploy.Unchanged:

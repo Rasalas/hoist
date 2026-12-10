@@ -385,6 +385,9 @@ func (p *porcelain) Emit(e app.Event) {
 	for _, it := range s.Deletes {
 		io.WriteString(p.out, "D\t"+it.Rel+"\n")
 	}
+	for _, sk := range s.Skipped {
+		io.WriteString(p.out, "!\t"+sk.Path+"\t"+sk.Reason+"\n")
+	}
 }
 
 type jsonDoctorCheck struct {

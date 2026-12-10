@@ -23,4 +23,5 @@
 [38;2;4;120;87m┃[0m [38;2;4;120;87m✓[0m [38;2;81;81;91mdeploy marker updated[0m
 [38;2;4;120;87m┃[0m [38;2;81;81;91mbackup 20261210T091500Z-production · undo with hoist rollback[0m
 [38;2;4;120;87m┃[0m [38;2;81;81;91m20261210T091500Z-production[0m
+[38;2;4;120;87m┃[0m [38;2;81;81;91mOPcache may run the old PHP code for a while (revalidate_freq)[0m
 

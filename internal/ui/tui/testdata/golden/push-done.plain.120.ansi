@@ -21,4 +21,5 @@ hoist push   acme-shop | production
 | Done | 6 uploaded (53.0 KB) in 2.4s
 | ok deploy marker updated
 | backup 20261210T091500Z-production | undo with hoist rollback 20261210T091500Z-production
+| OPcache may run the old PHP code for a while (revalidate_freq)
 

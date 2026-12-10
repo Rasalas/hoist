@@ -277,7 +277,8 @@ var screens = []struct {
 		p.model(review(p, ReviewInput{Plan: smallPlan(p)}, "enter"))
 		p.lines = append(p.lines, "")
 		p.message(true, "Done"+p.sep()+"6 uploaded (53.0 KB) in 2.4s", view.OK(p.th, "deploy marker updated"),
-			view.Muted("backup 20261210T091500Z-production"+p.sep()+"undo with hoist rollback 20261210T091500Z-production"))
+			view.Muted("backup 20261210T091500Z-production"+p.sep()+"undo with hoist rollback 20261210T091500Z-production"),
+			view.Muted("OPcache may run the old PHP code for a while (revalidate_freq)"))
 	}},
 	{"push-cancelled", func(p *page) {
 		pushTop(p)

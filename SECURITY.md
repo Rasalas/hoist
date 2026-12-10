@@ -20,4 +20,4 @@ Fixes go into the latest release; `hoist update` installs it.
 
 ## Scope
 
-Examples of what counts: a password, passphrase or secret reaching disk, logs, output or the command line; host key checks that can be bypassed; a run that changes the server without passing the confirmation; paths that escape the remote root or the local project; the update or install scripts accepting a tampered download.
+Examples of what counts: a password, passphrase or secret reaching disk outside the system credential store, logs, output or the command line; host key checks that can be bypassed; a run that changes the server without passing the confirmation; paths that escape the remote root or the local project; the update or install scripts accepting a tampered download.

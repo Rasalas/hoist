@@ -55,11 +55,13 @@ func newCLI(rt *app.Runtime) (*cli, *cobra.Command) {
 	c.demo, c.demoErr = demo.Attach(rt)
 	root := &cobra.Command{
 		Use:   "hoist",
-		Short: "Deploy git changes to FTP, FTPS and SFTP servers",
-		Long: `hoist uploads the files that changed in git to a web server you can only
-reach over FTP, FTPS or SFTP. It reads .hoist/config.toml or an existing
-.vscode/sftp.json, shows what will change, asks before touching the server,
-and can browse the remote side.`,
+		Short: "Deploy git changes to FTP, FTPS, SFTP and SSH servers",
+		Long: `hoist uploads the files that changed in git to a web server you reach over
+FTP, FTPS, SFTP or SSH. It reads .hoist/config.toml or an existing
+.vscode/sftp.json, shows what will change, checks the server for edits made
+there, backs up what it replaces and asks before touching the server. Every
+push can be rolled back. On SSH targets it deploys release folders and runs
+tasks around the switch.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       version.Get().Version,

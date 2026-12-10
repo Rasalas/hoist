@@ -1,6 +1,6 @@
 # hoist
 
-Go CLI that deploys git-changed files to web servers reachable only over FTP, FTPS or SFTP (no SSH shell). Replaces "open file in VS Code, save, let the SFTP extension upload". User-facing docs: README.md. Vocabulary: GLOSSARY.md. Decisions: docs/decisions/.
+Go CLI that deploys git-changed files to web servers over FTP, FTPS or SFTP, and over SSH as release folders with tasks (ADR 034, 039). Replaces "open file in VS Code, save, let the SFTP extension upload". Promo images: `make screenshots` (`scripts/screenshots.sh`, output in `docs/images`). User-facing docs: README.md. Vocabulary: GLOSSARY.md. Decisions: docs/decisions/.
 
 ## Layout
 

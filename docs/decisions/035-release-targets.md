@@ -31,7 +31,7 @@ Hosts with SSH access allow what FTP cannot: build a complete new version next t
 
 ### Metadata
 
-`internal/meta` owns every name below: the layout constants (`releases`, `current`, `shared`, which config uses too), `ReleasePath`, `StagingPath` (`releases/<id>.hoist-staging`), `CurrentPath` and `CurrentTempPath` (`.current.hoist-<run>.tmp`, an ordinary leftover name).
+`internal/meta` owns every name below: the layout constants (`releases`, `current`, `shared`; config keeps private copies because meta's integration tests import config, and a test keeps them equal), `ReleasePath`, `StagingPath` (`releases/<id>.hoist-staging`), `CurrentPath` and `CurrentTempPath` (`.current.hoist-<run>.tmp`, an ordinary leftover name).
 
 - Release id: `20261210T091500Z-8e41b07` (UTC creation time, short commit), `-wip` when working-tree changes were overlaid (owner decision 4). `NewReleaseID`, `IsReleaseID`, `ReleaseTime`.
 - `.hoist/releases/<id>.json` is a `ReleaseRecord`: schema, id, state (`staging`, `active`, `retired`), commit, branch, `uncommitted` and `overlay` (the overlaid paths), `base` (the release a partial push copied), `previous`, created/activated time, user, hoist version, target, backup id. `Store.ReadRelease`, `WriteRelease`, `ListReleases`, `RemoveRelease`.

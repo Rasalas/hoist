@@ -6,6 +6,8 @@ import (
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/remote"
 )
 
 func TestStrategyFor(t *testing.T) {
@@ -35,5 +37,12 @@ func TestStrategyFor(t *testing.T) {
 	}
 	if s, err := RollbackStrategy(&deploy.Manifest{ID: "x"}); err != nil || s.Name() != deploy.FilePhaseName {
 		t.Errorf("old backups: %v, %v", s, err)
+	}
+}
+
+func TestLayoutNamesMatchMeta(t *testing.T) {
+	r := &config.Target{Protocol: config.SSH, RemoteRoot: "app"}
+	if r.LiveRoot() != meta.CurrentPath("app") || r.SharedRoot() != remote.Join("app", meta.SharedDir) {
+		t.Errorf("config %q %q, meta %q %q", r.LiveRoot(), r.SharedRoot(), meta.CurrentPath("app"), meta.SharedDir)
 	}
 }

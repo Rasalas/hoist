@@ -204,6 +204,12 @@ Cancelling leaves `Aborted; nothing changed.` (stderr) and exit 130.
   in the list.
 - **Empty plan**: the card says why, e.g. `Nothing to hoist: no changes in
   origin/main..HEAD`.
+- **Release plan** (ADR 039): title `Release` with the new release id; the
+  rows compare HEAD with the live release, deletes included and never muted.
+  Below the rows, one line per step with aligned muted labels: `Shared`,
+  `Build`, `Before`, `After` (`After rollback` on a rollback), items joined by
+  `·`. A destructive task is warning-colored with `! mutates database`.
+  Filephase targets with tasks show `Before`/`After` the same way.
 
 ---
 
@@ -244,6 +250,21 @@ are ignored).
   prompt `Upload 6 files to production? [y/N]` asks instead.
 - Without any terminal nothing is asked: staging and dev need `--yes`, LIVE
   needs `--plan` and `--apply <id>` (ADR 019). `--yes` never confirms LIVE.
+- **Whole release**: a release runs as one; space, `d` and `r` do nothing and
+  their hints are gone, ↑ still browses the rows and their diffs. The question
+  names the release: `Deploy release 20261210T091500Z-8e41b07 to production?`.
+
+### Tasks
+
+While a task runs, the live part shows a spinner, `[i/n] name`, the elapsed
+time once past a second, its last five lines muted and indented, and
+`ctrl+c stop the task`. A finished task collapses into scrollback:
+`✓ laravel:migrate  1.3s`; a failure prints `✗ name  error  2.1s` in the
+failure color followed by its last 30 lines; `! name` for a failed
+`on_failure = "warn"` task; `· name skipped` for tasks after a failure. The
+result card names the release (`Release <id> is live in 24.1s`), removed
+releases and `undo with hoist rollback <previous>`. Release stages show their
+title and the release id (`Uploading the release  <id> · 3.2 MB packed`).
 
 ---
 
@@ -320,6 +341,9 @@ hoist push   acme-shop | production
 | x index.php  changed on the server since the base
 | nothing was changed; --show-diff shows the differences, --force overrides
 ```
+
+Tasks print `==> [1/3] name`, their output indented four spaces, and
+`    ok name  4.6s` or `    x name  exit status 1  2.1s` when they end.
 
 Refusals go to stderr with what to run instead:
 

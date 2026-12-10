@@ -360,7 +360,7 @@ func (f *flow) outcome(out deploy.Outcome) {
 	if out.Release != "" {
 		r.Release, r.PreviousRelease = out.Release, out.PreviousRelease
 	}
-	r.Tasks, r.Pruned = out.Tasks, out.Pruned
+	r.Tasks, r.Pruned, r.Steps = out.Tasks, out.Pruned, out.Steps
 	r.RemovedDirs = nil
 	for _, d := range out.RemovedDirs {
 		r.RemovedDirs = append(r.RemovedDirs, f.o.relDir(d))

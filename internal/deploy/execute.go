@@ -135,6 +135,8 @@ type Outcome struct {
 	Tasks                    []task.Result
 	// Pruned are old releases removed after the switch.
 	Pruned []string
+	// Steps are the finished steps of a release run, in order.
+	Steps []Step
 	// Recheck is what the check before the swap cost; nil when it did not run.
 	Recheck *Recheck
 }

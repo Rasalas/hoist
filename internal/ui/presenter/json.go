@@ -247,6 +247,7 @@ type jsonRun struct {
 	PreviousRelease string        `json:"previous_release,omitempty"`
 	Tasks           []task.Result `json:"tasks,omitempty"`
 	Pruned          []string      `json:"pruned,omitempty"`
+	Steps           []jsonStep    `json:"steps,omitempty"`
 	// MassDelete: the run deletes more than the target's limit (ADR 047).
 	MassDelete *jsonMassDelete `json:"mass_delete,omitempty"`
 }
@@ -285,6 +286,10 @@ func runJSON(r *app.RunReport) jsonRun {
 		Leftovers: orEmpty(r.Leftovers), Cleaned: orEmpty(r.Cleaned), Error: r.Error, RestoreErr: r.RestoreErrors, Warnings: orEmpty(r.Warnings),
 		Written: r.Written, PlanID: r.PlanID, Commit: r.Commit, IncludesW: r.IncludesWritten, RiskyLeftOut: r.RiskyLeftOut,
 		RemovedDirs: r.RemovedDirs, Release: r.Release, PreviousRelease: r.PreviousRelease, Tasks: r.Tasks, Pruned: r.Pruned}
+	for _, s := range r.Steps {
+		out.Steps = append(out.Steps, jsonStep{Step: s.Stage.String(), Release: s.Detail, Items: s.Items, Files: s.Files, Bytes: s.Bytes,
+			Kept: s.Kept, TookMS: s.Took.Milliseconds()})
+	}
 	for _, d := range r.Drift {
 		out.Drift = append(out.Drift, jsonDrift{d.Path, d.Reason})
 	}
@@ -299,6 +304,18 @@ func runJSON(r *app.RunReport) jsonRun {
 		out.MassDelete = &jsonMassDelete{Count: m.Count, Total: m.Total, Percent: m.Percent, Folders: m.Folders, Allowed: m.Allowed}
 	}
 	return out
+}
+
+// jsonStep is a finished step of a release run: release (the upload),
+// shared, switch or prune.
+type jsonStep struct {
+	Step    string   `json:"step"`
+	Release string   `json:"release,omitempty"`
+	Items   []string `json:"items,omitempty"`
+	Files   int      `json:"files,omitempty"`
+	Bytes   int64    `json:"bytes,omitempty"`
+	Kept    int      `json:"kept,omitempty"`
+	TookMS  int64    `json:"took_ms"`
 }
 
 func outcomeJSON(rs []deploy.Result) []jsonOutcome {

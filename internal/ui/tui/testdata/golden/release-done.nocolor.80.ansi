@@ -1,8 +1,12 @@
+✓ composer:install  [2m4.6s[0m
+✓ [2mUploaded 6 changed files (53.0 KB), copied 406 from the live release[0m  [2m1.2s[0m
+✓ [2mLinked shared .env · storage/[0m  [2m0.1s[0m
 ✓ laravel:migrate  [2m1.3s[0m
+✓ [2mSwitched current to 20261210T091500Z-8e41b07[0m  [2m0.1s[0m
 ✓ laravel:optimize  [2m0.9s[0m
 ✓ opcache:reset  [2m0.2s[0m
+✓ [2mRemoved 1 old release: 20261201T080000Z-1a2b3c4[0m  [2m0.3s[0m
 
 ┃ [1mRelease 20261210T091500Z-8e41b07 is live in 24.1s[0m
-┃ [2mremoved 1 old release: 20261201T080000Z-1a2b3c4[0m
 ┃ [2mundo with hoist rollback 20261208T091400Z-3f9c2a1[0m
 

@@ -22,6 +22,8 @@ var (
 	reTook   = regexp.MustCompile(`in \d+(\.\d+)?(ms|s|m)\b`)
 	reTookJS = regexp.MustCompile(`"(took|took_ms|duration)": [0-9.]+`)
 	reDate   = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2}\b`)
+	reDup    = regexp.MustCompile(`(<id>-web)-\d+\b`) // a second backup in the same second
+	reStep   = regexp.MustCompile(`(?m)  \d+(\.\d+)?(ms|s|m\d+s)$`)
 	reHeader = regexp.MustCompile(`(?m)^(hoist \w+\s+)\S+ \|`)
 	reVer    = regexp.MustCompile(`"hoist_version": "[^"]*"`)
 )
@@ -38,8 +40,10 @@ func normalize(s, dir string) string {
 	s = reHeader.ReplaceAllString(s, "$1<project> |")
 	s = reVer.ReplaceAllString(s, `"hoist_version": "<version>"`)
 	s = reID.ReplaceAllString(s, "<id>")
+	s = reDup.ReplaceAllString(s, "$1")
 	s = reSHA.ReplaceAllString(s, "<sha>")
 	s = reTook.ReplaceAllString(s, "in <took>")
+	s = reStep.ReplaceAllString(s, "  <took>")
 	s = reTookJS.ReplaceAllString(s, `"$1": 0`)
 	return s
 }
@@ -118,4 +122,33 @@ func TestAudienceVerify(t *testing.T) {
 	fakeServer(t, files)
 	checkAudience(t, "verify.plain.txt", audienceRun(t, dir, "verify", "--extra"))
 	checkAudience(t, "verify.json.txt", audienceRun(t, dir, "verify", "--extra", "--json"))
+}
+
+// A second release push: the upload into a copy of the live release, the
+// shared links, the tasks, the switch and the removal of the oldest release.
+func TestAudienceRelease(t *testing.T) {
+	t.Parallel()
+	for _, json := range []bool{false, true} {
+		t.Run(strconv.FormatBool(json), func(t *testing.T) { audienceRelease(t, json) })
+	}
+}
+
+func audienceRelease(t *testing.T, json bool) {
+	rt := testRuntime(t)
+	rt.Now = func() time.Time { return time.Date(2026, 12, 9, 9, 15, 0, 0, time.UTC) }
+	setenv(t, "GITHUB_ACTOR", "alex")
+	dir := sshProject(t, "shared = [\".env\", \"storage/\"]\nkeep_releases = 1\n[targets.web.tasks]\nbefore_switch = [\"migrate\"]\n"+
+		"[tasks.migrate]\nrun = \"php artisan migrate --force\"\n")
+	releaseServer(t, map[string]string{"/www/shared/.env": "APP_KEY=x"})
+	if out, errOut, code := run(t, dir, "push", "--yes"); code != 0 {
+		t.Fatalf("first push %d\n%s\n%s", code, out, errOut)
+	}
+	commitChange(t, dir, "css/site.css", "body{}")
+	rt.Now = func() time.Time { return time.Date(2026, 12, 10, 9, 15, 0, 0, time.UTC) }
+	args := []string{"push", "--yes"}
+	name := "release.plain.txt"
+	if json {
+		args, name = append(args, "--json"), "release.json.txt"
+	}
+	checkAudience(t, name, audienceRun(t, dir, args...))
 }

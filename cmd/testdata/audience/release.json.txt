@@ -1,0 +1,113 @@
+$ hoist push --yes --json
+{
+  "schema": 1,
+  "command": "push",
+  "target": {
+    "name": "web",
+    "env": "staging",
+    "protocol": "ssh",
+    "host": "deploy.example.invalid",
+    "port": 22,
+    "user": "",
+    "remote_root": "/www"
+  },
+  "base": {
+    "mode": "release",
+    "commit": "<sha>",
+    "head": "<sha>",
+    "commits": 0,
+    "exact": false
+  },
+  "marker_checked": true,
+  "marker": {
+    "schema": 1,
+    "commit": "<sha>",
+    "branch": "main",
+    "deployed_at": "<time>",
+    "user": "alex",
+    "hoist_version": "<version>",
+    "target": "web",
+    "backup": "<id>-web",
+    "release": "<id>-<sha>"
+  },
+  "uploads": [
+    {
+      "path": "css/site.css",
+      "kind": "M",
+      "size": 6
+    }
+  ],
+  "deletes": [],
+  "skipped": [],
+  "includes": [],
+  "overlay": [],
+  "result": "complete",
+  "exit_code": 0,
+  "backup": "<id>-web",
+  "marker_written": true,
+  "drift": [],
+  "identical": [
+    "index.php"
+  ],
+  "files": [],
+  "leftovers": [],
+  "cleaned": [],
+  "warnings": [],
+  "written_marker": {
+    "schema": 1,
+    "commit": "<sha>",
+    "branch": "main",
+    "deployed_at": "<time>",
+    "user": "alex",
+    "hoist_version": "<version>",
+    "target": "web",
+    "backup": "<id>-web",
+    "release": "<id>-<sha>"
+  },
+  "release": "<id>-<sha>",
+  "previous_release": "<id>-<sha>",
+  "tasks": [
+    {
+      "name": "migrate",
+      "hook": "before_switch",
+      "status": "done",
+      "exit_code": 0,
+      "took_ms": 0
+    }
+  ],
+  "pruned": [
+    "<id>-<sha>"
+  ],
+  "steps": [
+    {
+      "step": "release",
+      "release": "<id>-<sha>",
+      "files": 1,
+      "bytes": 6,
+      "kept": 1,
+      "took_ms": 0
+    },
+    {
+      "step": "shared",
+      "items": [
+        ".env",
+        "storage/"
+      ],
+      "took_ms": 0
+    },
+    {
+      "step": "switch",
+      "release": "<id>-<sha>",
+      "took_ms": 0
+    },
+    {
+      "step": "prune",
+      "items": [
+        "<id>-<sha>"
+      ],
+      "took_ms": 0
+    }
+  ]
+}
+--- stderr
+--- exit 0

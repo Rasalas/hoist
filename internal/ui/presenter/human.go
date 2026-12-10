@@ -3,6 +3,7 @@ package presenter
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -129,6 +130,9 @@ func (h *human) Emit(e app.Event) {
 			h.step = plainEvents(th, h.out, len(e.Items), e.Temp)
 		}
 	case app.RunStep:
+		if s := e.Event.Step; s != nil {
+			h.stepDone(*s)
+		}
 		if h.step != nil {
 			h.step(e.Event)
 		}
@@ -466,6 +470,41 @@ func (h *human) taskEnd(e app.TaskEnd) {
 		h.prog.Show()
 	}
 }
+
+// stepDone prints a finished release step like a finished task.
+func (h *human) stepDone(s deploy.Step) {
+	line := view.StepLine(h.th, stepText(h.th, s), s.Took)
+	if !h.anim {
+		fmt.Fprintln(h.out, "  "+line)
+		return
+	}
+	resume := h.pause()
+	fmt.Fprintln(h.out, line)
+	resume()
+}
+
+// stepText says what a release step did.
+func stepText(th theme.Theme, s deploy.Step) string {
+	switch s.Stage {
+	case deploy.StageRelease:
+		switch {
+		case s.Kept == 0:
+			return "Uploaded " + count(s.Files, "file") + " (" + format.Size(s.Bytes) + ")"
+		case s.Files == 0:
+			return "Copied " + count(s.Kept, "file") + " from the live release, none changed"
+		}
+		return "Uploaded " + count(s.Files, "changed file") + " (" + format.Size(s.Bytes) + "), copied " + strconv.Itoa(s.Kept) + " from the live release"
+	case deploy.StageShared:
+		return "Linked shared " + strings.Join(s.Items, " "+th.Glyphs.Sep+" ")
+	case deploy.StageSwitch:
+		return "Switched current to " + s.Detail
+	case deploy.StagePrune:
+		return "Removed " + count(len(s.Items), "old release") + ": " + strings.Join(s.Items, ", ")
+	}
+	return tui.StageTitle(s.Stage, false)
+}
+
+func count(n int, what string) string { return fmt.Sprintf("%d %s", n, plural(n, what)) }
 
 // renderTask draws the running task; Live calls it on its own goroutine.
 func (h *human) renderTask(spin string) []string {

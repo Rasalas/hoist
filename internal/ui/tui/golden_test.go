@@ -402,12 +402,16 @@ var screens = []struct {
 			[]string{"INFO  Running migrations.", "2026_12_01_000000_add_coupon_code_to_orders .... 31ms DONE"}, p.w), "\n"))
 	}},
 	{"release-done", func(p *page) {
+		p.add(view.TaskLine(p.th, view.TaskDone, "composer:install", "", 4600*time.Millisecond))
+		p.add(view.StepLine(p.th, "Uploaded 6 changed files (53.0 KB), copied 406 from the live release", 1200*time.Millisecond))
+		p.add(view.StepLine(p.th, "Linked shared .env "+p.th.Glyphs.Sep+" storage/", 100*time.Millisecond))
 		p.add(view.TaskLine(p.th, view.TaskDone, "laravel:migrate", "", 1300*time.Millisecond))
+		p.add(view.StepLine(p.th, "Switched current to 20261210T091500Z-8e41b07", 100*time.Millisecond))
 		p.add(view.TaskLine(p.th, view.TaskDone, "laravel:optimize", "", 900*time.Millisecond))
 		p.add(view.TaskLine(p.th, view.TaskDone, "opcache:reset", "", 200*time.Millisecond))
+		p.add(view.StepLine(p.th, "Removed 1 old release: 20261201T080000Z-1a2b3c4", 300*time.Millisecond))
 		p.lines = append(p.lines, "")
 		p.message(true, "Release 20261210T091500Z-8e41b07 is live in 24.1s",
-			view.Muted("removed 1 old release: 20261201T080000Z-1a2b3c4"),
 			view.Muted("undo with hoist rollback 20261208T091400Z-3f9c2a1"))
 	}},
 	{"release-task-failed", func(p *page) {

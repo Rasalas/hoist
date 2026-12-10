@@ -17,6 +17,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/rasalas/hoist/internal/meta"
@@ -512,10 +513,24 @@ type releaseRun struct {
 	root string
 	on   func(Event)
 	out  Outcome
+	// started is when the running step began; sent and kept what the upload did.
+	started    time.Time
+	sent, kept int
+	sentBytes  int64
 }
 
 func (r *releaseRun) step(stage Stage, status Status, detail string, err error) {
+	if status == Running {
+		r.started = time.Now()
+	}
 	r.on(Event{Stage: stage, Index: -1, Status: status, Detail: detail, Err: err})
+}
+
+// done ends the running step and reports what it did.
+func (r *releaseRun) done(s Step) {
+	s.Took = time.Since(r.started)
+	r.out.Steps = append(r.out.Steps, s)
+	r.on(Event{Stage: s.Stage, Index: -1, Status: Done, Detail: s.Detail, Step: &s})
 }
 
 func (r *releaseRun) warn(f string, a ...any) {
@@ -617,6 +632,7 @@ func (r *releaseRun) push() {
 		r.fail(StageRelease, err)
 		return
 	}
+	r.done(Step{Stage: StageRelease, Detail: id, Files: r.sent, Bytes: r.sentBytes, Kept: r.kept})
 	if err := r.linkShared(staging); err != nil {
 		r.removeRelease(staging, id)
 		r.fail(StageShared, err)
@@ -650,7 +666,6 @@ func (r *releaseRun) push() {
 		r.fail(StageRelease, fmt.Errorf("rename %s: %w", staging, err))
 		return
 	}
-	r.step(StageRelease, Done, id, nil)
 	// Before the tasks, so a stop never follows a task that changed the database.
 	if err := r.recheck(); err != nil {
 		r.removeRelease(release, id)
@@ -821,9 +836,13 @@ func (r *releaseRun) stage(tree map[string]treeFile, staging string) error {
 		send = append(send, treeFile{item: it})
 	}
 	sort.Slice(send, func(i, j int) bool { return send[i].item.Rel < send[j].item.Rel })
+	if copied {
+		r.kept = max(0, len(tree)-len(send))
+	}
 	if len(send) == 0 && copied {
 		return nil
 	}
+	r.sent = len(send)
 	return r.upload(staging, send)
 }
 
@@ -887,11 +906,10 @@ func (r *releaseRun) copyLive(staging string, tree map[string]treeFile) (bool, e
 // upload streams files as a gzipped tar into dir.
 func (r *releaseRun) upload(dir string, files []treeFile) error {
 	pr, pw := io.Pipe()
-	var sent int64
+	var sent atomic.Int64
 	go func() {
 		pw.CloseWithError(writeTar(pw, files, func(n int64) {
-			sent += n
-			r.on(Event{Stage: StageRelease, Index: -1, Status: Running, Bytes: sent, Detail: r.rp.ID})
+			r.on(Event{Stage: StageRelease, Index: -1, Status: Running, Bytes: sent.Add(n), Detail: r.rp.ID})
 		}))
 	}()
 	var errb bytes.Buffer
@@ -903,6 +921,7 @@ func (r *releaseRun) upload(dir string, files []treeFile) error {
 	if code != 0 {
 		return fmt.Errorf("unpack the release: tar exited with %d: %s", code, strings.TrimSpace(errb.String()))
 	}
+	r.sentBytes = sent.Load()
 	return nil
 }
 
@@ -980,7 +999,7 @@ func (r *releaseRun) linkShared(dir string) error {
 			return fmt.Errorf("link %s: %w", p, err)
 		}
 	}
-	r.step(StageShared, Done, "", nil)
+	r.done(Step{Stage: StageShared, Items: r.rp.Shared})
 	return nil
 }
 
@@ -1019,7 +1038,7 @@ func (r *releaseRun) switchTo(id string) error {
 		return fmt.Errorf("switch current to %s: %w", id, err)
 	}
 	r.out.Release = id
-	r.step(StageSwitch, Done, id, nil)
+	r.done(Step{Stage: StageSwitch, Detail: id})
 	return nil
 }
 
@@ -1099,7 +1118,9 @@ func (r *releaseRun) prune() {
 		}
 		r.out.Pruned = append(r.out.Pruned, id)
 	}
-	r.step(StagePrune, Done, fmt.Sprint(len(r.out.Pruned)), nil)
+	if len(r.out.Pruned) > 0 {
+		r.done(Step{Stage: StagePrune, Items: r.out.Pruned})
+	}
 }
 
 // switchBack points current at an earlier release (rollback).

@@ -1,8 +1,12 @@
+[38;2;4;120;87m✓[0m composer:install  [38;2;81;81;91m4.6s[0m
+[38;2;4;120;87m✓[0m [38;2;81;81;91mUploaded 6 changed files (53.0 KB), copied 406 from the live release[0m  [38;2;81;81;91m1.2s[0m
+[38;2;4;120;87m✓[0m [38;2;81;81;91mLinked shared .env · storage/[0m  [38;2;81;81;91m0.1s[0m
 [38;2;4;120;87m✓[0m laravel:migrate  [38;2;81;81;91m1.3s[0m
+[38;2;4;120;87m✓[0m [38;2;81;81;91mSwitched current to 20261210T091500Z-8e41b07[0m  [38;2;81;81;91m0.1s[0m
 [38;2;4;120;87m✓[0m laravel:optimize  [38;2;81;81;91m0.9s[0m
 [38;2;4;120;87m✓[0m opcache:reset  [38;2;81;81;91m0.2s[0m
+[38;2;4;120;87m✓[0m [38;2;81;81;91mRemoved 1 old release: 20261201T080000Z-1a2b3c4[0m  [38;2;81;81;91m0.3s[0m
 
 [38;2;4;120;87m┃[0m [1;38;2;24;24;27mRelease 20261210T091500Z-8e41b07 is live in 24.1s[0m
-[38;2;4;120;87m┃[0m [38;2;81;81;91mremoved 1 old release: 20261201T080000Z-1a2b3c4[0m
 [38;2;4;120;87m┃[0m [38;2;81;81;91mundo with hoist rollback 20261208T091400Z-3f9c2a1[0m
 

@@ -1,8 +1,12 @@
+ok composer:install  4.6s
+ok Uploaded 6 changed files (53.0 KB), copied 406 from the live release  1.2s
+ok Linked shared .env | storage/  0.1s
 ok laravel:migrate  1.3s
+ok Switched current to 20261210T091500Z-8e41b07  0.1s
 ok laravel:optimize  0.9s
 ok opcache:reset  0.2s
+ok Removed 1 old release: 20261201T080000Z-1a2b3c4  0.3s
 
 | Release 20261210T091500Z-8e41b07 is live in 24.1s
-| removed 1 old release: 20261201T080000Z-1a2b3c4
 | undo with hoist rollback 20261208T091400Z-3f9c2a1
 

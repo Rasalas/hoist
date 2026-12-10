@@ -99,6 +99,8 @@ type RunReport struct {
 	Release, PreviousRelease string
 	Tasks                    []task.Result
 	Pruned                   []string
+	// Steps are the finished steps of a release run besides the tasks.
+	Steps []deploy.Step
 	// MassDelete is set when the run deletes more than the target's limit (ADR 047).
 	MassDelete *MassDeleteReport
 }

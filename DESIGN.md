@@ -296,10 +296,25 @@ time once past a second, its last five lines muted and indented, and
 `ctrl+c stop the task`. A finished task collapses into scrollback:
 `✓ laravel:migrate  1.3s`; a failure prints `✗ name  error  2.1s` in the
 failure color followed by its last 30 lines; `! name` for a failed
-`on_failure = "warn"` task; `· name skipped` for tasks after a failure. The
-result card names the release (`Release <id> is live in 24.1s`), removed
-releases and `undo with hoist rollback <previous>`. Release stages show their
-title and the release id (`Uploading the release  <id> · 3.2 MB packed`).
+`on_failure = "warn"` task; `· name skipped` for tasks after a failure.
+Release stages show their title and the release id while they run
+(`Uploading the release  <id> · 3.2 MB packed`). hoist's own steps of a
+release collapse into scrollback between the tasks, in the order they ran,
+with their text muted so the tasks stand out:
+
+```text
+✓ composer:install  4.6s
+✓ Uploaded 6 changed files (53.0 KB), copied 406 from the live release  1.2s
+✓ Linked shared .env · storage/  0.1s
+✓ laravel:migrate  1.3s
+✓ Switched current to 20261210T091500Z-8e41b07  0.1s
+✓ laravel:optimize  0.9s
+✓ Removed 1 old release: 20261201T080000Z-1a2b3c4  0.3s
+```
+
+Plain output prints the same lines indented below each stage title; `--json`
+lists them as `steps`. The result card names the release (`Release <id> is
+live in 24.1s`) and `undo with hoist rollback <previous>`.
 
 ---
 

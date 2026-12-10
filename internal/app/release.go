@@ -989,9 +989,6 @@ func (f *flow) releaseResult(ctx context.Context, out deploy.Outcome) {
 	for _, w := range out.Warnings {
 		notes = append(notes, warnNote(w))
 	}
-	if len(out.Pruned) > 0 {
-		notes = append(notes, muted(fmt.Sprintf("removed %d old %s: %s", len(out.Pruned), plural(len(out.Pruned), "release"), strings.Join(out.Pruned, ", "))))
-	}
 	took := " in " + format.Duration(out.Took)
 	undo := ""
 	if out.PreviousRelease != "" {

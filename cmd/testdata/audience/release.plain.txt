@@ -1,0 +1,33 @@
+$ hoist push --yes
+hoist push   <project> | web
+
+| [STAGING]  web  ssh://deploy.example.invalid:22/www  |  .hoist/config.toml
+| ok signed in | SSH (memory) | live release <id>-<sha>
+
+| Release  <id>-<sha> | 1 file | 6 B
+|
+| + css/site.css  +1  0
+|
+| Shared  .env | storage/
+| Before  migrate
+|
+| 1 file unchanged from release <id>-<sha>
+
+Uploading the release <id>-<sha>
+  ok Uploaded 1 changed file (6 B), copied 1 from the live release  <took>
+Linking shared paths
+  ok Linked shared .env | storage/  <took>
+Checking the server for changes
+==> [1/1] migrate
+    ok migrate  <took>
+Switching current <id>-<sha>
+  ok Switched current to <id>-<sha>  <took>
+Writing the deploy marker
+Removing old releases
+  ok Removed 1 old release: <id>-<sha>  <took>
+
+| Release <id>-<sha> is live in <took>
+| undo with hoist rollback <id>-<sha>
+
+--- stderr
+--- exit 0

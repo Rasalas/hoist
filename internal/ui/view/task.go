@@ -38,6 +38,13 @@ func TaskLine(th theme.Theme, state TaskState, name, msg string, took time.Durat
 	return st.OK.Render(g.OK) + " " + name + "  " + d
 }
 
+// StepLine is the scrollback line of a finished step of hoist's own, muted
+// next to the tasks: "✓ Linked shared .env · storage/  0.1s".
+func StepLine(th theme.Theme, text string, took time.Duration) string {
+	st := th.Styles
+	return st.OK.Render(th.Glyphs.OK) + " " + st.Muted.Render(text) + "  " + st.Muted.Render(format.Duration(took))
+}
+
 // TaskTail is a task's output below its failed line, indented and muted.
 func TaskTail(th theme.Theme, lines []string, width int) []string {
 	var out []string

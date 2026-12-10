@@ -19,4 +19,4 @@ Stage 3 deploys release folders and runs tasks (composer, migrations) over SSH. 
 
 ## Consequences
 
-`sftp` targets now follow `~/.ssh/config` and use the agent too, like `sftp(1)` does. A target that used to log in with a password tries the agent's keys first; a server with a low MaxAuthTries can then disconnect before the password, which IdentitiesOnly or `IdentityAgent none` for that host fixes. `ExecOptions.Env` travels on the command line, so it must not carry secrets. Windows agent pipes are not supported yet.
+`sftp` targets now follow `~/.ssh/config` and use the agent too, like `sftp(1)` does. A target that used to log in with a password tries the agent's keys first; a server with a low MaxAuthTries can then disconnect before the password, which IdentitiesOnly or `IdentityAgent none` for that host fixes. The login error says so when the server reports too many authentication failures or a login fails after agent keys were offered. `ExecOptions.Env` travels on the command line, so it must not carry secrets. Windows agent pipes are not supported yet.

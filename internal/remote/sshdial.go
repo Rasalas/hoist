@@ -136,8 +136,10 @@ func (o Options) login(ctx context.Context, via *ssh.Client, h sshHost, key ssh.
 			return nil, ctx.Err()
 		case expired:
 			return nil, fmt.Errorf("ssh login to %s took longer than %s", addr, limit)
+		case strings.Contains(strings.ToLower(err.Error()), "too many authentication failures"):
+			return nil, &AuthError{Err: keys.agentHint(err, true)}
 		case strings.Contains(err.Error(), "unable to authenticate"):
-			return nil, &AuthError{Err: keys.explain(err)}
+			return nil, &AuthError{Err: keys.agentHint(keys.explain(err), false)}
 		}
 		return nil, err
 	}
@@ -179,6 +181,7 @@ type signers struct {
 	agent     agent.ExtendedAgent
 	agentConn net.Conn
 	skipped   []string // encrypted identity files hoist could not use
+	agentKeys int      // keys the agent offered in the last attempt
 }
 
 func (s *signers) openAgent(ctx context.Context, timeout time.Duration) error {
@@ -213,6 +216,7 @@ func (s *signers) get() ([]ssh.Signer, error) {
 	if s.key != nil {
 		add(s.key)
 	}
+	s.agentKeys = 0
 	if s.agent != nil {
 		ks, err := s.agent.Signers()
 		if err == nil {
@@ -222,6 +226,9 @@ func (s *signers) get() ([]ssh.Signer, error) {
 			}
 			for _, k := range ks {
 				if allowed == nil || allowed[string(k.PublicKey().Marshal())] {
+					if !seen[string(k.PublicKey().Marshal())] {
+						s.agentKeys++
+					}
 					add(k)
 				}
 			}
@@ -281,6 +288,19 @@ func (s *signers) explain(err error) error {
 		return err
 	}
 	return fmt.Errorf("%w (skipped encrypted keys %s; add them to ssh-agent)", err, strings.Join(s.skipped, ", "))
+}
+
+// agentHint points at ~/.ssh/config when agent keys may have used up the
+// server's attempts (MaxAuthTries) before the right key or the password.
+func (s *signers) agentHint(err error, tooMany bool) error {
+	if !tooMany && s.agentKeys == 0 {
+		return err
+	}
+	what := "too many keys were offered"
+	if s.agentKeys > 0 {
+		what = fmt.Sprintf("ssh-agent offered %d %s first", s.agentKeys, map[bool]string{true: "key", false: "keys"}[s.agentKeys == 1])
+	}
+	return fmt.Errorf("%w (%s; set \"IdentitiesOnly yes\" with an IdentityFile, or \"IdentityAgent none\", under \"Host %s\" in ~/.ssh/config)", err, what, s.host.alias)
 }
 
 // keepAlive closes c after count unanswered keepalives, so a dead

@@ -31,6 +31,8 @@ type testSSH struct {
 	Password   string
 	// NoShell answers exec without running anything, like ForceCommand internal-sftp.
 	NoShell bool
+	// MaxAuthTries disconnects after that many failed attempts (0: x/crypto's default of 6).
+	MaxAuthTries int
 
 	mu       sync.Mutex
 	offered  []string // fingerprints of every public key a client offered
@@ -45,6 +47,7 @@ func newTestSSH(t *testing.T, configure func(*testSSH)) *testSSH {
 		configure(s)
 	}
 	cfg := &ssh.ServerConfig{
+		MaxAuthTries: s.MaxAuthTries,
 		PasswordCallback: func(m ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
 			if m.User() == "hoist" && s.Password != "" && string(pw) == s.Password {
 				return nil, nil

@@ -368,7 +368,7 @@ security add-generic-password -U -s hoist -a deploy@ssh.example.com -w
 
 `sftp` and `ssh` targets read `~/.ssh/config` like `ssh` does: `host` may be an alias, and HostName, User, Port, IdentityFile, IdentitiesOnly, IdentityAgent, ProxyJump (also several hops), UserKnownHostsFile and ServerAliveInterval apply. `port` and `user` in config.toml win over the file. ProxyCommand is not supported; use ProxyJump. `HOIST_SSH_CONFIG=<file>` reads another file, `HOIST_SSH_CONFIG=none` none.
 
-Logins try, in this order: `private_key`, the keys in your SSH agent (`SSH_AUTH_SOCK` or IdentityAgent), your IdentityFiles (default `~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa`), then the password. The password is only resolved if the server asks for it. Encrypted IdentityFiles are used through the agent only. An agent that asks for approval (TouchID, Proton Pass) gets 90 seconds.
+Logins try, in this order: `private_key`, the keys in your SSH agent (`SSH_AUTH_SOCK` or IdentityAgent), your IdentityFiles (default `~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa`), then the password. The password is only resolved if the server asks for it. Encrypted IdentityFiles are used through the agent only. An agent that asks for approval (TouchID, Proton Pass) gets 90 seconds. A server with a low MaxAuthTries may disconnect ("too many authentication failures") before the right key or the password comes up; the login error then suggests `IdentitiesOnly yes` with an IdentityFile, or `IdentityAgent none`, for that host in `~/.ssh/config`.
 
 ### SFTP host keys
 

@@ -173,6 +173,42 @@ func TestSSHAgentLogin(t *testing.T) {
 	dialT(t, o)
 }
 
+func TestSSHAgentKeysUsingUpAttemptsGetAHint(t *testing.T) {
+	var keys []ed25519.PrivateKey
+	for range 5 {
+		priv, _ := newEd25519(t)
+		keys = append(keys, priv)
+	}
+	sock := startAgent(t, keys...)
+
+	// The agent's keys use up MaxAuthTries before the password is tried
+	// (x/crypto's server lets the first MaxAuthTries key queries go free).
+	s := newTestSSH(t, func(s *testSSH) { s.MaxAuthTries = 2 })
+	o := sshOptions(t, s, map[string]string{"SSH_AUTH_SOCK": sock})
+	o.Password = noPassword(t)
+	_, err := Dial(context.Background(), o)
+	var ae *AuthError
+	if !errors.As(err, &ae) || !strings.Contains(err.Error(), "too many authentication failures") ||
+		!strings.Contains(err.Error(), `ssh-agent offered 5 keys first; set "IdentitiesOnly yes"`) || !strings.Contains(err.Error(), `"Host 127.0.0.1"`) {
+		t.Errorf("too many failures: %v", err)
+	}
+
+	// A wrong password after agent keys gets the hint too.
+	s = newTestSSH(t, nil)
+	o = sshOptions(t, s, map[string]string{"SSH_AUTH_SOCK": sock})
+	o.Password = func() (string, error) { return "wrong", nil }
+	if _, err := Dial(context.Background(), o); !errors.As(err, &ae) || !strings.Contains(err.Error(), "IdentityAgent none") {
+		t.Errorf("after agent keys: %v", err)
+	}
+
+	// Without an agent a failed login stays as it was.
+	o = sshOptions(t, s, nil)
+	o.Password = func() (string, error) { return "wrong", nil }
+	if _, err := Dial(context.Background(), o); !errors.As(err, &ae) || strings.Contains(err.Error(), "IdentitiesOnly") {
+		t.Errorf("without agent: %v", err)
+	}
+}
+
 func TestSSHIdentitiesOnlyFiltersAgentKeys(t *testing.T) {
 	dir := t.TempDir()
 	wanted := writeKey(t, filepath.Join(dir, "deploy_key"))

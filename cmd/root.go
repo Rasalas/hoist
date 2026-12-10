@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -17,13 +18,11 @@ import (
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/ui/presenter"
 	"github.com/rasalas/hoist/internal/ui/prompt"
+	"github.com/rasalas/hoist/internal/version"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	xterm "golang.org/x/term"
 )
-
-// Version is set at build time by goreleaser.
-var Version = "0.1.0-dev"
 
 // cli is one invocation of hoist: the runtime it was given and the global
 // flags. Commands get it from their constructor and build an app.App per run.
@@ -60,7 +59,7 @@ reach over FTP, FTPS or SFTP. It reads .hoist/config.toml or an existing
 and can browse the remote side.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		Version:       Version,
+		Version:       version.Get().Version,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			c.ready = true
 			return c.demoGuard(cmd)
@@ -70,11 +69,12 @@ and can browse the remote side.`,
 	pf.StringVarP(&c.flags.target, "target", "t", "", "target name from the config (default: the default or only target)")
 	pf.StringVarP(&c.flags.config, "config", "c", "", "config file (default: .hoist/config.toml or .vscode/sftp.json, searched upward)")
 	pf.BoolVar(&c.flags.plain, "plain", false, "plain output without colors or TUI")
+	root.SetVersionTemplate(strings.ReplaceAll(version.Get().String(), "{{", "{{`{{`}}"))
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageErr(err) })
 	root.SetOut(rt.Stdout)
 	root.SetErr(rt.Stderr)
 	root.AddCommand(newStatusCmd(c), newPushCmd(c), newRollbackCmd(c), newMarkCmd(c), newVerifyCmd(c), newPullCmd(c), newRestoreCmd(c),
-		newBackupCmd(c), newCleanCmd(c), newUnlockCmd(c), newDoctorCmd(c), newEditCmd(c), newInitCmd(c), newLsCmd(c), newBrowseCmd(c), newTaskCmd(c), newDocrootCmd(c), newDemoCmd(c))
+		newBackupCmd(c), newCleanCmd(c), newUnlockCmd(c), newDoctorCmd(c), newEditCmd(c), newInitCmd(c), newLsCmd(c), newBrowseCmd(c), newTaskCmd(c), newDocrootCmd(c), newDemoCmd(c), newVersionCmd(c))
 	return c, root
 }
 
@@ -178,7 +178,7 @@ func systemRuntime() *app.Runtime {
 			}
 			return w, h
 		},
-		Line: prompt.Line, YesNo: prompt.YesNo, Secrets: prompt.Terminal{}, Version: Version,
+		Line: prompt.Line, YesNo: prompt.YesNo, Secrets: prompt.Terminal{}, Version: version.Get().Short(),
 		Attached: func(c *exec.Cmd) error {
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 			return c.Run()

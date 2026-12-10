@@ -13,6 +13,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/version"
 )
 
 // runtimes holds each test's fake process. Helpers such as fakeServer and
@@ -28,7 +29,7 @@ func testRuntime(t *testing.T) *app.Runtime {
 	for _, k := range []string{"HOME", "PATH"} {
 		env[k] = os.Getenv(k)
 	}
-	rt := &app.Runtime{Dial: remote.Dial, Now: time.Now, Version: Version, TempDir: t.TempDir(), CacheDir: t.TempDir(),
+	rt := &app.Runtime{Dial: remote.Dial, Now: time.Now, Version: version.Get().Short(), TempDir: t.TempDir(), CacheDir: t.TempDir(),
 		LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok },
 		Line:      func(string) (string, error) { return "", noTerminal },
 		YesNo:     func(string, bool) (bool, error) { return false, noTerminal }}
@@ -241,5 +242,15 @@ func TestMissingConfig(t *testing.T) {
 	_, errOut, code := run(t, dir, "status")
 	if code != exitUsage || !strings.Contains(errOut, "hoist init") {
 		t.Errorf("code %d, stderr: %s", code, errOut)
+	}
+}
+
+func TestVersion(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"version"}, {"--version"}} {
+		out, _, code := run(t, t.TempDir(), args...)
+		if code != 0 || !strings.HasPrefix(out, "hoist "+version.Get().Version+"\n") || !strings.Contains(out, "\ngo      go") {
+			t.Errorf("%v: code %d\n%s", args, code, out)
+		}
 	}
 }

@@ -56,7 +56,7 @@ Without a scenario, hoist demo lists them.`,
 // config files are refused before a command runs.
 func (c *cli) demoGuard(cmd *cobra.Command) error {
 	switch cmd.Name() {
-	case "demo", "help", "completion", "__complete":
+	case "demo", "help", "completion", "__complete", "version":
 		return nil
 	}
 	if c.demoErr != nil {

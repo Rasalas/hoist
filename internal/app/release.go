@@ -125,10 +125,13 @@ func (a *App) releaseSource(ctx context.Context, pl *planned) (*releaseSource, e
 	}
 	src.wsProject = wsProject
 	var dirty []string
-	if pl.rf.Uncommitted {
+	if pl.rf.Uncommitted || len(pl.pulled) > 0 {
 		if dirty, err = dirtyDeployable(pl); err != nil {
 			src.close()
 			return nil, Failure(err)
+		}
+		if !pl.rf.Uncommitted {
+			dirty = pl.pulledOnly(dirty) // a merge by hoist pull joins the release without -u (ADR 045)
 		}
 		if err := ws.Overlay(pl.repo.Root, dirty); err != nil {
 			src.close()
@@ -541,6 +544,10 @@ func (a *App) pushRelease(ctx context.Context, pl *planned, po PushOptions, save
 		a.targetCard(pl.sess, c.status())
 		return a.planDrifted(rep, saved, "the deploy marker changed")
 	}
+	if err := pl.loadPulled(); err != nil {
+		a.emit(Idle{})
+		return a.fail(rep, Failure(err))
+	}
 	src, err := a.releaseSource(ctx, pl)
 	if err != nil {
 		a.emit(Idle{})
@@ -553,6 +560,7 @@ func (a *App) pushRelease(ctx context.Context, pl *planned, po PushOptions, save
 	o.spec.Uploads = src.items
 	o.spec.PrevMarker = pl.markerRaw
 	o.spec.Commit = src.commit
+	o.spec.Pulled = pulledSums(pl.pulled)
 	o.baseLabel = "live release"
 	tr := a.newTaskRun(hooks, releaseEnv(t, src.commit, src.branch, id), o.backupDir)
 	tr.internal = a.internalTask(pl.sess, c)
@@ -575,6 +583,13 @@ func (a *App) pushRelease(ctx context.Context, pl *planned, po PushOptions, save
 		return a.releaseFailure(rep, t, err)
 	}
 	defer o.discard()
+	defer func() {
+		if !src.partial && rep.Result == string(deploy.Complete) {
+			a.clearPulled(pl) // current holds the new release now
+		} else {
+			a.settlePulled(pl, o, rep.Files)
+		}
+	}()
 	a.emit(Idle{})
 	rs := o.prep.Release()
 	a.targetCard(pl.sess, append(append(c.status(), releaseStatus(rs)...), a.foreignLock(pl.state.Lock)...))
@@ -662,8 +677,9 @@ func releaseNotes(pl *planned, o *op, src *releaseSource, rs *deploy.ReleaseStat
 		notes = append(notes, warnNote(fmt.Sprintf("%d uncommitted %s in this release (-wip)", n, plural(n, "file"))))
 	}
 	if !src.partial && !pl.rf.Uncommitted && pl.repo != nil {
-		if dirty, err := dirtyDeployable(pl); err == nil && len(dirty) > 0 {
-			notes = append(notes, muted(fmt.Sprintf("%d uncommitted %s not in this release (--uncommitted includes them)", len(dirty), plural(len(dirty), "file"))))
+		if dirty, err := dirtyDeployable(pl); err == nil && len(dirty) > len(pl.pulledOnly(dirty)) {
+			n := len(dirty) - len(pl.pulledOnly(dirty))
+			notes = append(notes, muted(fmt.Sprintf("%d uncommitted %s not in this release (--uncommitted includes them)", n, plural(n, "file"))))
 		}
 	}
 	if src.partial && pl.sess.Target.Build != nil && len(pl.sess.Target.Build.Tasks) > 0 {

@@ -17,6 +17,7 @@ Go CLI that deploys git-changed files to web servers reachable only over FTP, FT
 - `internal/task` — task specs, the built-in catalog, `Runner`, `Redactor`, `LocalExecutor` and `SSHExecutor` (script on stdin, never secrets on the command line), ADR 037. `internal/build` — the clean checkout (`git archive`), `-u` overlay, kept caches, ADR 038.
 - `internal/app/lock.go` — the deploy lock a run holds (`lockRun`, renewal between steps, release on exit); `unlock.go` is `hoist unlock`.
 - `internal/app/doctor.go` — `hoist doctor` and the probe after a push: HTTP only through `Runtime.HTTP`, only below the target's `url`, never following redirects (ADR 033).
+- `internal/app/pull.go` — `hoist pull` (three-way merge into the working tree through `gitdiff.MergeFile`, `merge.go`); `pulled.go` the pulled record `.hoist/pulls/pulled.json` that push turns into `Spec.Pulled` (ADR 045).
 - `internal/app/edit.go` — `hoist edit` and browse's `e` (ADR 016); `internal/editor` resolves `$VISUAL`/`$EDITOR`.
 - `internal/snapshot` — snapshot store, manifest, parallel incremental copy (`Scan`, `Take`), archives; `app/backup.go` and `app/restore.go` drive it (ADR 017). Restore runs through `op` like a push.
 - `internal/casefold` — local names for backup and snapshot copies: `files/<path>`, or `case/<sha256>` when paths differ only in case (ADR 025).

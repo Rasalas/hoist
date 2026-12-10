@@ -135,6 +135,7 @@ const maxCountSize = 4 << 20
 func (o *op) planFile(it deploy.Item) File {
 	f := File{Path: it.Rel, Size: it.Size, Include: it.Include, Risky: it.Risky, Overlay: it.Overlay}
 	st := o.state(it)
+	f.Pulled = it.Pulled || st.Pulled
 	f.Drift = st.Drift
 	if it.Op == deploy.Delete {
 		f.Change, f.CaseOf = Removed, it.CaseOf
@@ -231,7 +232,7 @@ func (o *op) execute(ctx context.Context, a deploy.Approval, on func(deploy.Even
 func fromGit(items []deploy.Item) int {
 	n := 0
 	for _, it := range items {
-		if !it.Include && !it.Overlay {
+		if !it.Include && !it.Overlay && !it.Pulled {
 			n++
 		}
 	}

@@ -46,6 +46,8 @@ func jsonDoc(doc any) any {
 		return verifyJSON(d)
 	case *app.DoctorReport:
 		return doctorJSON(d)
+	case *app.PullReport:
+		return pullJSON(d)
 	case *app.BackupList:
 		all := d.Backups
 		if all == nil {
@@ -122,6 +124,8 @@ type jsonFile struct {
 	Risky string `json:"risky,omitempty"`
 	// Overlay marks a file the marker records as uploaded uncommitted (ADR 036).
 	Overlay bool `json:"overlay,omitempty"`
+	// Pulled marks an upload the pulled record added (ADR 045).
+	Pulled bool `json:"pulled,omitempty"`
 }
 
 // jsonIncludeCheck says how a range push compared include files (ADR 029).
@@ -201,7 +205,7 @@ func planJSON(p app.PlanReport) jsonPlan {
 func filesJSON(items []deploy.Item) []jsonFile {
 	out := []jsonFile{}
 	for _, it := range items {
-		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size, Include: it.Include, CaseOf: it.CaseOf, Risky: it.Risky, Overlay: it.Overlay}
+		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size, Include: it.Include, CaseOf: it.CaseOf, Risky: it.Risky, Overlay: it.Overlay, Pulled: it.Pulled}
 		if it.Kind == gitdiff.Renamed {
 			f.OldPath = it.OldRel
 		}
@@ -343,6 +347,36 @@ func verifyJSON(v *app.VerifyReport) jsonVerify {
 	}
 	if out.Extra == nil {
 		out.Extra = []deploy.Check{}
+	}
+	return out
+}
+
+type jsonPull struct {
+	Schema   int            `json:"schema"`
+	Command  string         `json:"command"`
+	Target   jsonTarget     `json:"target"`
+	Base     string         `json:"base,omitempty"` // the deployed commit merged against
+	Result   string         `json:"result"`         // pulled, conflict, nothing, error
+	ExitCode int            `json:"exit_code"`
+	Files    []jsonPullFile `json:"files"`
+	Backup   string         `json:"backup,omitempty"` // folder of the previous local files
+	Error    string         `json:"error,omitempty"`
+}
+
+type jsonPullFile struct {
+	Path      string `json:"path"`
+	Status    string `json:"status"` // merged, conflict, unmergeable, theirs, ours, added, same, pulled, unchanged, missing
+	Conflicts int    `json:"conflicts,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Server    string `json:"server_sha256,omitempty"`
+	Backup    string `json:"backup,omitempty"`
+}
+
+func pullJSON(p *app.PullReport) jsonPull {
+	out := jsonPull{Schema: Schema, Command: "pull", Target: targetJSON(p.Target), Base: p.Base, Result: p.Result, ExitCode: p.ExitCode,
+		Files: []jsonPullFile{}, Backup: p.Backup, Error: p.Error}
+	for _, f := range p.Files {
+		out.Files = append(out.Files, jsonPullFile{Path: f.Path, Status: f.Status, Conflicts: f.Conflicts, Reason: f.Reason, Server: f.Server, Backup: f.Backup})
 	}
 	return out
 }

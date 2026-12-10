@@ -29,6 +29,9 @@ type Expect struct {
 	Content []byte // optional, for diffs
 	// Since names what the expectation stands for in drift messages; "" means the base.
 	Since string
+	// Pulled is the sha256 (hex) of server content hoist pull merged; a
+	// server file holding it is expected too (ADR 045).
+	Pulled string
 }
 
 // ExpectContent expects exactly b.
@@ -59,6 +62,8 @@ type State struct {
 	Same bool
 	// Drift explains why the item must not run without --force.
 	Drift string
+	// Pulled means the server holds what hoist pull merged into the local file.
+	Pulled bool
 }
 
 // Inspection is the remote state of a plan, taken before anything is changed.
@@ -194,6 +199,10 @@ func inspectOne(ctx context.Context, c remote.Client, it Item, base BaseFunc, di
 		}
 	}
 	if !st.Base.Known || st.Base.matches(st.Size, st.Sum) {
+		return st, nil
+	}
+	if st.Base.Pulled != "" && st.Base.Pulled == hexSum(st.Sum) {
+		st.Pulled = true
 		return st, nil
 	}
 	if st.Base.Exists {

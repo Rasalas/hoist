@@ -46,6 +46,7 @@ Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 | `hoist status [--since REF \| --since-date DATE] [-u] [--offline] [--porcelain] [--json] [paths...]` | List added (A), modified (M), deleted (D) and renamed (R) files after ignore rules. |
 | `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [--no-includes] [--fast] [--allow-risky] [-n] [--yes] [--plan \| --apply ID] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
 | `hoist verify [--since REF \| --since-date DATE] [--ref REF] [--extra] [--fast] [--json] [paths...]` | Compare the server with the files of HEAD. |
+| `hoist pull [--theirs \| --ours] [--json] [paths...]` | Merge changes made on the server into the working tree (three-way, against the deployed commit). |
 | `hoist rollback [backup-id] [--list] [-n] [--yes] [--plan \| --apply ID] [--force] [--json]` | Restore the server from a backup. |
 | `hoist mark [commit] [--yes] [--plan \| --apply ID] [--force] [--json]` | Write the deploy marker for a commit once every file of it matches the server. |
 | `hoist backup [paths...] [--exclude PATTERN]... [--full] [--jobs N] [--archive] [--to DIR] [--with-release] [--list] [--prune --keep N] [--json]` | Copy the server into a local snapshot. |
@@ -107,6 +108,18 @@ When a push uploads content that is in no commit (`-u`, explicit paths, or plann
 - `--yes` and `--apply` never delete such files and keep them listed: they come up again until a person reviews a push.
 - A listed file that someone changed on the server since the upload stops the push with drift (exit 3), like any other file. One that is gone from the server just drops from the list.
 - `hoist rollback` puts the previous list back with the previous marker.
+
+### Pulling server changes
+
+`hoist pull` brings changes someone made on the server into your local files instead of overwriting them. It merges each changed file with `git merge-file`: the file at the deployed commit (the deploy marker) is the base, your working-tree file one side, the server's file the other.
+
+- Without paths it finds the tracked files whose server copy differs from the deployed commit, the way `hoist verify` compares them (on release targets through the checksums of `current/`). With paths it handles exactly those; a file that exists only on the server is written only when you name it.
+- A clean merge updates the local file. A conflict writes git's markers (`<<<<<<< local`, `>>>>>>> server`) into it and exits 3; resolve it, then push.
+- Before a local file is written, its previous content goes to `.hoist/pulls/<time>-<target>/files/`, readable by you only; pull prints the folder.
+- Without a marker, for a file that was not in the deployed commit, or for a file uploaded uncommitted that you changed since, there is no common base: only the regions where both sides differ become conflicts.
+- Binary and minified files are never merged and exit 3: `hoist pull --theirs <path>` takes the server's version, `--ours` keeps yours.
+- hoist records the server content it merged (`.hoist/pulls/pulled.json`). The next push expects that content on the server instead of reporting drift and uploads your merged file, as uploaded uncommitted until you commit it. If the server changed again since the pull, the push reports drift as usual. The record of a file is dropped once a push replaced it.
+- Pull never changes the server and needs no lock.
 
 ### Marking a server that was deployed another way
 
@@ -242,7 +255,7 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
 | 0 | Success, or nothing to do. |
 | 1 | Transfer, connection or auth failure, or another run holds the deploy lock. The server is unchanged or was restored. For `backup`: the snapshot is incomplete. |
 | 2 | Config, git range, missing marker or missing confirmation. |
-| 3 | Drift found by push or rollback, a verify mismatch, or a file that `hoist doctor` found exposed. Nothing changed. |
+| 3 | Drift found by push or rollback, a verify mismatch, a file that `hoist doctor` found exposed, or files `hoist pull` could not merge (conflict markers written, binary or minified). Nothing changed on the server. |
 | 4 | The server is inconsistent: a failed run could not put every file back, or an `after_switch` task failed after the files went live. See the listed files, tasks and the backup. |
 | 130 | Aborted by the user. |
 
@@ -434,7 +447,7 @@ Target names: the slugged `name` (or `default`), `config-N` for unnamed array en
 - `NO_COLOR` (even empty) removes colors but keeps bold/reverse. `HOIST_COLOR_SCHEME=light|dark` overrides detection. `HOIST_ASCII=1` forces ASCII symbols.
 - `hoist status --json` adds `lock` (owner, operation, acquired and expiry time) while another run holds the deploy lock.
 - `hoist status --porcelain` prints `KIND<TAB>PATH` (renames: `R<TAB>OLD<TAB>NEW`; skipped files: `!<TAB>PATH<TAB>REASON`, such as `symbolic link`).
-- `--json` on `status`, `push`, `verify`, `rollback`, `backup`, `restore` and `doctor` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `task-failed`, `drift`, `nothing`, `locked`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; their entries and those in `files` and `deletes` carry `"include": true`), `include_check` (`mode`: `manifest`, `compare` or `off`, `unchanged`, `folders_listed`, `tampered`), `includes_written`, `case_clashes`, `risky_left_out` (risky files left out on LIVE) `removed_dirs` (empty folders removed after include deletes), and on release targets `release`, `previous_release`, `tasks` (`name`, `hook`, `status`: `done`, `failed`, `warned` or `skipped`, `exit_code`, `took_ms`, `error`, `tail` with secrets masked, `destructive`) and `pruned`; filephase runs with tasks add `tasks` too; uploads that are risky carry `risky` (the pattern); a delete that belongs to a case-only rename carries `case_of` (the new path); verify adds `result` (`match`, `mismatch`), `checked`, `problems`, `extra` and `overlay` (files holding what the marker records as uploaded uncommitted). restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`; doctor prints `url`, `result` (`ok`, `exposed`, `error`), `exit_code`, `checks` (`path`, `url`, `status`, `result`: `protected`, `exposed` or `unclear`, `note`) and `unchecked`. New fields may appear; existing ones keep their names and meaning within a schema version.
+- `--json` on `status`, `push`, `verify`, `pull`, `rollback`, `backup`, `restore` and `doctor` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `task-failed`, `drift`, `nothing`, `locked`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; their entries and those in `files` and `deletes` carry `"include": true`), `include_check` (`mode`: `manifest`, `compare` or `off`, `unchanged`, `folders_listed`, `tampered`), `includes_written`, `case_clashes`, `risky_left_out` (risky files left out on LIVE) `removed_dirs` (empty folders removed after include deletes), and on release targets `release`, `previous_release`, `tasks` (`name`, `hook`, `status`: `done`, `failed`, `warned` or `skipped`, `exit_code`, `took_ms`, `error`, `tail` with secrets masked, `destructive`) and `pruned`; filephase runs with tasks add `tasks` too; uploads that are risky carry `risky` (the pattern); a delete that belongs to a case-only rename carries `case_of` (the new path); verify adds `result` (`match`, `mismatch`), `checked`, `problems`, `extra` and `overlay` (files holding what the marker records as uploaded uncommitted). restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`; pull prints `result` (`pulled`, `conflict`, `nothing`, `error`), `exit_code`, `base` (the deployed commit), `backup` (the folder of the previous local files) and `files` (`path`, `status`: `merged`, `conflict`, `unmergeable`, `theirs`, `ours`, `added`, `same`, `pulled`, `unchanged` or `missing`, `conflicts`, `reason`, `server_sha256`, `backup`); uploads the pulled record adds to a push carry `"pulled": true` in its plan files; doctor prints `url`, `result` (`ok`, `exposed`, `error`), `exit_code`, `checks` (`path`, `url`, `status`, `result`: `protected`, `exposed` or `unclear`, `note`) and `unchecked`. New fields may appear; existing ones keep their names and meaning within a schema version.
 
 ## CI
 
@@ -555,7 +568,7 @@ deploy:
 
 An agent runs hoist without a terminal, so hoist never asks it anything: staging and dev need `--yes`, LIVE needs a plan that a person has seen. Give the agent this loop:
 
-1. `hoist status --json` and `hoist verify --json` are read-only and safe to run at any time.
+1. `hoist status --json` and `hoist verify --json` are read-only and safe to run at any time. `hoist pull --json` changes only local files (with a backup); run it when the person asks to take over server changes, and show them conflicts instead of resolving them silently.
 2. `hoist push --plan --json` (or `rollback`, `restore`, `mark`) checks the server and saves the plan. Show the person the files, deletes and drift from that document, and the plan id.
 3. Only after the person agrees: `hoist push --apply <id> --json`.
 4. Exit 2 from `--apply` means your side changed (files, HEAD, config) or the plan expired: make a new plan and ask again. Exit 3 means the server changed since the plan, or files differ from what hoist expected: stop and show the person `--show-diff` output. Never add `--force` on your own.
@@ -585,6 +598,10 @@ hoist push --force
 
 # Work in progress, not committed yet
 hoist push -u
+
+# Someone edited the server: merge their change, then push both
+hoist pull
+hoist push
 
 # Is everything there, and is there anything extra?
 hoist verify --extra

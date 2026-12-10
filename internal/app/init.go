@@ -285,7 +285,7 @@ func (a *App) writeConfig(dest string, f *config.File) error {
 
 // gitignoreEntries keep personal overrides, backups, snapshots, plans and the hash cache out of the repository.
 func gitignoreEntries() []string {
-	return []string{"/.hoist/config.local.toml", "/.hoist/backups/", "/.hoist/snapshots/", "/.hoist/plans/", "/.hoist/cache/"}
+	return []string{"/.hoist/config.local.toml", "/.hoist/backups/", "/.hoist/snapshots/", "/.hoist/plans/", "/.hoist/cache/", "/.hoist/pulls/"}
 }
 
 // ensureGitignore appends the entries that .gitignore does not list yet.

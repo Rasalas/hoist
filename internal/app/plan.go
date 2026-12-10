@@ -78,6 +78,8 @@ type planned struct {
 	overlayGone  []string // recorded paths no longer on the server
 	// dirtyUploads are the candidate uploads whose content is in no commit.
 	dirtyUploads deploy.Overlay
+	// pulled is the target's pulled record (ADR 045).
+	pulled map[string]PulledFile
 }
 
 func (a *App) newPlanned(rf Range, paths []string) (*planned, error) {

@@ -51,6 +51,9 @@ type Item struct {
 	// path as uploaded uncommitted (ADR 036). Such a delete runs only when a
 	// person selects it in the review.
 	Overlay bool
+	// Pulled marks an upload a push adds because hoist pull merged the
+	// server's version into the working-tree file (ADR 045).
+	Pulled bool
 }
 
 // Skip is a change that will not be deployed.
@@ -205,6 +208,16 @@ func (m *Mapper) rel(abs string) (string, bool) {
 }
 
 func (m *Mapper) remotePath(rel string) string { return remote.Join(m.Target.LiveRoot(), rel) }
+
+// PathItem maps a local path, which need not exist, to an upload item; ok is
+// false outside the local root or for ignored paths.
+func (m *Mapper) PathItem(abs string) (Item, bool) {
+	rel, ok := m.rel(abs)
+	if !ok || rel == "." || m.Excluded(abs, false) {
+		return Item{}, false
+	}
+	return Item{Op: Upload, Kind: gitdiff.Modified, Rel: rel, Local: abs, Remote: m.remotePath(rel), Risky: m.Risk(abs)}, true
+}
 
 // FromChanges plans git changes. repoRoot is the git toplevel the paths are relative to.
 func (m *Mapper) FromChanges(repoRoot string, changes []gitdiff.Change) Plan {

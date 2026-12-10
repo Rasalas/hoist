@@ -414,6 +414,9 @@ func (Releases) Prepare(ctx context.Context, c remote.Client, spec Spec, backupD
 		st.Drift = "changed on the server since release " + rs.Current + " was uploaded"
 		if err == nil {
 			st.Size, st.Saved, st.Sum = size, saved, sum
+			if p := spec.Pulled[rel]; p != "" && p == hexSum(sum) {
+				st.Drift, st.Pulled = "", true
+			}
 		} else {
 			st.Drift = "deleted on the server since release " + rs.Current + " was uploaded"
 		}

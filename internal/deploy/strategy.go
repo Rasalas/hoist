@@ -34,7 +34,7 @@ func (FilePhase) Name() string { return FilePhaseName }
 
 func (FilePhase) Prepare(ctx context.Context, c remote.Client, spec Spec, backupDir string, progress func(done, total int)) (*Inspection, error) {
 	items := append(append([]Item{}, spec.Uploads...), spec.Deletes...)
-	in, err := Inspect(ctx, c, spec.RemoteRoot, items, spec.Base, backupDir, progress)
+	in, err := Inspect(ctx, c, spec.RemoteRoot, items, withPulled(spec.Base, spec.Pulled), backupDir, progress)
 	if err != nil {
 		return nil, err
 	}
@@ -50,6 +50,18 @@ func (FilePhase) Execute(ctx context.Context, c remote.Client, job *Job, on func
 
 func (FilePhase) PlanRollback(m *Manifest, dir string) (RollbackPlan, error) {
 	return planRollback(m, dir)
+}
+
+// withPulled adds what hoist pull merged to each expectation.
+func withPulled(base BaseFunc, pulled map[string]string) BaseFunc {
+	if base == nil || len(pulled) == 0 {
+		return base
+	}
+	return func(it Item) (Expect, error) {
+		e, err := base(it)
+		e.Pulled = pulled[it.Rel]
+		return e, err
+	}
 }
 
 // WholeRelease is implemented by strategies that replace the whole live

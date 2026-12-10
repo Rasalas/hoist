@@ -101,6 +101,14 @@ _Avoid_: full deploy
 A server file whose content differs from what hoist expected before changing it: edited on the server since the base, or added locally while it already exists remotely.
 _Avoid_: conflict, divergence
 
+**Pull**:
+Merging changes made on the server into the working tree with `hoist pull`: a three-way merge against the deployed commit, conflict markers when both sides changed the same lines. It never changes the server.
+_Avoid_: download, sync
+
+**Pulled record**:
+The local list (`.hoist/pulls/pulled.json`) of the server content pull merged, per target and path. The next push expects that content on the server instead of reporting drift; an entry is dropped once a push replaced the file or the server changed again.
+_Avoid_: merge state
+
 **Re-check**:
 The second look at the server right before the swap: one listing per folder of the run (or the release checksums and `current`), compared with the inspection. A change stops the run before anything goes live (exit 3).
 _Avoid_: second drift check

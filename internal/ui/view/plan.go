@@ -39,6 +39,7 @@ type File struct {
 	// Overlay marks a row added because the marker records the path as
 	// uploaded uncommitted; such a delete is selected only on its own row.
 	Overlay bool
+	Pulled  bool // merged with the server's change by hoist pull
 }
 
 // DefaultBudget is how many rows a plan shows before it groups by folder.
@@ -230,6 +231,8 @@ func MakeRow(th theme.Theme, files []File, n *Node) Row {
 		r.Note = "(old case of " + f.CaseOf + ")"
 	case f.Overlay && f.Sym == Removed:
 		r.Hint = OverlayDeleteHint
+	case f.Pulled:
+		r.Note = "(" + PulledNote + ")"
 	case f.Overlay:
 		r.Note = "(was uncommitted)"
 	}
@@ -262,6 +265,9 @@ func num(th theme.Theme, n int, sign string, off bool) string {
 	}
 	return style.Render(sign + strconv.Itoa(n))
 }
+
+// PulledNote marks a row hoist pull merged with the server's change.
+const PulledNote = "merged with the server"
 
 // OverlayDeleteHint explains a delete of a file uploaded uncommitted.
 const OverlayDeleteHint = "uploaded uncommitted, not in git"

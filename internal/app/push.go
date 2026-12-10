@@ -108,9 +108,13 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 	if err := pl.build(); err != nil {
 		return nil, err
 	}
+	if err := pl.loadPulled(); err != nil {
+		return nil, Failure(err)
+	}
 	if err := pl.checkIncludes(ctx, c); err != nil {
 		return nil, Failure(err)
 	}
+	pl.addPulled() // before the overlay: the merged file wins over the committed version
 	if err := pl.addOverlay(); err != nil {
 		return nil, Failure(err)
 	}
@@ -150,6 +154,7 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 		defer blobs.Close()
 	}
 	o.spec.Base, o.baseNote = pl.baseFunc(blobs)
+	o.spec.Pulled = pulledSums(pl.pulled)
 	o.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) { return pl.pushMarker(in), false }
 	if pl.empty() && len(pl.overlayGone) == 0 {
 		return o, nil
@@ -252,6 +257,7 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 	if err != nil {
 		return a.fail(rep, err)
 	}
+	defer func() { a.settlePulled(pl, o, rep.Files) }()
 	rep.PlanReport = pl.report("push")
 	if o.prep != nil {
 		rep.Deletes = append(rep.Deletes, o.prep.Paired()...)

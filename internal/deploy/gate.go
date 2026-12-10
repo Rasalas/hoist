@@ -39,6 +39,9 @@ type Spec struct {
 	Uploads    []Item // candidates; Local is the content source
 	Deletes    []Item
 	Base       BaseFunc // what the server should have before the run (nil: no drift check)
+	// Pulled maps paths (relative to the live root) to the sha256 of the
+	// server content hoist pull merged; the drift check accepts it (ADR 045).
+	Pulled map[string]string
 
 	// Manifest context.
 	Commit, BaseCommit, RollsBack, Snapshot string
@@ -295,6 +298,22 @@ func (p *Prepared) State(it Item) State {
 // Drift lists what blocks a selection unless forced.
 func (p *Prepared) Drift(ups, dels []Item) []State {
 	return append(append(p.insp.Drifted(append(append([]Item{}, ups...), dels...)), p.spec.ExtraDrift...), p.insp.ExtraDrift...)
+}
+
+// AcceptPulled records that hoist pull merged the server copy the
+// inspection saw into the upload's local file: that copy is no longer drift.
+// It refuses a server copy other than the one inspected (ADR 045).
+func (p *Prepared) AcceptPulled(it Item, sum [32]byte) error {
+	i, ok := p.insp.byRemote[it.Remote]
+	if !ok || !slices.Contains(p.uploads, it) {
+		return fmt.Errorf("deploy: %s is not an upload of this run", it.Rel)
+	}
+	st := &p.insp.States[i]
+	if !st.Exists || st.Sum != sum {
+		return fmt.Errorf("deploy: %s on the server is not the copy the inspection saw", it.Rel)
+	}
+	st.Drift, st.Pulled = "", true
+	return nil
 }
 
 // Release is what a release strategy found on the server; nil otherwise.

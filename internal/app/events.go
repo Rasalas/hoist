@@ -138,6 +138,8 @@ type File struct {
 	// Overlay marks a row added because the marker records the path as
 	// uploaded uncommitted (ADR 036); such a delete is selected only on its own row.
 	Overlay bool
+	// Pulled marks a file hoist pull merged with the server's change (ADR 045).
+	Pulled bool
 }
 
 // Plan is a plan card.

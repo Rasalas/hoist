@@ -60,7 +60,7 @@ and can browse the remote side.`,
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageErr(err) })
 	root.SetOut(rt.Stdout)
 	root.SetErr(rt.Stderr)
-	root.AddCommand(newStatusCmd(c), newPushCmd(c), newRollbackCmd(c), newMarkCmd(c), newVerifyCmd(c), newRestoreCmd(c),
+	root.AddCommand(newStatusCmd(c), newPushCmd(c), newRollbackCmd(c), newMarkCmd(c), newVerifyCmd(c), newPullCmd(c), newRestoreCmd(c),
 		newBackupCmd(c), newCleanCmd(c), newUnlockCmd(c), newDoctorCmd(c), newEditCmd(c), newInitCmd(c), newLsCmd(c), newBrowseCmd(c), newTaskCmd(c), newDocrootCmd(c))
 	return c, root
 }

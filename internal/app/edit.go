@@ -102,7 +102,7 @@ func RemoteDir(root, arg string) string {
 // openEdit checks the remote file and downloads it into a private temp folder.
 func (a *App) openEdit(ctx context.Context, s *Session, c remote.Client, arg string, limit int64) (*editSession, error) {
 	t := s.Target
-	p := path.Clean(RemoteDir(t.RemoteRoot, arg))
+	p := path.Clean(RemoteDir(t.LiveRoot(), arg))
 	if meta.IsReserved(p) {
 		if meta.IsLeftover(path.Base(p)) {
 			return nil, Usagef("%s is a temp file of an interrupted run; hoist clean removes it", p)
@@ -140,7 +140,7 @@ func (a *App) openEdit(ctx context.Context, s *Session, c remote.Client, arg str
 		e.cleanup()
 		return nil, Failure(err)
 	}
-	if rel, ok := remote.Rel(t.RemoteRoot, p); ok {
+	if rel, ok := remote.Rel(t.LiveRoot(), p); ok {
 		e.rel = rel
 		local := filepath.Join(t.LocalDir(s.Project.Root), filepath.FromSlash(rel))
 		if gitdiff.Tracked(local) {
@@ -208,7 +208,7 @@ func (e *editSession) prepareOp(ctx context.Context) (*op, error) {
 		return nil, err
 	}
 	// Only the raw marker matters here (rollback compares it), so a damaged one does not block.
-	_, raw, err := meta.Store{C: e.client, Root: e.sess.Target.RemoteRoot}.ReadMarker(ctx)
+	_, raw, err := meta.Store{C: e.client, Root: e.sess.Target.MetaRoot()}.ReadMarker(ctx)
 	if err != nil && raw == nil {
 		return nil, err
 	}
@@ -341,7 +341,7 @@ func (e *editSession) review(ctx context.Context, preconfirmed bool) (string, er
 // browseEdit runs hoist edit from hoist browse, with the navigator suspended.
 func (a *App) browseEdit(s *Session, c remote.Client) func(string) (string, error) {
 	return func(p string) (string, error) {
-		p = rootRel(c, s.Target.RemoteRoot, p)
+		p = rootRel(c, s.Target.LiveRoot(), p)
 		limit, _ := format.ParseSize(DefaultMaxEditSize)
 		ctx := context.Background()
 		pause := func(err error) (string, error) {

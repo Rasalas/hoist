@@ -106,6 +106,27 @@ func TestDoctorFindsExposedFiles(t *testing.T) {
 	}
 }
 
+func TestDoctorWalksPublicDir(t *testing.T) {
+	t.Parallel()
+	dir := project(t, "staging")
+	files := doctorServer()
+	files["/www/public/backup.sql"] = "CREATE TABLE"
+	mem := fakeServer(t, files)
+	s := &site{}
+	s.start(t, dir, mem)
+	// Only files below public/ count, at URLs relative to it; .hoist/ lies outside the web root.
+	write(t, dir, ".hoist/config.toml", strings.Replace(readFile(t, dir, ".hoist/config.toml"), "[targets.web]\n", "[targets.web]\npublic_dir = \"public\"\n", 1))
+	doc, code, out := doctorJSON(t, dir)
+	if code != 0 || len(doc.Checks) != 1 || doc.Checks[0].Path != "backup.sql" {
+		t.Fatalf("code %d %+v\n%s", code, doc, out)
+	}
+	for _, p := range s.paths {
+		if p != "/backup.sql" {
+			t.Errorf("fetched %s", p)
+		}
+	}
+}
+
 func TestDoctorPassesWhenTheSiteRefuses(t *testing.T) {
 	t.Parallel()
 	dir := project(t, "staging")

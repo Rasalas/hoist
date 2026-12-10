@@ -85,7 +85,7 @@ func (a *App) Mark(ctx context.Context, o MarkOptions) error {
 		defer release()
 	}
 	a.emit(Busy{Text: "Reading the deploy marker"})
-	current, raw, err := meta.Store{C: c, Root: t.RemoteRoot}.ReadMarker(ctx)
+	current, raw, err := meta.Store{C: c, Root: t.MetaRoot()}.ReadMarker(ctx)
 	a.emit(Idle{})
 	rep.MarkerChecked, rep.Marker = err == nil, current
 	a.targetCard(s, append(c.status(), markerNotes(current, err == nil)...))

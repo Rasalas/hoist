@@ -116,7 +116,7 @@ func (pl *planned) wantsMarker() bool {
 
 // readMarker reads the server's .hoist/ folder: the deploy marker and the include manifest.
 func (pl *planned) readMarker(ctx context.Context, c remote.Client) error {
-	st, err := meta.Store{C: c, Root: pl.sess.Target.RemoteRoot}.ReadState(ctx)
+	st, err := meta.Store{C: c, Root: pl.sess.Target.MetaRoot()}.ReadState(ctx)
 	if err != nil {
 		return err
 	}
@@ -297,7 +297,7 @@ func (pl *planned) checkIncludes(ctx context.Context, c remote.Client) error {
 		_, err := os.Lstat(filepath.Join(pl.mapper.LocalDir, filepath.FromSlash(rel)))
 		return errors.Is(err, fs.ErrNotExist)
 	}
-	chk, err := deploy.CompareIncludes(ctx, c, pl.sess.Target.RemoteRoot, local, scoped, gone)
+	chk, err := deploy.CompareIncludes(ctx, c, pl.sess.Target.LiveRoot(), local, scoped, gone)
 	if err != nil {
 		return fmt.Errorf("compare include files: %w", err)
 	}

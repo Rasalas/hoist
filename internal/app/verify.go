@@ -128,7 +128,7 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 		}
 		a.emit(Busy{Text: "Looking for files only on the server"})
 		for _, dir := range extraDirs(pl, o.Paths) {
-			ex, err := deploy.Extra(ctx, c, pl.sess.Target.RemoteRoot, dir, known, skip)
+			ex, err := deploy.Extra(ctx, c, pl.sess.Target.LiveRoot(), dir, known, skip)
 			if err != nil {
 				return Failure(err)
 			}
@@ -176,7 +176,7 @@ func verifyWants(pl *planned, args []string, commit string, blobs *gitdiff.Blobs
 				continue
 			}
 			rel = filepath.ToSlash(rel)
-			items = append(items, deploy.Item{Op: deploy.Upload, Rel: rel, Local: abs, Remote: remote.Join(m.Target.RemoteRoot, rel), Size: tf.Size})
+			items = append(items, deploy.Item{Op: deploy.Upload, Rel: rel, Local: abs, Remote: remote.Join(m.Target.LiveRoot(), rel), Size: tf.Size})
 		}
 		all, err := m.All()
 		if err != nil {
@@ -239,7 +239,7 @@ func wantFor(pl *planned, it deploy.Item, commit string, blobs *gitdiff.Blobs) (
 func extraDirs(pl *planned, args []string) []string {
 	m := pl.mapper
 	if len(args) == 0 {
-		return []string{m.Target.RemoteRoot}
+		return []string{m.Target.LiveRoot()}
 	}
 	var dirs []string
 	for _, p := range args {
@@ -251,7 +251,7 @@ func extraDirs(pl *planned, args []string) []string {
 		if err != nil || strings.HasPrefix(rel, "..") {
 			continue
 		}
-		dirs = append(dirs, remote.Join(m.Target.RemoteRoot, filepath.ToSlash(rel)))
+		dirs = append(dirs, remote.Join(m.Target.LiveRoot(), filepath.ToSlash(rel)))
 	}
 	return dirs
 }

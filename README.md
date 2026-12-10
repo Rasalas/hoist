@@ -286,7 +286,8 @@ ignore = ["/tests", "*.md"]
 | `include_with_ranges` | — | Accepted for older configs; range pushes check include files by default. |
 | `risky` | — | gitignore-style patterns added to the list of risky files. |
 | `allow_risky` | — | gitignore-style patterns for files that are never risky. |
-| `url` | — | The site's public address of `remote_root` (`https://example.com/shop`), for `hoist doctor`. |
+| `url` | — | The site's public address of the web root (`remote_root`, plus `public_dir`) (`https://example.com/shop`), for `hoist doctor`. |
+| `public_dir` | — | The web folder inside the deployed files, e.g. `public` for Laravel. `hoist doctor` looks for risky files below it and fetches them relative to `url`; `.hoist/` then lies outside the web root and is not fetched. |
 | `ignore_file` | `.gitignore` | Ignore file relative to the project root. |
 | `use_temp_file` | `true` | Upload everything to temp names first, then rename (two-phase upload). |
 | `strategy` | `auto` | How runs reach the server. `auto` picks it from the protocol; today every protocol uses `filephase` (the two-phase file upload), the only strategy so far. |

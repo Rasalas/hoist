@@ -359,3 +359,32 @@ func TestStrategyKey(t *testing.T) {
 		t.Errorf("unknown strategy: %v", err)
 	}
 }
+
+func TestLayoutRoots(t *testing.T) {
+	ft := &Target{Protocol: SFTP, RemoteRoot: "/www"}
+	if ft.MetaRoot() != "/www" || ft.LiveRoot() != "/www" || ft.SharedRoot() != "" || ft.WebRoot() != "/www" {
+		t.Errorf("filephase: %q %q %q %q", ft.MetaRoot(), ft.LiveRoot(), ft.SharedRoot(), ft.WebRoot())
+	}
+	ft.PublicDir = "public"
+	if ft.WebRoot() != "/www/public" {
+		t.Errorf("web root %q", ft.WebRoot())
+	}
+	rt := &Target{Protocol: SFTP, RemoteRoot: "app", Strategy: StrategyReleases, PublicDir: "public"}
+	if rt.MetaRoot() != "app" || rt.LiveRoot() != "app/current" || rt.SharedRoot() != "app/shared" || rt.WebRoot() != "app/current/public" {
+		t.Errorf("releases: %q %q %q %q", rt.MetaRoot(), rt.LiveRoot(), rt.SharedRoot(), rt.WebRoot())
+	}
+}
+
+func TestPublicDir(t *testing.T) {
+	base := "[targets.web]\nprotocol = \"sftp\"\nhost = \"h.example.invalid\"\nuser = \"u\"\nremote_root = \"/www\"\n"
+	for _, v := range []string{"public", "web/public", "public/"} {
+		if _, err := ParseTOML([]byte(base + "public_dir = \"" + v + "\"\n")); err != nil {
+			t.Errorf("public_dir %q: %v", v, err)
+		}
+	}
+	for _, v := range []string{"/public", "../public", ".", "a/../b", `a\\b`} {
+		if _, err := ParseTOML([]byte(base + "public_dir = \"" + v + "\"\n")); err == nil {
+			t.Errorf("public_dir %q accepted", v)
+		}
+	}
+}

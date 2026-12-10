@@ -80,7 +80,7 @@ func (a *App) Doctor(ctx context.Context, o DoctorOptions) error {
 	}
 	defer c.Close()
 	a.emit(Busy{Text: "Reading .hoist/ on the server"})
-	st, err := meta.Store{C: c, Root: t.RemoteRoot}.ReadState(ctx)
+	st, err := meta.Store{C: c, Root: t.MetaRoot()}.ReadState(ctx)
 	if err != nil {
 		return fail(Failure(err))
 	}
@@ -92,16 +92,19 @@ func (a *App) Doctor(ctx context.Context, o DoctorOptions) error {
 		size int64
 	}
 	var probes []probe
-	if st.MarkerRaw != nil {
-		probes = append(probes, probe{".hoist/" + meta.MarkerFile, int64(len(st.MarkerRaw))})
-	}
-	if st.IncludesRaw != nil {
-		probes = append(probes, probe{".hoist/" + meta.IncludesFile, int64(len(st.IncludesRaw))})
+	// The marker is only reachable over HTTP when .hoist/ lies in the web root.
+	if t.WebRoot() == t.MetaRoot() {
+		if st.MarkerRaw != nil {
+			probes = append(probes, probe{".hoist/" + meta.MarkerFile, int64(len(st.MarkerRaw))})
+		}
+		if st.IncludesRaw != nil {
+			probes = append(probes, probe{".hoist/" + meta.IncludesFile, int64(len(st.IncludesRaw))})
+		}
 	}
 	a.emit(Busy{Text: "Looking for risky files on the server"})
 	var risky []probe
-	root := strings.TrimSuffix(t.RemoteRoot, "/")
-	err = remote.Walk(ctx, c, t.RemoteRoot, func(e remote.Entry) error {
+	root := strings.TrimSuffix(t.WebRoot(), "/")
+	err = remote.Walk(ctx, c, t.WebRoot(), func(e remote.Entry) error {
 		rel := strings.TrimPrefix(strings.TrimPrefix(e.Path, root), "/")
 		if meta.IsReserved(e.Name) || rel == meta.Dir {
 			if e.IsDir {
@@ -109,7 +112,8 @@ func (a *App) Doctor(ctx context.Context, o DoctorOptions) error {
 			}
 			return nil
 		}
-		if !e.IsDir && m.Risk(filepath.Join(m.LocalDir, filepath.FromSlash(rel))) != "" {
+		// URLs are relative to the web root, risk rules to the deployed tree.
+		if !e.IsDir && m.Risk(filepath.Join(m.LocalDir, filepath.FromSlash(t.PublicDir), filepath.FromSlash(rel))) != "" {
 			risky = append(risky, probe{rel, e.Size})
 		}
 		return nil

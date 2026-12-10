@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -79,8 +80,10 @@ type Target struct {
 	// AllowRisky takes files off it (ADR 033).
 	Risky      []string `toml:"risky,omitempty"`
 	AllowRisky []string `toml:"allow_risky,omitempty"`
-	// SiteURL is the public address of the remote root, for hoist doctor.
+	// SiteURL is the public address of the web root, for hoist doctor.
 	SiteURL string `toml:"url,omitempty"`
+	// PublicDir is the web folder inside the deployed tree, e.g. "public" for Laravel.
+	PublicDir string `toml:"public_dir,omitempty"`
 
 	// Only set when read from sftp.json; never written back.
 	PlainPassword   string `toml:"-"`
@@ -156,6 +159,43 @@ func (t *Target) Login() string {
 	return url.User(t.User).String() + "@" + t.Host
 }
 
+// Release-folder layout below RemoteRoot.
+const (
+	CurrentLink = "current"
+	SharedDir   = "shared"
+)
+
+// IsReleases reports whether runs deploy into release folders behind a current symlink.
+func (t *Target) IsReleases() bool { return t.Strategy == StrategyReleases }
+
+// MetaRoot is where the server's .hoist/ folder lives: always the remote root.
+func (t *Target) MetaRoot() string { return t.RemoteRoot }
+
+// LiveRoot is the folder holding the deployed files: the remote root, or
+// its current symlink for a releases target.
+func (t *Target) LiveRoot() string {
+	if t.IsReleases() {
+		return remote.Join(t.RemoteRoot, CurrentLink)
+	}
+	return t.RemoteRoot
+}
+
+// SharedRoot holds files that outlive releases; empty for other targets.
+func (t *Target) SharedRoot() string {
+	if t.IsReleases() {
+		return remote.Join(t.RemoteRoot, SharedDir)
+	}
+	return ""
+}
+
+// WebRoot is the folder the web server serves: LiveRoot plus public_dir.
+func (t *Target) WebRoot() string {
+	if t.PublicDir == "" {
+		return t.LiveRoot()
+	}
+	return remote.Join(t.LiveRoot(), t.PublicDir)
+}
+
 // LocalDir returns the absolute local directory that maps to RemoteRoot.
 func (t *Target) LocalDir(projectRoot string) string {
 	if t.LocalRoot == "" {
@@ -177,6 +217,7 @@ func IsSecretRef(s string) bool {
 const (
 	StrategyAuto      = "auto"
 	StrategyFilePhase = "filephase"
+	StrategyReleases  = "releases"
 )
 
 func (t *Target) Validate() error {
@@ -215,11 +256,27 @@ func (t *Target) Validate() error {
 	default:
 		return fmt.Errorf("target %q: unknown strategy %q (want auto or filephase)", t.Name, t.Strategy)
 	}
+	if t.PublicDir != "" {
+		if err := checkRelDir(t.PublicDir); err != nil {
+			return fmt.Errorf("target %q: public_dir %w", t.Name, err)
+		}
+	}
 	if t.SiteURL != "" {
 		u, err := url.Parse(t.SiteURL)
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			return fmt.Errorf("target %q: url must be the site's address, like https://example.com/shop", t.Name)
 		}
+	}
+	return nil
+}
+
+// checkRelDir accepts a clean, relative, slash-separated folder inside the deployed tree.
+func checkRelDir(d string) error {
+	switch {
+	case strings.HasPrefix(d, "/") || strings.Contains(d, `\`):
+		return fmt.Errorf("%q must be relative to the project, with / separators", d)
+	case path.Clean(d) != strings.TrimSuffix(d, "/") || d == "." || d == ".." || strings.HasPrefix(d, "../"):
+		return fmt.Errorf("%q must be a plain folder inside the project", d)
 	}
 	return nil
 }

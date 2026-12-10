@@ -76,7 +76,7 @@ func (p Plan) Empty() bool { return len(p.Uploads) == 0 && len(p.Deletes) == 0 }
 
 // Mapper resolves local paths for one target.
 type Mapper struct {
-	LocalDir string // absolute local root mapped to RemoteRoot
+	LocalDir string // absolute local root mapped to the target's LiveRoot
 	Target   *config.Target
 
 	all      *ignore.Matcher // built-ins, ignore file, target ignore
@@ -200,7 +200,7 @@ func (m *Mapper) rel(abs string) (string, bool) {
 	return filepath.ToSlash(r), true
 }
 
-func (m *Mapper) remotePath(rel string) string { return remote.Join(m.Target.RemoteRoot, rel) }
+func (m *Mapper) remotePath(rel string) string { return remote.Join(m.Target.LiveRoot(), rel) }
 
 // FromChanges plans git changes. repoRoot is the git toplevel the paths are relative to.
 func (m *Mapper) FromChanges(repoRoot string, changes []gitdiff.Change) Plan {

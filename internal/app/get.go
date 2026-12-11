@@ -269,6 +269,11 @@ func (g *getter) add(rel, remotePath string, size int64) {
 		return
 	}
 	g.seen[rel] = true
+	if !filepath.IsLocal(filepath.FromSlash(rel)) {
+		// A server name like `..\x` would leave the local root on Windows.
+		g.rep.Skipped = append(g.rep.Skipped, GetSkip{rel, "a name this disk cannot hold"})
+		return
+	}
 	local := filepath.Join(g.pl.mapper.LocalDir, filepath.FromSlash(rel))
 	g.items = append(g.items, getItem{rel: rel, local: local, remote: remotePath, size: size})
 }

@@ -110,8 +110,12 @@ A push that brought the server to HEAD: every planned upload of an unrestricted 
 _Avoid_: full deploy
 
 **Drift**:
-A server file whose content differs from what hoist expected before changing it: edited on the server since the base, or added locally while it already exists remotely.
+A server file whose content differs from what hoist expected before changing it: edited on the server since the base, or added locally while it already exists remotely. Other line endings are not drift.
 _Avoid_: conflict, divergence
+
+**Other line endings**:
+Two text contents that are equal once every CRLF is an LF. hoist treats them as the same file where it knows the expected content, and names them apart. Lone CRs, trailing spaces, a byte order mark and a missing final newline are real differences; binary files never qualify.
+_Avoid_: whitespace changes, EOL drift
 
 **Pull**:
 Merging changes made on the server into the working tree with `hoist pull`: a three-way merge against the deployed commit (or the server copy an earlier pull merged), conflict markers when both sides changed the same lines. It never changes the server.

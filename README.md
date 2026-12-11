@@ -131,7 +131,7 @@ user = "web123"
 remote_root = "staging/httpdocs"
 local_root = "public"
 password = "pass://Clients/Example FTP/password"
-ignore = ["/tests", "*.md"]
+ignore = ["/tests/", "/docs/"]
 ```
 
 | Key | Default | Meaning |
@@ -363,6 +363,14 @@ hoist mark v2.3.0
 - **Paths.** `hoist push style.css templates/` uploads exactly those files or directories (recursively, ignore rules applied). Combined with `--since`, `--since-date` or `-u`, paths narrow the git changes instead.
 - **`--all`** uploads every deployable file below the local root. Files that are already identical on the server are skipped.
 - **Ignore rules**, gitignore syntax: `.git`, `.vscode` and `.hoist` always; the ignore file (`.gitignore` by default, `ignore_file`/`ignoreFile` to change it); the target's `ignore` patterns, relative to its local root.
+
+  Files that belong in the repository but not on the customer's server, such as internal documentation or the Docker setup, go there too:
+
+  ```toml
+  ignore = ["/docs/", "/docker/", "/compose.yml", "/README.md", "/AGENTS.md"]
+  ```
+
+  Name folders and files rather than a blanket `*.md`: that also hides Markdown the application reads at runtime, and neither `push` nor `verify` would tell you it is missing. **Ignoring a path does not remove copies that are already on the server.** `push` (also with `--all` and `--delete`), `verify` and `verify --extra` all leave ignored paths out, so the copies stay and `verify` does not report them. To remove them, start from a clean working tree: take the pattern out, delete the files locally without committing, run `hoist push -u --delete`, then put the files and the pattern back. On release targets the next push builds a release without them.
 - **Include patterns** (`include = ["/vendor/", "/dist/", "/config.production.php"]`) deploy files the ignore file excludes, such as Composer dependencies or built assets. They apply to explicit paths, `--all` and `verify`. A range only contains files git tracks, so after a rebuild a plain `push` would leave a stale `dist/` on the server:
   - Every range push compares include files with the **include manifest** hoist keeps on the server (`.hoist/includes.json`: the SHA-256, size and server time of every include file it uploaded, and a hash per folder). Local hashes are cached in `.hoist/cache/`, so unchanged files are not read again. Folders whose hash matches the manifest are skipped without listing them; changed and new files are uploaded.
   - A file the manifest records is trusted only if its folder's listing (taken when something else in the folder changed) still shows the recorded size and time; otherwise its content is compared. If the server copy differs from what hoist uploaded, the push stops with drift (exit 3) like any other file.
@@ -400,6 +408,7 @@ When a push uploads content that is in no commit (`-u`, explicit paths, or plann
 Before anything changes, hoist downloads every server file the push will overwrite or delete and compares it with the same file at the base commit. Added files that already exist on the server are compared too. Size only decides quickly that something differs; otherwise the content decides.
 
 - Files whose server copy differs (drift) stop the push with exit 3. In a terminal the plan marks them and Upload stays disabled until you deselect them (↑ into the list, `space`) or merge them with `p`; `enter` on a row shows its diff. Plain output lists them; `--show-diff` adds unified diffs.
+- A server copy that differs from the base only in its line endings is not drift: an editor or FTP client converted it, nobody edited it. The push goes ahead and replaces it with what git has, the plan names the file, and the backup keeps the original bytes for a rollback. Diffs leave line endings out too and name them in their first line. Include files, and files a rollback puts back, are known by checksum only and have to match exactly.
 - `--force` uploads anyway.
 - Right before the swap hoist looks again: after every file is staged under a temp name (or the new release is complete), it lists each folder of the run once more, asks FTP servers for the exact time (`MLST` or `MDTM`) of files written within the last minutes, and downloads only files neither can prove unchanged; on release targets it runs the checksums of `current/` again and reads `current` again. A file someone saved on the server during the review stops the run with exit 3 before anything goes live; run the push again to see the change, or `hoist pull` to merge it.
 - Files that already have the new content are left out of the run.
@@ -435,6 +444,7 @@ Backups are local. A rollback works on the machine that pushed, or in CI only if
 `hoist pull` brings changes someone made on the server into your local files instead of overwriting them. It merges each changed file with `git merge-file`: the file at the deployed commit (the deploy marker) is the base, your working-tree file one side, the server's file the other.
 
 - Without paths it finds the tracked files whose server copy differs from the deployed commit, the way `hoist verify` compares them (on release targets through the checksums of `current/`). With paths it handles exactly those; a file that exists only on the server is written only when you name it.
+- Line endings do not count: a server copy that differs only in them is left alone, and a merge keeps the line endings of your local file, whatever the server's are.
 - A clean merge updates the local file. A conflict writes git's markers (`<<<<<<< local`, `>>>>>>> server`) into it and exits 3; resolve it, then push.
 - Before a local file is written, its previous content goes to `.hoist/pulls/<time>-<target>/files/`, readable by you only; pull prints the folder.
 - Without a marker, for a file that was not in the deployed commit, or for a file uploaded uncommitted that you changed since, there is no common base: only the regions where both sides differ become conflicts.
@@ -500,11 +510,12 @@ hoist restore 20261210T093000Z-production wp-content/themes
 
 ### Verify
 
-`hoist verify` compares the server with the committed files at HEAD (`--ref` picks another commit) and lists files that are missing or differ. Before it starts it says what it compares and how, e.g. `Comparing 812 files of 1a2b3c4 by content (whole tree; --since for a range, --fast for sizes only)`. Sizes come from one directory listing per folder. Files of equal size are downloaded and compared by content unless `--fast`. Files deployed through `include` are compared with the working tree. A file the deploy marker records as uploaded uncommitted is expected to hold what hoist uploaded: it is listed as "uploaded uncommitted, recorded" and is not a mismatch.
+`hoist verify` compares the server with the committed files at HEAD (`--ref` picks another commit) and lists files that are missing or differ. Before it starts it says what it compares and how, e.g. `Comparing 812 files of 1a2b3c4 by content (whole tree; --since for a range, --fast for sizes only)`. Sizes come from one directory listing per folder. Files of equal size, and of a size that other line endings would explain, are downloaded and compared by content unless `--fast`. Files deployed through `include` are compared with the working tree. A file the deploy marker records as uploaded uncommitted is expected to hold what hoist uploaded: it is listed as "uploaded uncommitted, recorded" and is not a mismatch.
 
 - Without `--since` or paths it checks every file of the commit, which takes a while on FTP: each download needs its own data connection. `--since remote` checks only what changed since the last deploy.
 - `--since REF` / `--since-date DATE` checks only the files changed in that range, including that deleted files are gone from the server.
 - Paths limit the check to those files or folders.
+- Text files that differ only in their line endings (CRLF on the server, LF in git, or the other way round) match. hoist counts them apart and names the first five: `All 597 files match; 74 of them with other line endings`. With `--json` they are in `line_endings`, not in `problems`. `--fast` downloads nothing, so it can only say "different size, maybe only line endings" and exits 3.
 - `--extra` also lists files that only exist on the server. Ignored folders (uploads, cache) and `.hoist/` are skipped.
 - `--jobs N` lists and downloads over N connections at once (default 4). If the host allows fewer, hoist continues with what it got.
 - Without a terminal (`--plain`, a pipe, a log), progress appears on stderr after two seconds, about every tenth of the files: `Comparing with the server  120 of 812`.

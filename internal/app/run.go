@@ -92,7 +92,11 @@ func (o *op) backupDir() string {
 
 // relBackup is the backup folder relative to the project.
 func (o *op) relBackup() string {
-	return strings.TrimPrefix(o.backupDir(), o.sess.Project.Root+string(os.PathSeparator))
+	d := o.backupDir()
+	if r, err := filepath.Rel(o.sess.Project.Root, d); err == nil && !strings.HasPrefix(r, "..") {
+		return filepath.ToSlash(r)
+	}
+	return d
 }
 
 // discard drops the backup unless a run changed the server.

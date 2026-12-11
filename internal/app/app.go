@@ -101,11 +101,12 @@ func (a *App) AbsPath(p string) string {
 // dir is the working directory with its links resolved, as git reports paths.
 func (a *App) dir() string { return realpath.Dir(a.RT.Dir) }
 
-// RelPath shows a path relative to the working directory when it lies below it.
+// RelPath shows a path relative to the working directory when it lies below
+// it, slash-separated on every OS.
 func (a *App) RelPath(p string) string {
 	for _, d := range []string{a.dir(), a.RT.Dir} {
 		if r, err := filepath.Rel(d, p); err == nil && !strings.HasPrefix(r, "..") {
-			return r
+			return filepath.ToSlash(r)
 		}
 	}
 	return p

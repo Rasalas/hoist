@@ -22,20 +22,21 @@ import (
 // Dir holds hoist's project files. It is never uploaded.
 const Dir = ".hoist"
 
-// Project-relative paths inside Dir.
-var (
-	FileName      = filepath.Join(Dir, "config.toml")       // committed, references only
-	LocalFileName = filepath.Join(Dir, "config.local.toml") // gitignored personal overrides
-	BackupsDir    = filepath.Join(Dir, "backups")           // gitignored deploy backups
-	SnapshotsDir  = filepath.Join(Dir, "snapshots")         // gitignored copies of the server (hoist backup)
-	PlansDir      = filepath.Join(Dir, "plans")             // gitignored plans saved by --plan
-	CacheDir      = filepath.Join(Dir, "cache")             // gitignored local hash cache
-	LogsDir       = filepath.Join(Dir, "logs")              // gitignored logs of hoist task run
-	PullsDir      = filepath.Join(Dir, "pulls")             // gitignored pulled record and local backups of hoist pull
+// Project-relative paths inside Dir, slash-separated as hoist shows them on
+// every OS; filepath.Join turns them into native paths.
+const (
+	FileName      = Dir + "/config.toml"       // committed, references only
+	LocalFileName = Dir + "/config.local.toml" // gitignored personal overrides
+	BackupsDir    = Dir + "/backups"           // gitignored deploy backups
+	SnapshotsDir  = Dir + "/snapshots"         // gitignored copies of the server (hoist backup)
+	PlansDir      = Dir + "/plans"             // gitignored plans saved by --plan
+	CacheDir      = Dir + "/cache"             // gitignored local hash cache
+	LogsDir       = Dir + "/logs"              // gitignored logs of hoist task run
+	PullsDir      = Dir + "/pulls"             // gitignored pulled record and local backups of hoist pull
 )
 
 // VSCodeFile is the VS Code SFTP extension config, relative to the project root.
-var VSCodeFile = filepath.Join(".vscode", "sftp.json")
+const VSCodeFile = ".vscode/sftp.json"
 
 // Protocols hoist understands.
 const (
@@ -618,6 +619,8 @@ func loadFile(root, path string) (*Project, error) {
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
 		rel = path
+	} else {
+		rel = filepath.ToSlash(rel)
 	}
 	p := &Project{Root: root, Source: rel}
 	localPath := filepath.Join(root, LocalFileName)

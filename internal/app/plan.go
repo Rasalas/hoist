@@ -157,6 +157,7 @@ func (pl *planned) build() error {
 			p.Uploads[i].Include = m.Included(it.Local)
 		}
 		pl.plan, pl.mode = p, modeAll
+		pl.skipLinkStubs()
 		pl.countDirty()
 		return nil
 	case pl.pathsOnly():
@@ -165,6 +166,7 @@ func (pl *planned) build() error {
 			return Usage(err)
 		}
 		pl.plan, pl.mode = p, modePaths
+		pl.skipLinkStubs()
 		pl.countDirty()
 		return nil
 	}
@@ -216,8 +218,32 @@ func (pl *planned) build() error {
 			return Usage(err)
 		}
 	}
+	pl.skipLinkStubs()
 	pl.countDirty()
 	return nil
+}
+
+// skipLinkStubs skips files git tracks as symlinks: without symlink support
+// (Git for Windows' default) the checkout holds a plain file with the target
+// path, which must not reach the server in place of the link.
+func (pl *planned) skipLinkStubs() {
+	if pl.repo == nil || len(pl.plan.Uploads) == 0 {
+		return
+	}
+	modes, err := pl.repo.Modes()
+	if err != nil {
+		return
+	}
+	keep := pl.plan.Uploads[:0]
+	for _, it := range pl.plan.Uploads {
+		rel, err := filepath.Rel(pl.repo.Root, it.Local)
+		if err == nil && modes[filepath.ToSlash(rel)] == gitdiff.ModeSymlink {
+			pl.plan.Skipped = append(pl.plan.Skipped, deploy.Skip{Path: filepath.ToSlash(rel), Reason: "symbolic link"})
+			continue
+		}
+		keep = append(keep, it)
+	}
+	pl.plan.Uploads = keep
 }
 
 // empty reports whether there is nothing to upload or delete, include files counted.

@@ -154,6 +154,11 @@ func (a *App) releaseSource(ctx context.Context, pl *planned) (*releaseSource, e
 	}
 	src.items = all.Uploads
 	pl.plan.Skipped = all.Skipped
+	for _, l := range ws.Unlinked {
+		if rel, err := filepath.Rel(pl.mapper.LocalDir, filepath.Join(pl.repo.Root, filepath.FromSlash(l))); err == nil && !strings.HasPrefix(rel, "..") {
+			pl.plan.Skipped = append(pl.plan.Skipped, deploy.Skip{Path: filepath.ToSlash(rel), Reason: "symbolic link"})
+		}
+	}
 	inTree := map[string]bool{}
 	for _, it := range src.items {
 		inTree[it.Rel] = true
@@ -221,11 +226,11 @@ func dirtyDeployable(pl *planned) ([]string, error) {
 // keeps none; files git does not track (build output) get it from a #! line,
 // as Git Bash decides.
 func execBits(pl *planned) func(rel, local string) bool {
-	modes, _ := pl.repo.Executable()
+	modes, _ := pl.repo.Modes()
 	prefix := filepath.ToSlash(mustRel(pl.repo.Root, pl.mapper.LocalDir))
 	return func(rel, local string) bool {
-		if x, ok := modes[path.Join(prefix, rel)]; ok {
-			return x
+		if m, ok := modes[path.Join(prefix, rel)]; ok {
+			return m == gitdiff.ModeExecutable
 		}
 		f, err := os.Open(local)
 		if err != nil {

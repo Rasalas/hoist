@@ -25,6 +25,9 @@ import (
 type Workspace struct {
 	// Root is the checkout; it mirrors the repository's top folder.
 	Root string
+	// Unlinked are the symlinks (slash paths) the checkout could not create:
+	// Windows without the symlink privilege.
+	Unlinked []string
 	base string // <cache>/<repo>
 }
 
@@ -104,7 +107,10 @@ func (w *Workspace) Extract(r io.Reader) error {
 				return err
 			}
 			if err := os.Symlink(h.Linkname, dest); err != nil {
-				return err
+				if !noSymlinks(err) {
+					return err
+				}
+				w.Unlinked = append(w.Unlinked, name)
 			}
 		}
 	}

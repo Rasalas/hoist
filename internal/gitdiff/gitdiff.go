@@ -304,21 +304,26 @@ func Tracked(file string) bool {
 	return err == nil
 }
 
-// Executable maps each file in the index to whether git records it as
-// executable (mode 100755).
-func (r *Repo) Executable() (map[string]bool, error) {
+// Index modes git records for files (git ls-files -s).
+const (
+	ModeExecutable = "100755"
+	ModeSymlink    = "120000"
+)
+
+// Modes maps each path in the index to its mode, such as ModeExecutable.
+func (r *Repo) Modes() (map[string]string, error) {
 	out, err := git(r.Root, "ls-files", "-s", "-z")
 	if err != nil {
 		return nil, err
 	}
-	m := map[string]bool{}
+	m := map[string]string{}
 	for _, rec := range splitZ(out) {
 		meta, path, ok := strings.Cut(rec, "\t")
 		if !ok {
 			continue
 		}
 		mode, _, _ := strings.Cut(meta, " ")
-		m[path] = mode == "100755"
+		m[path] = mode
 	}
 	return m, nil
 }

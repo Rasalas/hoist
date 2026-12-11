@@ -194,13 +194,14 @@ func TestLocalTaskCancelEndsTheWholeTree(t *testing.T) {
 	r := Runner{Executor: LocalExecutor{BaseEnv: os.Environ()}, Dir: dir}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
+		// pid appears only once written; a bare > would show it empty.
 		for !fileExists(filepath.Join(dir, "pid")) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		cancel()
 	}()
 	start := time.Now()
-	res := r.Run(ctx, Spec{Name: "sleep", Command: "sleep 30 & echo $! > pid; sleep 30", Local: true, Timeout: time.Minute}, 0, 1)
+	res := r.Run(ctx, Spec{Name: "sleep", Command: "sleep 30 & echo $! > pid.tmp && mv pid.tmp pid; sleep 30", Local: true, Timeout: time.Minute}, 0, 1)
 	// Under 5 seconds: no SIGKILL and no WaitDelay was needed.
 	if res.Status != Failed || time.Since(start) > 4*time.Second {
 		t.Errorf("cancel: %+v after %s", res, time.Since(start))

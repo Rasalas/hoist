@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"strings"
 	"testing"
@@ -51,5 +52,21 @@ func TestFTPDialGivesUpOnASilentServer(t *testing.T) {
 	_, err := Dial(context.Background(), Options{Endpoint: silentServer(t), Timeout: 200 * time.Millisecond})
 	if err == nil || !strings.Contains(err.Error(), "no answer within 200ms") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+func TestInterruptedKeepsTheCause(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := Interrupted(ctx, io.EOF); err != io.EOF {
+		t.Errorf("live context: %v", err)
+	}
+	cancel()
+	err := Interrupted(ctx, io.EOF)
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, io.EOF) || err.Error() != "context canceled" {
+		t.Errorf("ended context: %v", err)
+	}
+	if Interrupted(ctx, nil) != nil {
+		t.Error("nil stays nil")
 	}
 }

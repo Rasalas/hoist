@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+
+	"github.com/rasalas/hoist/internal/remote"
 )
 
 // StatusOptions are the flags of hoist status.
@@ -24,8 +26,9 @@ func (a *App) Status(ctx context.Context, o StatusOptions) error {
 	if pl.wantsMarker() && !o.Offline {
 		connected, err = a.readMarker(ctx, pl, o.TrustHost)
 		if err != nil {
-			if pl.rf.Since == "remote" {
-				return Failure(err)
+			// After ctrl+c the merge-base would hide the abort.
+			if pl.rf.Since == "remote" || ctx.Err() != nil {
+				return Failure(remote.Interrupted(ctx, err))
 			}
 			a.emit(Warn{Text: "could not read the deploy marker (" + err.Error() + "); falling back to the merge-base. --offline skips the connection.", Now: true})
 		}

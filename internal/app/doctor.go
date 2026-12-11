@@ -285,5 +285,9 @@ func (a *App) doctorChecks(ctx context.Context, s *Session, c remote.Client, m *
 		}
 		checks = append(checks, ch)
 	}
+	// Fetches cut off by ctrl+c are not answers.
+	if err := ctx.Err(); err != nil {
+		return nil, 0, 0, 0, err
+	}
 	return checks, unchecked, answered, len(probes), nil
 }

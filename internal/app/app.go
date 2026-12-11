@@ -362,7 +362,7 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 		client, err = c.dialer(ctx, opts)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", t.Host, err)
+		return nil, fmt.Errorf("connect to %s: %w", t.Host, remote.Interrupted(ctx, err))
 	}
 	for _, save := range c.saves {
 		if err := save(ctx); err != nil {

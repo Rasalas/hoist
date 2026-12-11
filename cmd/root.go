@@ -271,17 +271,22 @@ func Execute() {
 	if err == nil {
 		return
 	}
+	os.Exit(c.exit(err))
+}
+
+// exit reports a command's error and returns the process exit status.
+func (c *cli) exit(err error) int {
 	var ee *app.ExitError
 	switch {
-	case errors.Is(err, app.ErrCancelled):
-		fmt.Fprintln(rt.Stderr, "Aborted; nothing changed.")
+	case app.Aborted(err):
+		fmt.Fprintln(c.rt.Stderr, "Aborted; nothing changed.")
 	case errors.As(err, &ee) && ee.Err == nil:
 	default:
-		presenter.Failure(rt, presenter.Options{Plain: c.flags.plain || !c.ready}, err.Error())
+		presenter.Failure(c.rt, presenter.Options{Plain: c.flags.plain || !c.ready}, err.Error())
 	}
 	var caught os.Signal
 	if s := c.caught.Load(); s != nil {
 		caught = *s
 	}
-	os.Exit(exitStatus(err, caught))
+	return exitStatus(err, caught)
 }

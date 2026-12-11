@@ -71,9 +71,10 @@ func (r *reconnecting) Reconnect(ctx context.Context) error {
 	return err
 }
 
-func (r *reconnecting) List(ctx context.Context, dir string) ([]Entry, error) {
+func (r *reconnecting) List(ctx context.Context, dir string) (es []Entry, err error) {
+	defer func() { err = Interrupted(ctx, err) }()
 	c := r.current()
-	es, err := c.List(ctx, dir)
+	es, err = c.List(ctx, dir)
 	if err == nil || !IsConnLost(err) || ctx.Err() != nil {
 		return es, err
 	}
@@ -83,9 +84,10 @@ func (r *reconnecting) List(ctx context.Context, dir string) ([]Entry, error) {
 	return c.List(ctx, dir)
 }
 
-func (r *reconnecting) Stat(ctx context.Context, p string) (Entry, error) {
+func (r *reconnecting) Stat(ctx context.Context, p string) (e Entry, err error) {
+	defer func() { err = Interrupted(ctx, err) }()
 	c := r.current()
-	e, err := c.Stat(ctx, p)
+	e, err = c.Stat(ctx, p)
 	if err == nil || !IsConnLost(err) || ctx.Err() != nil {
 		return e, err
 	}
@@ -95,10 +97,11 @@ func (r *reconnecting) Stat(ctx context.Context, p string) (Entry, error) {
 	return c.Stat(ctx, p)
 }
 
-func (r *reconnecting) Download(ctx context.Context, p string, w io.Writer, limit int64) error {
+func (r *reconnecting) Download(ctx context.Context, p string, w io.Writer, limit int64) (err error) {
+	defer func() { err = Interrupted(ctx, err) }()
 	c := r.current()
 	cw := &countingWriter{w: w}
-	err := c.Download(ctx, p, cw, limit)
+	err = c.Download(ctx, p, cw, limit)
 	if err == nil || !IsConnLost(err) || cw.n > 0 || ctx.Err() != nil {
 		return err
 	}
@@ -109,23 +112,23 @@ func (r *reconnecting) Download(ctx context.Context, p string, w io.Writer, limi
 }
 
 func (r *reconnecting) MkdirAll(ctx context.Context, dir string) error {
-	return r.current().MkdirAll(ctx, dir)
+	return Interrupted(ctx, r.current().MkdirAll(ctx, dir))
 }
 
 func (r *reconnecting) Upload(ctx context.Context, rd io.Reader, p string) error {
-	return r.current().Upload(ctx, rd, p)
+	return Interrupted(ctx, r.current().Upload(ctx, rd, p))
 }
 
 func (r *reconnecting) Remove(ctx context.Context, p string) error {
-	return r.current().Remove(ctx, p)
+	return Interrupted(ctx, r.current().Remove(ctx, p))
 }
 
 func (r *reconnecting) Rename(ctx context.Context, from, to string) error {
-	return r.current().Rename(ctx, from, to)
+	return Interrupted(ctx, r.current().Rename(ctx, from, to))
 }
 
 func (r *reconnecting) RemoveDir(ctx context.Context, dir string) error {
-	return r.current().RemoveDir(ctx, dir)
+	return Interrupted(ctx, r.current().RemoveDir(ctx, dir))
 }
 
 func (r *reconnecting) Security() string { return r.current().Security() }
@@ -134,6 +137,21 @@ func (r *reconnecting) Close() error     { return r.current().Close() }
 
 // Home is the login directory of the current session.
 func (r *reconnecting) Home() string { return Home(r.current()) }
+
+// Interrupted marks err as caused by ctx when ctx ended during the call: a
+// connection closed by ctrl+c otherwise reports only EOF or a closed socket.
+func Interrupted(ctx context.Context, err error) error {
+	cerr := ctx.Err()
+	if err == nil || cerr == nil || errors.Is(err, cerr) {
+		return err
+	}
+	return &interrupted{err: err, cause: cerr}
+}
+
+type interrupted struct{ err, cause error }
+
+func (e *interrupted) Error() string   { return e.cause.Error() }
+func (e *interrupted) Unwrap() []error { return []error{e.err, e.cause} }
 
 type countingWriter struct {
 	w io.Writer

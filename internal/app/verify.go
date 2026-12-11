@@ -69,8 +69,8 @@ func (a *App) Verify(ctx context.Context, o VerifyOptions) error {
 	a.emit(Idle{})
 	a.targetCard(pl.sess, c.status())
 	if err := pl.readMarker(ctx, c); err != nil {
-		if pl.rf.Since == "remote" {
-			return fail(Failure(err))
+		if pl.rf.Since == "remote" || ctx.Err() != nil {
+			return fail(Failure(remote.Interrupted(ctx, err)))
 		}
 		a.emit(Warn{Text: "could not read the deploy marker, so files uploaded uncommitted count as mismatches: " + err.Error(), Now: true})
 	}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 )
@@ -55,10 +56,23 @@ func ExitCode(err error) int {
 	switch {
 	case err == nil:
 		return ExitOK
-	case errors.Is(err, ErrCancelled):
+	case Aborted(err):
 		return ExitAbort
 	case errors.As(err, &ee):
 		return ee.Code
 	}
 	return ExitFailure
+}
+
+// Aborted reports whether a person cancelled before anything changed: at a
+// prompt, or with ctrl+c or a hangup that ended the run's context (exit 130).
+func Aborted(err error) bool {
+	if errors.Is(err, ErrCancelled) {
+		return true
+	}
+	if !errors.Is(err, context.Canceled) {
+		return false
+	}
+	var ee *ExitError
+	return !errors.As(err, &ee) || ee.Code == ExitFailure
 }

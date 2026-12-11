@@ -166,17 +166,53 @@ func AsideName(remotePath, runID string) string { return TempName(remotePath, ru
 var leftoverRE = regexp.MustCompile(`^\..+\.hoist-[0-9a-f]+\.tmp(\.bak)?$`)
 
 // IsLeftover reports whether name is a temp or set-aside file of an
-// interrupted run, or an OPcache reset script one left behind.
-func IsLeftover(name string) bool { return leftoverRE.MatchString(name) || IsOpcacheScript(name) }
+// interrupted run, or a PHP agent script or agent file one left behind.
+func IsLeftover(name string) bool {
+	return leftoverRE.MatchString(name) || IsOpcacheScript(name) || IsAgentScript(name) || IsAgentFile(name)
+}
 
 var opcacheRE = regexp.MustCompile(`^hoist-opcache-[0-9a-f]{32}\.php$`)
 
 // OpcacheScript is the single-use script that resets OPcache through the
-// site (ADR 042); id is 32 random hex digits. It must end in .php to run.
+// site (ADR 042); id is 32 random hex digits.
 func OpcacheScript(dir, id string) string { return remote.Join(dir, "hoist-opcache-"+id+".php") }
 
-// IsOpcacheScript reports whether name is such a script.
+// IsOpcacheScript reports whether name is an OPcache script of hoist
+// before ADR 052 (ADR 042), so clean still finds one an old run left.
 func IsOpcacheScript(name string) bool { return opcacheRE.MatchString(name) }
+
+var (
+	agentRE     = regexp.MustCompile(`^hoist-agent-[0-9a-f]{32}\.php$`)
+	agentFileRE = regexp.MustCompile(`^hoist-agent-[0-9a-f]{32}\.(key|seq|status|tmp)$`)
+)
+
+// AgentScript is the temporary PHP agent in the web root (ADR 052); id is
+// 32 random hex digits. It must end in .php to run.
+func AgentScript(webRoot, id string) string { return remote.Join(webRoot, "hoist-agent-"+id+".php") }
+
+// IsAgentScript reports whether name is such a script.
+func IsAgentScript(name string) bool { return agentRE.MatchString(name) }
+
+// Files the agent keeps in .hoist/ below the remote root.
+const (
+	AgentKey    = "key"    // the signing key, when the script lies in public_dir
+	AgentSeq    = "seq"    // the last sequence number it accepted
+	AgentStatus = "status" // the running or last task's state and output tail
+	AgentTemp   = "tmp"    // the status while it is written
+)
+
+// AgentFile is one of the agent's files in .hoist/.
+func AgentFile(root, id, kind string) string {
+	return DirPath(root) + "/hoist-agent-" + id + "." + kind
+}
+
+// AgentFiles are all files agent id may leave in .hoist/.
+func AgentFiles(root, id string) []string {
+	return []string{AgentFile(root, id, AgentKey), AgentFile(root, id, AgentSeq), AgentFile(root, id, AgentStatus), AgentFile(root, id, AgentTemp)}
+}
+
+// IsAgentFile reports whether name is one of them.
+func IsAgentFile(name string) bool { return agentFileRE.MatchString(name) }
 
 var docrootAsideRE = regexp.MustCompile(`^.+\.hoist-old-[0-9a-f]+$`)
 

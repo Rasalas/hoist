@@ -93,6 +93,12 @@ func TestIsReserved(t *testing.T) {
 		"css/.app.css.hoist-zz.tmp":          false,
 		"css/app.css.hoist-0a1b2c3d.tmp":     false,
 		"wp-content/uploads/.hoist-notes.md": false,
+		"public/hoist-agent-0123456789abcdef0123456789abcdef.php": true,
+		".hoist/hoist-agent-0123456789abcdef0123456789abcdef.seq": true,
+		"hoist-agent-0123456789abcdef0123456789abcdef.status":     true,
+		"public/hoist-agent-0123.php":                             false,
+		"hoist-agent-0123456789abcdef0123456789abcdef.php.txt":    false,
+		"hoist-opcache-0123456789abcdef0123456789abcdef.php":      true,
 	} {
 		if IsReserved(p) != want {
 			t.Errorf("IsReserved(%q) != %v", p, want)

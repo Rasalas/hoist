@@ -27,9 +27,13 @@ only when key or agent logins fail. The target deploys release folders; hoist
 suggests shared paths and public_dir for Laravel (artisan) and WordPress
 (wp-config.php, wp-content).
 
-With --from-vscode, convert .vscode/sftp.json. Plaintext passwords are not
-copied: the target gets password = "keychain:hoist/<user>@<host>" and, when run
-in a terminal on macOS, hoist offers to move the password into the Keychain.`,
+With --from-vscode, convert .vscode/sftp.json, connectTimeout, sshConfigPath,
+agent, interactiveAuth and hop (as [[targets.X.jump]]) included. Plaintext
+passwords are not copied: the target and each jump host get
+password = "keychain:hoist/<user>@<host>" and, in a terminal, hoist offers to
+move the password into the system's credential store. hoist lists the fields
+it ignores on purpose (uploadOnSave, watcher, …) and warns about those it does
+not honor (filePerm, dirPerm, algorithms).`,
 		Example: `  hoist init --from-vscode
   hoist init --protocol sftp --host example.com --user deploy --remote-root /var/www/html
   hoist init --name staging --env staging --protocol ftps --host stage.example.com --user web

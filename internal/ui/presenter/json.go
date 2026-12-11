@@ -503,5 +503,12 @@ func doctorJSON(d *app.DoctorReport) map[string]any {
 	if d.Error != "" {
 		v["error"] = d.Error
 	}
+	if len(d.VSCodeIgnored) > 0 {
+		var ign []map[string]string
+		for _, f := range d.VSCodeIgnored {
+			ign = append(ign, map[string]string{"field": f, "reason": config.VSCodeReplaced(f)})
+		}
+		v["vscode_ignored"] = ign
+	}
 	return v
 }

@@ -172,3 +172,21 @@ func TestPushWarnsWhenTheMarkerIsPublic(t *testing.T) {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
 	}
 }
+
+func TestDoctorNamesTheSFTPJSONFieldsHoistIgnores(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, dir, ".vscode/sftp.json", `{"host": "h.example.invalid", "username": "u", "remotePath": "/", "uploadOnSave": true, "watcher": {"files": "**/*"}}`)
+	_, errOut, code := run(t, dir, "doctor")
+	if code != exitUsage || !strings.Contains(errOut, "has no url") {
+		t.Fatalf("code %d: %s", code, errOut)
+	}
+	out, _, _ := run(t, dir, "doctor", "--json")
+	if !strings.Contains(out, `"vscode_ignored": [`) || !strings.Contains(out, `"field": "uploadOnSave"`) || !strings.Contains(out, `"field": "watcher"`) {
+		t.Errorf("json: %s", out)
+	}
+	out, _, _ = run(t, dir, "doctor", "--plain")
+	if !strings.Contains(out, "uploadOnSave: hoist uploads when you run hoist push") {
+		t.Errorf("plain: %s", out)
+	}
+}

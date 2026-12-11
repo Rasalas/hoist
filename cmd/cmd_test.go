@@ -268,3 +268,59 @@ func TestVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestInitFromVSCodeCarriesConnectionFields(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, dir, ".vscode/sftp.json", `{
+	"name": "Shop", "host": "bastion.example.invalid", "username": "jump", "password": "jump-secret",
+	"privateKeyPath": "~/.ssh/bastion", "remotePath": "/var/www/shop", "connectTimeout": 30000,
+	"sshConfigPath": "~/.ssh/config.work", "uploadOnSave": true, "concurrency": 8, "filePerm": 644,
+	"hop": {"host": "app.example.invalid", "username": "deploy", "password": "app-secret", "interactiveAuth": ["424242"]}
+}`)
+	out, errOut, code := run(t, dir, "init", "--from-vscode")
+	if code != 0 {
+		t.Fatalf("code %d: %s", code, errOut)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".hoist", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(data)
+	for _, secret := range []string{"jump-secret", "app-secret", "424242"} {
+		if strings.Contains(s, secret) || strings.Contains(out+errOut, secret) {
+			t.Fatalf("%s leaked:\n%s\n%s%s", secret, s, out, errOut)
+		}
+	}
+	for _, want := range []string{`host = "app.example.invalid"`, `user = "deploy"`, `password = "keychain:hoist/deploy@app.example.invalid"`,
+		`connect_timeout = "30s"`, `ssh_config = "~/.ssh/config.work"`, "interactive_auth = true", "[[targets.shop.jump]]",
+		`host = "bastion.example.invalid"`, `private_key = "~/.ssh/bastion"`, `password = "keychain:hoist/jump@bastion.example.invalid"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("config.toml lacks %s:\n%s", want, s)
+		}
+	}
+	both := out + errOut
+	for _, want := range []string{"filePerm is not honored", "hoist ignores these .vscode/sftp.json fields on purpose",
+		"uploadOnSave: hoist uploads when you run hoist push", "concurrency: a push uploads over one connection", "interactiveAuth answers stay in"} {
+		if !strings.Contains(both, want) {
+			t.Errorf("output lacks %q:\n%s", want, both)
+		}
+	}
+
+	// Pushing from the sftp.json itself warns about filePerm, never about uploadOnSave.
+	_, errOut, _ = run(t, dir, "status", "-c", ".vscode/sftp.json")
+	if !strings.Contains(errOut, "filePerm is not honored") || strings.Contains(errOut, "uploadOnSave") {
+		t.Errorf("status warnings:\n%s", errOut)
+	}
+}
+
+func TestVSCodeHopWithRemoteKeyIsRefused(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, dir, ".vscode/sftp.json", `{"host": "bastion.example.invalid", "username": "jump", "remotePath": "/",
+	"hop": {"host": "app.example.invalid", "username": "deploy", "privateKeyPath": "/home/jump/.ssh/id_rsa"}}`)
+	_, errOut, code := run(t, dir, "status")
+	if code != exitUsage || !strings.Contains(errOut, "never reads keys from a server") {
+		t.Errorf("code %d: %s", code, errOut)
+	}
+}

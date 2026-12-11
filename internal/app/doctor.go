@@ -31,6 +31,8 @@ type DoctorReport struct {
 	// Unchecked counts risky server files beyond the probe limit.
 	Unchecked int
 	Error     string
+	// VSCodeIgnored are the sftp.json fields hoist ignores on purpose.
+	VSCodeIgnored []string
 }
 
 // DoctorCheck is one URL hoist doctor fetched.
@@ -55,7 +57,10 @@ func (a *App) Doctor(ctx context.Context, o DoctorOptions) error {
 		return err
 	}
 	t := s.Target
-	rep := &DoctorReport{Target: t, URL: t.SiteURL}
+	rep := &DoctorReport{Target: t, URL: t.SiteURL, VSCodeIgnored: t.VSCodeIgnored}
+	if note := vscodeIgnored(t); note != "" {
+		a.emit(Info{Text: note, Now: true})
+	}
 	fail := func(err error) error {
 		rep.Result, rep.Error, rep.ExitCode = "error", err.Error(), ExitCode(err)
 		a.emit(Report{Doc: rep})

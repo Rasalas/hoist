@@ -7,10 +7,11 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
-// vsEntry mirrors the fields hoist uses from the VS Code SFTP extensions
-// (Natizyskunk/vscode-sftp, sftp-neo). Unknown fields are ignored.
+// vsEntry is one sftp.json entry, or one profile merged over it. vsCheck
+// sorts the fields hoist does not read (vsfields.go).
 type vsEntry struct {
 	Name           string          `json:"name"`
 	Context        string          `json:"context"`
@@ -21,16 +22,17 @@ type vsEntry struct {
 	Password       *string         `json:"password"`
 	PrivateKeyPath string          `json:"privateKeyPath"`
 	Passphrase     json.RawMessage `json:"passphrase"`
+	Agent          string          `json:"agent"`
+	Interactive    json.RawMessage `json:"interactiveAuth"`
 	RemotePath     string          `json:"remotePath"`
 	Secure         json.RawMessage `json:"secure"`
-	SecureOptions  *struct {
-		RejectUnauthorized *bool  `json:"rejectUnauthorized"`
-		ServerName         string `json:"servername"`
-	} `json:"secureOptions"`
-	Ignore       []string `json:"ignore"`
-	IgnoreFile   string   `json:"ignoreFile"`
-	UploadOnSave bool     `json:"uploadOnSave"`
-	UseTempFile  *bool    `json:"useTempFile"`
+	SecureOptions  map[string]any  `json:"secureOptions"`
+	Ignore         []string        `json:"ignore"`
+	IgnoreFile     string          `json:"ignoreFile"`
+	UseTempFile    *bool           `json:"useTempFile"`
+	ConnectTimeout *float64        `json:"connectTimeout"` // milliseconds
+	SSHConfigPath  string          `json:"sshConfigPath"`
+	Hop            json.RawMessage `json:"hop"`
 }
 
 // ParseVSCode converts sftp.json content (object or array, optionally with
@@ -127,27 +129,23 @@ func ParseVSCode(data []byte) (targets []*Target, def string, warnings []string,
 }
 
 func vsTarget(m map[string]any) (*Target, []string, error) {
-	buf, err := json.Marshal(m)
-	if err != nil {
-		return nil, nil, err
-	}
 	var e vsEntry
-	if err := json.Unmarshal(buf, &e); err != nil {
+	if err := vsDecode(m, vsFields, &e); err != nil {
 		return nil, nil, err
 	}
-	var warns []string
+	warns, replaced := vsCheck(m, vsFields, "")
 	t := &Target{
-		DisplayName: e.Name,
-		Protocol:    strings.ToLower(e.Protocol),
-		Host:        e.Host,
-		Port:        e.Port,
-		User:        e.Username,
-		PrivateKey:  e.PrivateKeyPath,
-		RemoteRoot:  e.RemotePath,
-		LocalRoot:   e.Context,
-		Ignore:      e.Ignore,
-		IgnoreFile:  e.IgnoreFile,
-		UseTempFile: e.UseTempFile,
+		DisplayName:   e.Name,
+		Protocol:      strings.ToLower(e.Protocol),
+		Host:          e.Host,
+		Port:          e.Port,
+		User:          e.Username,
+		RemoteRoot:    e.RemotePath,
+		LocalRoot:     e.Context,
+		Ignore:        e.Ignore,
+		IgnoreFile:    e.IgnoreFile,
+		UseTempFile:   e.UseTempFile,
+		VSCodeIgnored: replaced,
 	}
 	if t.Protocol == "" {
 		t.Protocol = SFTP // extension default
@@ -169,33 +167,50 @@ func vsTarget(m map[string]any) (*Target, []string, error) {
 			}
 		}
 	}
-	if e.SecureOptions != nil && e.SecureOptions.RejectUnauthorized != nil && !*e.SecureOptions.RejectUnauthorized {
+	if v, ok := e.SecureOptions["rejectUnauthorized"].(bool); ok && !v {
 		f := false
 		t.TLSVerify = &f
 	}
-	if e.SecureOptions != nil && t.Protocol != SFTP {
-		t.TLSServerName = e.SecureOptions.ServerName
-	}
-	if e.Password != nil && *e.Password != "" {
-		if IsSecretRef(*e.Password) {
-			t.Password = *e.Password
-		} else {
-			t.PlainPassword = *e.Password
-			warns = append(warns, "plaintext password in sftp.json; move it to the system's credential store or Proton Pass (hoist init --from-vscode)")
+	if t.Protocol != SFTP {
+		t.TLSServerName, _ = e.SecureOptions["servername"].(string)
+		var keys []string
+		for k := range e.SecureOptions {
+			if !tlsOptions[k] {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			warns = append(warns, "secureOptions."+k+" is not honored: hoist uses Go's TLS settings and the system's certificates")
 		}
 	}
-	if len(e.Passphrase) > 0 {
-		var b bool
-		var s string
-		switch {
-		case json.Unmarshal(e.Passphrase, &b) == nil:
-			t.AskPassphrase = b
-		case json.Unmarshal(e.Passphrase, &s) == nil && s != "":
-			if IsSecretRef(s) {
-				t.Passphrase = s
-			} else {
-				t.PlainPassphrase = s
-				warns = append(warns, "plaintext key passphrase in sftp.json")
+	if e.ConnectTimeout != nil {
+		if ms := *e.ConnectTimeout; ms > 0 {
+			t.ConnectTimeout = (time.Duration(ms) * time.Millisecond).String()
+		} else {
+			warns = append(warns, "connectTimeout must be more than 0 milliseconds; hoist uses its default")
+		}
+	}
+	if t.Protocol == SFTP {
+		t.PrivateKey, t.SSHConfig = e.PrivateKeyPath, e.SSHConfigPath
+		t.Password, t.PlainPassword, warns = vsPassword(e.Password, "", warns)
+		t.Passphrase, t.PlainPassphrase, t.AskPassphrase, warns = vsPassphrase(e.Passphrase, "", warns)
+		t.Agent, warns = vsAgent(e.Agent, "", warns)
+		t.InteractiveAuth, t.PlainAnswers, warns = vsInteractive(e.Interactive, "", warns)
+		if len(e.Hop) > 0 && string(e.Hop) != "null" {
+			var err error
+			if warns, err = vsHops(t, e.Hop, warns); err != nil {
+				return nil, nil, err
+			}
+		}
+	} else {
+		t.Password, t.PlainPassword, warns = vsPassword(e.Password, "", warns)
+		if len(e.Hop) > 0 && string(e.Hop) != "null" {
+			return nil, nil, errors.New("hop only works with protocol sftp")
+		}
+		for _, k := range sftpOnly {
+			if _, ok := m[k]; ok {
+				warns = append(warns, k+" only applies to protocol sftp; hoist ignores it here")
 			}
 		}
 	}
@@ -203,9 +218,137 @@ func vsTarget(m map[string]any) (*Target, []string, error) {
 		t.Name = slug(e.Name)
 	}
 	if err := t.Validate(); err != nil {
-		return nil, nil, errors.New(strings.TrimPrefix(err.Error(), fmt.Sprintf("target %q: ", t.Name)))
+		msg := strings.TrimPrefix(err.Error(), fmt.Sprintf("target %q: ", t.Name))
+		if r, ok := m["remote"].(string); ok && t.Host == "" {
+			msg += fmt.Sprintf(" (remote %q names a remotefs.remote entry in VS Code's settings, which hoist cannot read)", r)
+		}
+		return nil, nil, errors.New(msg)
 	}
 	return t, warns, nil
+}
+
+// vsDecode decodes the known fields of m only: encoding/json matches names
+// regardless of case, the extension does not (a stray "remotepath" is no remotePath).
+func vsDecode(m map[string]any, fields map[string]vsField, e *vsEntry) error {
+	known := map[string]any{}
+	for k, v := range m {
+		if _, ok := fields[k]; ok {
+			known[k] = v
+		}
+	}
+	buf, err := json.Marshal(known)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(buf, e)
+}
+
+// vsHops maps hop onto jump hosts. In sftp.json the top-level login is the
+// first host and the last hop entry is the target, the reverse of ProxyJump.
+func vsHops(t *Target, raw json.RawMessage, warns []string) ([]string, error) {
+	var list []map[string]any
+	var one map[string]any
+	switch {
+	case json.Unmarshal(raw, &one) == nil:
+		if len(one) > 0 {
+			list = []map[string]any{one}
+		}
+	case json.Unmarshal(raw, &list) == nil:
+	default:
+		return nil, errors.New("hop must be an object or an array of objects")
+	}
+	if len(list) == 0 {
+		return warns, nil
+	}
+	first := &Jump{Host: t.Host, Port: t.Port, User: t.User, Password: t.Password, PlainPassword: t.PlainPassword,
+		PrivateKey: t.PrivateKey, Passphrase: t.Passphrase, PlainPassphrase: t.PlainPassphrase, AskPassphrase: t.AskPassphrase,
+		Agent: t.Agent, InteractiveAuth: t.InteractiveAuth, PlainAnswers: t.PlainAnswers}
+	t.Jumps = []*Jump{first}
+	for i, h := range list {
+		where := fmt.Sprintf("hop %d: ", i+1)
+		if h == nil {
+			return nil, fmt.Errorf("hop %d is not an object", i+1)
+		}
+		if k, ok := h["privateKeyPath"].(string); ok && k != "" {
+			return nil, fmt.Errorf("hop %d: privateKeyPath %q is a key file on the previous host, and hoist never reads keys from a server; "+
+				"list the jump hosts as ProxyJump in ~/.ssh/config with keys on this computer, and remove hop", i+1, k)
+		}
+		w, _ := vsCheck(h, vsHopFields, where)
+		warns = append(warns, w...)
+		var e vsEntry
+		if err := vsDecode(h, vsHopFields, &e); err != nil {
+			return nil, fmt.Errorf("hop %d: %w", i+1, err)
+		}
+		j := &Jump{Host: e.Host, Port: e.Port, User: e.Username}
+		if j.Host == "" {
+			return nil, fmt.Errorf("hop %d: host is required", i+1)
+		}
+		j.Password, j.PlainPassword, warns = vsPassword(e.Password, where, warns)
+		j.Passphrase, j.PlainPassphrase, j.AskPassphrase, warns = vsPassphrase(e.Passphrase, where, warns)
+		j.Agent, warns = vsAgent(e.Agent, where, warns)
+		j.InteractiveAuth, j.PlainAnswers, warns = vsInteractive(e.Interactive, where, warns)
+		t.Jumps = append(t.Jumps, j)
+	}
+	last := t.Jumps[len(t.Jumps)-1]
+	t.Jumps = t.Jumps[:len(t.Jumps)-1]
+	t.Host, t.Port, t.User = last.Host, last.Port, last.User
+	t.Password, t.PlainPassword = last.Password, last.PlainPassword
+	t.PrivateKey, t.Passphrase, t.PlainPassphrase, t.AskPassphrase = "", last.Passphrase, last.PlainPassphrase, last.AskPassphrase
+	t.Agent, t.InteractiveAuth, t.PlainAnswers = last.Agent, last.InteractiveAuth, last.PlainAnswers
+	return warns, nil
+}
+
+func vsPassword(pw *string, where string, warns []string) (ref, plain string, _ []string) {
+	if pw == nil || *pw == "" {
+		return "", "", warns
+	}
+	if IsSecretRef(*pw) {
+		return *pw, "", warns
+	}
+	return "", *pw, append(warns, where+"plaintext password in sftp.json; move it to the system's credential store or Proton Pass (hoist init --from-vscode)")
+}
+
+func vsPassphrase(raw json.RawMessage, where string, warns []string) (ref, plain string, ask bool, _ []string) {
+	var b bool
+	var s string
+	switch {
+	case len(raw) == 0:
+	case json.Unmarshal(raw, &b) == nil:
+		ask = b
+	case json.Unmarshal(raw, &s) == nil && s != "":
+		if IsSecretRef(s) {
+			ref = s
+		} else {
+			plain = s
+			warns = append(warns, where+"plaintext key passphrase in sftp.json")
+		}
+	}
+	return ref, plain, ask, warns
+}
+
+func vsAgent(agent, where string, warns []string) (string, []string) {
+	if strings.EqualFold(agent, "pageant") {
+		return "", append(warns, where+"agent \"pageant\" is not honored: hoist does not talk to Pageant; it uses the OpenSSH agent (SSH_AUTH_SOCK or IdentityAgent)")
+	}
+	return agent, warns
+}
+
+// vsInteractive reads interactiveAuth: true, or predefined answers, which
+// are secrets in plaintext.
+func vsInteractive(raw json.RawMessage, where string, warns []string) (bool, []string, []string) {
+	var b bool
+	var answers []string
+	switch {
+	case len(raw) == 0:
+	case json.Unmarshal(raw, &b) == nil:
+		return b, nil, warns
+	case json.Unmarshal(raw, &answers) == nil:
+		if len(answers) > 0 {
+			warns = append(warns, where+"interactiveAuth holds answers in plaintext in sftp.json; set it to true and hoist asks for them")
+		}
+		return true, answers, warns
+	}
+	return false, nil, warns
 }
 
 func prefix(name string, ws []string) []string {

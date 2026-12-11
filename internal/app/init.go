@@ -225,43 +225,66 @@ func (a *App) initFromVSCode(ctx context.Context, cwd, dest string) error {
 	if err != nil {
 		return Usage(err)
 	}
+	a.warnings(p)
 	f := config.ToFile(p)
 
 	// Offer to move plaintext passwords into the credential store. The value
 	// never touches disk outside it.
 	warn := func(m string) { a.emit(Warn{Text: m, Now: true}) }
 	r := a.RT.newResolver(nil, warn)
+	type plain struct{ name, login, ref, value string }
+	var plains []plain
 	for _, t := range p.Targets {
-		if t.PlainPassword == "" {
-			continue
+		for i, j := range t.Jumps {
+			if j.PlainPassword != "" {
+				plains = append(plains, plain{t.Name + " (jump host " + j.Host + ")", j.User + "@" + j.Host, f.Targets[t.Name].Jumps[i].Password, j.PlainPassword})
+			}
 		}
-		ref := f.Targets[t.Name].Password
+		if t.PlainPassword != "" {
+			plains = append(plains, plain{t.Name, t.User + "@" + t.Host, f.Targets[t.Name].Password, t.PlainPassword})
+		}
+	}
+	for _, pw := range plains {
 		store := false
 		if a.RT.SecretStore != nil && a.RT.StdinTTY {
-			if store, err = a.Ask.YesNo(fmt.Sprintf("Move the password for %s (%s@%s) from sftp.json into the %s?", t.Name, t.User, t.Host, secret.StoreName()), true); err != nil {
+			if store, err = a.Ask.YesNo(fmt.Sprintf("Move the password for %s (%s) from sftp.json into the %s?", pw.name, pw.login, secret.StoreName()), true); err != nil {
 				return err
 			}
 		}
 		if !store {
-			warn(fmt.Sprintf("%s: password not stored; hoist will ask for it and offer to save it on first connect", t.Name))
+			warn(fmt.Sprintf("%s: password not stored; hoist will ask for it and offer to save it on first connect", pw.name))
 			continue
 		}
-		if err := r.Save(ctx, ref, t.PlainPassword); err != nil {
-			warn(fmt.Sprintf("%s: %v", t.Name, err))
+		if err := r.Save(ctx, pw.ref, pw.value); err != nil {
+			warn(fmt.Sprintf("%s: %v", pw.name, err))
 			continue
 		}
-		a.emit(Pass{Text: fmt.Sprintf("%s: password saved to the %s as %s", t.Name, secret.StoreName(), ref)})
+		a.emit(Pass{Text: fmt.Sprintf("%s: password saved to the %s as %s", pw.name, secret.StoreName(), pw.ref)})
 	}
 	if err := a.writeConfig(dest, f); err != nil {
 		return err
 	}
 	for _, t := range p.Targets {
-		if t.PlainPassword != "" {
-			a.emit(Info{Text: "Remove the plaintext \"password\" from " + config.VSCodeFile + " once hoist works for you.", Now: true})
-			break
+		if note := vscodeIgnored(t); note != "" {
+			a.emit(Info{Text: note, Now: true})
+		}
+		if len(t.PlainAnswers) > 0 || hopAnswers(t) {
+			a.emit(Info{Text: t.Name + ": the interactiveAuth answers stay in " + config.VSCodeFile + "; interactive_auth = true makes hoist ask for them", Now: true})
 		}
 	}
+	if len(plains) > 0 {
+		a.emit(Info{Text: "Remove the plaintext \"password\" from " + config.VSCodeFile + " once hoist works for you.", Now: true})
+	}
 	return nil
+}
+
+func hopAnswers(t *config.Target) bool {
+	for _, j := range t.Jumps {
+		if len(j.PlainAnswers) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) writeConfig(dest string, f *config.File) error {

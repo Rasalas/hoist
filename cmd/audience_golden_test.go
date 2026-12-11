@@ -124,6 +124,22 @@ func TestAudienceVerify(t *testing.T) {
 	checkAudience(t, "verify.json.txt", audienceRun(t, dir, "verify", "--extra", "--json"))
 }
 
+func TestAudienceVerifyLineEndings(t *testing.T) {
+	t.Parallel()
+	dir := audienceProject(t)
+	write(t, dir, "shop/cart.php", "<?php\nreturn [];\n")
+	write(t, dir, "shop/vat.php", "<?php\nreturn 19;\n")
+	git(t, dir, "config", "core.autocrlf", "false")
+	git(t, dir, "add", "shop")
+	git(t, dir, "commit", "-qm", "shop")
+	files := atBase()
+	files["/www/index.php"], files["/www/css/site.css"] = "v2", "body{}"
+	files["/www/shop/cart.php"], files["/www/shop/vat.php"] = "<?php\r\nreturn [];\r\n", "<?php\r\nreturn 19;\r\n"
+	fakeServer(t, files)
+	checkAudience(t, "verify-eol.plain.txt", audienceRun(t, dir, "verify")+audienceRun(t, dir, "verify", "--fast"))
+	checkAudience(t, "verify-eol.json.txt", audienceRun(t, dir, "verify", "--json"))
+}
+
 // A second release push: the upload into a copy of the live release, the
 // shared links, the tasks, the switch and the removal of the oldest release.
 func TestAudienceRelease(t *testing.T) {

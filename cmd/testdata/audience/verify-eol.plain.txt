@@ -1,0 +1,32 @@
+$ hoist verify
+hoist verify   <project> | web
+
+| [STAGING]  web  sftp://u@deploy.example.invalid:22/www  |  .hoist/config.toml
+| ok signed in | memory
+
+Comparing 4 files of <sha> by content (whole tree; --since for a range, --fast for sizes only)
+
+| All 4 files match; 2 of them with other line endings
+| compared with HEAD | <sha> <date> shop
+| only the line endings differ  shop/cart.php  (local LF, server CRLF)
+| only the line endings differ  shop/vat.php  (local LF, server CRLF)
+
+--- stderr
+--- exit 0
+$ hoist verify --fast
+hoist verify   <project> | web
+
+| [STAGING]  web  sftp://u@deploy.example.invalid:22/www  |  .hoist/config.toml
+| ok signed in | memory
+
+Comparing 4 files of <sha> by size only (whole tree; --since for a range)
+
+| 2 of 4 files do not match | 0 extra on the server
+| compared with HEAD | <sha> <date> shop | sizes only
+| ! different size, maybe only line endings  shop/cart.php  (local 17 B, server 19 B)
+| ! different size, maybe only line endings  shop/vat.php  (local 17 B, server 19 B)
+| --fast downloads nothing; without it, hoist tells other line endings from real differences
+
+--- stderr
+exit 3
+--- exit 3

@@ -214,7 +214,7 @@ func (a *App) drifted(ctx context.Context, c remote.Client, pl *planned, pu *pul
 		byRemote[it.Remote] = it
 		wants = append(wants, deploy.Want{Rel: it.Rel, Remote: it.Remote, Size: int64(len(data)), Content: func() ([]byte, error) { return data, nil }})
 	}
-	checks, summed, err := a.releaseSums(ctx, c, pl, wants, nil)
+	checks, summed, err := a.releaseSums(ctx, c, pl, wants, false, nil)
 	if !summed && err == nil {
 		checks, err = deploy.Verify(ctx, c, wants, deploy.VerifyOptions{Jobs: DefaultJobs, Dial: a.moreConns(c),
 			Warn:     func(m string) { a.emit(Info{Text: m, Now: true}) },

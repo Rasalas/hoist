@@ -127,9 +127,11 @@ type VerifyReport struct {
 	Extra    []deploy.Check
 	// Overlay are files that differ from the commit but hold what the
 	// marker records as uploaded uncommitted (ADR 036); they are not mismatches.
-	Overlay   []deploy.Check
-	ExtraDone bool
-	Error     string
+	Overlay []deploy.Check
+	// LineEndings are files that differ only in line endings (ADR 054); they are not mismatches.
+	LineEndings []deploy.Check
+	ExtraDone   bool
+	Error       string
 }
 
 // BackupList is hoist rollback --list.

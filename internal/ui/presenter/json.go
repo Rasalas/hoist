@@ -365,12 +365,17 @@ type jsonVerify struct {
 	ExtraDone bool           `json:"extra_checked"`
 	// Overlay are files holding what the marker records as uploaded uncommitted.
 	Overlay []deploy.Check `json:"overlay"`
-	Error   string         `json:"error,omitempty"`
+	// LineEndings are files that differ only in line endings; they count as matching (ADR 054).
+	LineEndings []deploy.Check `json:"line_endings"`
+	Error       string         `json:"error,omitempty"`
 }
 
 func verifyJSON(v *app.VerifyReport) jsonVerify {
 	out := jsonVerify{Schema: Schema, Command: "verify", Target: targetJSON(v.Target), Ref: v.Ref, Commit: v.Commit, Scope: v.Scope, Base: baseJSON(v.Base),
-		Fast: v.Fast, Checked: v.Checked, Result: v.Result, ExitCode: v.ExitCode, Problems: v.Problems, Extra: v.Extra, ExtraDone: v.ExtraDone, Error: v.Error, Overlay: v.Overlay}
+		Fast: v.Fast, Checked: v.Checked, Result: v.Result, ExitCode: v.ExitCode, Problems: v.Problems, Extra: v.Extra, ExtraDone: v.ExtraDone, Error: v.Error, Overlay: v.Overlay, LineEndings: v.LineEndings}
+	if out.LineEndings == nil {
+		out.LineEndings = []deploy.Check{}
+	}
 	if out.Overlay == nil {
 		out.Overlay = []deploy.Check{}
 	}

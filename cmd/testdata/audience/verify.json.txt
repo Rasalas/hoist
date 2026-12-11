@@ -44,7 +44,8 @@ $ hoist verify --extra --json
     }
   ],
   "extra_checked": true,
-  "overlay": []
+  "overlay": [],
+  "line_endings": []
 }
 --- stderr
 exit 3

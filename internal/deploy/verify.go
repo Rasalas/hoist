@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/rasalas/hoist/internal/eol"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
 )
@@ -23,8 +24,8 @@ type Want struct {
 	Remote string
 	Absent bool
 	Size   int64
-	// Content returns the expected bytes; it is only called for files whose
-	// remote size matches.
+	// Content returns the expected bytes; it is not called for missing files.
+	// Without it a size difference is final.
 	Content func() ([]byte, error)
 }
 
@@ -37,6 +38,8 @@ const (
 	VerifyExtra      = "extra"      // only on the server
 	// VerifyOverlay: the server holds what the marker records as uploaded uncommitted (ADR 036).
 	VerifyOverlay = "overlay"
+	// VerifyLineEndings: text that differs only in line endings (ADR 054).
+	VerifyLineEndings = "line-endings"
 )
 
 // Check is the verdict for one file.
@@ -48,12 +51,20 @@ type Check struct {
 	RemoteSize int64  `json:"remote_size"`
 	// SizeOnly is set when the sizes matched and the content was not compared.
 	SizeOnly bool `json:"size_only,omitempty"`
+	// LocalEOL and RemoteEOL name the line endings (LF, CRLF, mixed) of a VerifyLineEndings file.
+	LocalEOL  string `json:"local_eol,omitempty"`
+	RemoteEOL string `json:"remote_eol,omitempty"`
+	// MaybeLineEndings is set when line endings alone could explain the size
+	// of a VerifyDiffers file whose content was not compared (Fast).
+	MaybeLineEndings bool `json:"maybe_line_endings,omitempty"`
 }
 
 // VerifyOptions tune Verify.
 type VerifyOptions struct {
 	// Fast compares sizes only.
 	Fast bool
+	// Exact reports files that differ only in line endings as VerifyDiffers.
+	Exact bool
 	// Jobs is how many connections list and download at once; Dial opens
 	// the ones besides c. Without Dial, Jobs is 1.
 	Jobs int
@@ -67,8 +78,8 @@ type VerifyOptions struct {
 }
 
 // Verify compares the server with wants. Each directory is listed once;
-// files of equal size are downloaded and hashed unless o.Fast is set.
-// Checks are in the order of wants.
+// files of equal size, and of a size that other line endings would explain,
+// are downloaded and hashed unless o.Fast is set. Checks are in the order of wants.
 func Verify(ctx context.Context, c remote.Client, wants []Want, o VerifyOptions) ([]Check, error) {
 	total := len(wants)
 	var mu sync.Mutex
@@ -95,7 +106,8 @@ func Verify(ctx context.Context, c remote.Client, wants []Want, o VerifyOptions)
 		byDir[d] = append(byDir[d], i)
 	}
 	out := make([]Check, len(wants))
-	var need []int // equal sizes: compare contents
+	var need []int  // compare contents
+	var other []int // another size: line endings may explain it
 	err := p.each(ctx, len(dirs), func(ctx context.Context, cl remote.Client, k int) error {
 		list, err := cl.List(ctx, dirs[k])
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -122,6 +134,10 @@ func Verify(ctx context.Context, c remote.Client, wants []Want, o VerifyOptions)
 				ch.Status = VerifyMissing
 			case e.Size != w.Size:
 				ch.Status = VerifyDiffers
+				if !o.Exact && w.Content != nil {
+					other = append(other, i)
+					n--
+				}
 			case o.Fast:
 				ch.SizeOnly = true
 			default:
@@ -138,15 +154,26 @@ func Verify(ctx context.Context, c remote.Client, wants []Want, o VerifyOptions)
 	if err != nil {
 		return nil, err
 	}
+	for _, i := range other {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		fits, err := fitsLineEndings(wants[i], out[i].RemoteSize)
+		if err != nil {
+			return nil, err
+		}
+		if fits && !o.Fast {
+			need = append(need, i)
+			continue
+		}
+		out[i].MaybeLineEndings = fits
+		decided(1)
+	}
 	sort.Ints(need) // download in the order of wants
 	err = p.each(ctx, len(need), func(ctx context.Context, cl remote.Client, k int) error {
 		i := need[k]
-		same, err := sameContent(ctx, cl, wants[i])
-		if err != nil {
+		if err := compareContent(ctx, cl, wants[i], &out[i], o.Exact); err != nil {
 			return err
-		}
-		if !same {
-			out[i].Status = VerifyDiffers
 		}
 		decided(1)
 		return nil
@@ -266,17 +293,36 @@ func (p *pool) close() {
 	p.opened, p.idle = nil, nil
 }
 
-func sameContent(ctx context.Context, c remote.Client, w Want) (bool, error) {
+// fitsLineEndings reports whether other line endings alone could give w that size.
+func fitsLineEndings(w Want, size int64) (bool, error) {
 	want, err := w.Content()
 	if err != nil {
 		return false, err
 	}
-	h := sha256.New()
-	if err := c.Download(ctx, w.Remote, h, w.Size+1); err != nil {
-		return false, err
+	return eol.Of(want).Fits(size), nil
+}
+
+// compareContent downloads a server file and decides ch.
+func compareContent(ctx context.Context, c remote.Client, w Want, ch *Check, exact bool) error {
+	want, err := w.Content()
+	if err != nil {
+		return err
 	}
-	sum := sha256.Sum256(want)
-	return bytes.Equal(h.Sum(nil), sum[:]), nil
+	h := eol.NewHasher()
+	if err := c.Download(ctx, w.Remote, h, max(w.Size, ch.RemoteSize)+1); err != nil {
+		return err
+	}
+	have := h.Digest()
+	if have.Size == int64(len(want)) && have.Sum == sha256.Sum256(want) {
+		ch.Status = VerifyOK
+		return nil
+	}
+	ch.Status = VerifyDiffers
+	if local := eol.Of(want); !exact && local.Same(have) {
+		ch.Status, ch.RemoteSize = VerifyLineEndings, have.Size
+		ch.LocalEOL, ch.RemoteEOL = local.Style(), have.Style()
+	}
+	return nil
 }
 
 // Extra walks dir below root and returns server files that are neither
@@ -325,8 +371,9 @@ func MatchesRecorded(ctx context.Context, c remote.Client, remotePath string, e 
 // VerifySums compares wants below base with the server's sha256 tool in one
 // command run in dir (the real folder behind base). ok is false when the
 // server has no such tool; the caller compares the usual way then. start
-// runs once the tool is known to be there.
-func VerifySums(ctx context.Context, c remote.Client, base, dir string, wants []Want, start func()) (out []Check, ok bool, err error) {
+// runs once the tool is known to be there. Files with another checksum are
+// downloaded when line endings could explain their size, unless fast.
+func VerifySums(ctx context.Context, c remote.Client, base, dir string, wants []Want, fast bool, start func()) (out []Check, ok bool, err error) {
 	sc, isShell := remote.AsShell(c)
 	if !isShell {
 		return nil, false, nil
@@ -386,6 +433,15 @@ func VerifySums(ctx context.Context, c remote.Client, base, dir string, wants []
 			ch.Status, ch.RemoteSize = VerifyDiffers, 0
 			if e, err := c.Stat(ctx, w.Remote); err == nil && !e.IsDir && !missing {
 				ch.RemoteSize = e.Size
+				fits, err := fitsLineEndings(w, e.Size)
+				if err != nil {
+					return nil, true, err
+				}
+				if ch.MaybeLineEndings = fits && fast; fits && !fast {
+					if err := compareContent(ctx, c, w, &ch, false); err != nil {
+						return nil, true, err
+					}
+				}
 			} else {
 				ch.Status = VerifyMissing
 			}

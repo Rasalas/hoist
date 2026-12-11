@@ -1,0 +1,47 @@
+$ hoist verify --json
+{
+  "schema": 1,
+  "command": "verify",
+  "target": {
+    "name": "web",
+    "env": "staging",
+    "protocol": "sftp",
+    "host": "deploy.example.invalid",
+    "port": 22,
+    "user": "u",
+    "remote_root": "/www"
+  },
+  "ref": "HEAD",
+  "commit": "<sha>",
+  "scope": "all",
+  "fast": false,
+  "checked": 4,
+  "result": "match",
+  "exit_code": 0,
+  "problems": [],
+  "extra": [],
+  "extra_checked": false,
+  "overlay": [],
+  "line_endings": [
+    {
+      "path": "shop/cart.php",
+      "remote": "/www/shop/cart.php",
+      "status": "line-endings",
+      "local_size": 17,
+      "remote_size": 19,
+      "local_eol": "LF",
+      "remote_eol": "CRLF"
+    },
+    {
+      "path": "shop/vat.php",
+      "remote": "/www/shop/vat.php",
+      "status": "line-endings",
+      "local_size": 17,
+      "remote_size": 19,
+      "local_eol": "LF",
+      "remote_eol": "CRLF"
+    }
+  ]
+}
+--- stderr
+--- exit 0

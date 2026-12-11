@@ -121,7 +121,7 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 	if err != nil {
 		return err
 	}
-	checks, summed, err := a.releaseSums(ctx, c, pl, wants, func() {
+	checks, summed, err := a.releaseSums(ctx, c, pl, wants, o.Fast, func() {
 		a.emit(Remark{Text: verifyScope(pl, rep, len(wants), "by checksum on the server", command), Gap: true})
 	})
 	if !summed && err == nil {
@@ -155,6 +155,10 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 			return Failure(err)
 		} else if ok {
 			rep.Overlay = append(rep.Overlay, ch)
+			continue
+		}
+		if ch.Status == deploy.VerifyLineEndings {
+			rep.LineEndings = append(rep.LineEndings, ch)
 			continue
 		}
 		rep.Problems = append(rep.Problems, ch)
@@ -203,13 +207,13 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 // releaseSums compares a release target's live files with the server's
 // sha256 tool in one command; summed is false elsewhere, or without the
 // tool. start runs once the tool is known to be there.
-func (a *App) releaseSums(ctx context.Context, c remote.Client, pl *planned, wants []deploy.Want, start func()) (checks []deploy.Check, summed bool, err error) {
+func (a *App) releaseSums(ctx context.Context, c remote.Client, pl *planned, wants []deploy.Want, fast bool, start func()) (checks []deploy.Check, summed bool, err error) {
 	t := pl.sess.Target
 	if !t.IsReleases() || pl.live == nil || pl.live.Current == "" {
 		return nil, false, nil
 	}
 	a.held.touch()
-	return deploy.VerifySums(ctx, c, t.LiveRoot(), meta.ReleasePath(t.MetaRoot(), pl.live.Current), wants, func() {
+	return deploy.VerifySums(ctx, c, t.LiveRoot(), meta.ReleasePath(t.MetaRoot(), pl.live.Current), wants, fast, func() {
 		if start != nil {
 			start()
 		}
@@ -413,17 +417,20 @@ func verifyMessage(pl *planned, rep *VerifyReport, more ...Note) Message {
 		}
 		shown++
 	}
+	maybe := 0 // with --fast, listed after the others
 	for _, ch := range rep.Problems {
-		switch ch.Status {
-		case deploy.VerifyMissing:
+		switch {
+		case ch.Status == deploy.VerifyMissing:
 			add(badNote("missing on the server  " + ch.Rel))
-		case deploy.VerifyDiffers:
+		case ch.MaybeLineEndings:
+			maybe++
+		case ch.Status == deploy.VerifyDiffers:
 			detail := "same size, different content"
 			if ch.LocalSize != ch.RemoteSize {
 				detail = fmt.Sprintf("local %s, server %s", format.Size(ch.LocalSize), format.Size(ch.RemoteSize))
 			}
 			add(badNote("different  " + ch.Rel + "  (" + detail + ")"))
-		case deploy.VerifyUnexpected:
+		case ch.Status == deploy.VerifyUnexpected:
 			add(warnNote("deleted locally, still on the server  " + ch.Rel))
 		}
 	}
@@ -436,6 +443,7 @@ func verifyMessage(pl *planned, rep *VerifyReport, more ...Note) Message {
 	if shown > 200 {
 		notes = append(notes, muted(fmt.Sprintf("and %d more (--json lists all)", shown-200)))
 	}
+	notes = append(notes, lineEndingNotes(rep, maybe)...)
 	notes = append(notes, more...)
 	if rep.Result == "match" {
 		n := rep.Checked - len(rep.Overlay)
@@ -446,6 +454,12 @@ func verifyMessage(pl *planned, rep *VerifyReport, more ...Note) Message {
 		if rep.Fast {
 			msg += " by size"
 		}
+		switch k := len(rep.LineEndings); {
+		case k > 0 && k == n:
+			msg += " apart from line endings"
+		case k > 0:
+			msg += fmt.Sprintf("; %d of them with other line endings", k)
+		}
 		if rep.ExtraDone {
 			msg += "; no extra files on the server"
 		}
@@ -454,7 +468,42 @@ func verifyMessage(pl *planned, rep *VerifyReport, more ...Note) Message {
 		}
 		return Message{Kind: MessageOK, Title: []string{msg}, Notes: notes}
 	}
-	return Message{Kind: MessageFail, Notes: notes, Title: []string{
+	title := []string{
 		fmt.Sprintf("%d of %d %s do not match", len(rep.Problems), rep.Checked, plural(rep.Checked, "file")),
-		fmt.Sprintf("%d extra on the server", len(rep.Extra))}}
+		fmt.Sprintf("%d extra on the server", len(rep.Extra))}
+	if k := len(rep.LineEndings); k > 0 {
+		title = append(title, fmt.Sprintf("%d with other line endings", k))
+	}
+	return Message{Kind: MessageFail, Notes: notes, Title: title}
+}
+
+// maxLineEndingRows keeps the list short: a project can have hundreds.
+const maxLineEndingRows = 5
+
+// lineEndingNotes list the files that differ only in line endings, which
+// are no mismatch, and the maybe mismatches of --fast that could be such files.
+func lineEndingNotes(rep *VerifyReport, maybe int) []Note {
+	var notes []Note
+	for i, ch := range rep.LineEndings {
+		if i == maxLineEndingRows {
+			notes = append(notes, muted(fmt.Sprintf("and %d more that differ only in line endings (--json lists all)", len(rep.LineEndings)-i)))
+			break
+		}
+		notes = append(notes, muted(fmt.Sprintf("only the line endings differ  %s  (local %s, server %s)", ch.Rel, ch.LocalEOL, ch.RemoteEOL)))
+	}
+	if maybe == 0 {
+		return notes
+	}
+	shown := 0
+	for _, ch := range rep.Problems {
+		if !ch.MaybeLineEndings {
+			continue
+		}
+		if shown++; shown > maxLineEndingRows {
+			notes = append(notes, warnNote(fmt.Sprintf("and %d more, maybe only line endings (--json lists all)", maybe-maxLineEndingRows)))
+			break
+		}
+		notes = append(notes, warnNote(fmt.Sprintf("different size, maybe only line endings  %s  (local %s, server %s)", ch.Rel, format.Size(ch.LocalSize), format.Size(ch.RemoteSize))))
+	}
+	return append(notes, muted("--fast downloads nothing; without it, hoist tells other line endings from real differences"))
 }

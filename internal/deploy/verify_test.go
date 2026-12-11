@@ -99,3 +99,69 @@ func TestVerifyStopsAtTheFirstError(t *testing.T) {
 		t.Errorf("err %v", err)
 	}
 }
+
+func TestVerifyLineEndings(t *testing.T) {
+	t.Parallel()
+	text := "one\ntwo\nthree\n"
+	crlf := strings.ReplaceAll(text, "\n", "\r\n")
+	srv := remotetest.NewMem(map[string]string{
+		"www/crlf.php": crlf, "www/lf.php": text, "www/mixed.php": "one\r\ntwo\nthree\r\n", "www/swap.php": "a\nb\r\n",
+		"www/edit.php": "one\r\nTWO\r\nthree\r\n", "www/grown.php": text + "a whole new line that no line ending explains\n",
+		"www/logo.bin": "\x00\r\n\r\n",
+	})
+	wants := []Want{want("crlf.php", text), want("lf.php", crlf), want("mixed.php", text), want("swap.php", "a\r\nb\n"),
+		want("edit.php", text), want("grown.php", text), want("logo.bin", "\x00\n\n")}
+	var downloads []string
+	c := &remotetest.Faults{Client: srv, OnDownload: func(p string) error { downloads = append(downloads, p); return nil }}
+	status := func(o VerifyOptions) (string, []Check) {
+		t.Helper()
+		downloads = nil
+		checks, err := Verify(context.Background(), c, wants, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s []string
+		for _, ch := range checks {
+			s = append(s, ch.Status)
+		}
+		return strings.Join(s, " "), checks
+	}
+	got, checks := status(VerifyOptions{})
+	if want := "line-endings line-endings line-endings line-endings differs differs differs"; got != want {
+		t.Errorf("status %s\nwant   %s", got, want)
+	}
+	if ch := checks[0]; ch.LocalEOL != "LF" || ch.RemoteEOL != "CRLF" || ch.RemoteSize != int64(len(crlf)) {
+		t.Errorf("crlf.php: %+v", ch)
+	}
+	if ch := checks[2]; ch.RemoteEOL != "mixed" {
+		t.Errorf("mixed.php: %+v", ch)
+	}
+	// Neither a size no line ending explains nor a binary file is worth a download.
+	if want := "www/crlf.php www/lf.php www/mixed.php www/swap.php www/edit.php"; strings.Join(downloads, " ") != want {
+		t.Errorf("downloaded %v", downloads)
+	}
+
+	got, checks = status(VerifyOptions{Fast: true})
+	if want := "differs differs differs ok differs differs differs"; got != want || len(downloads) != 0 {
+		t.Errorf("fast: status %s, downloads %v", got, downloads)
+	}
+	for i, maybe := range []bool{true, true, true, false, true, false, false} {
+		if checks[i].MaybeLineEndings != maybe {
+			t.Errorf("fast: %s: maybe line endings %v", checks[i].Rel, !maybe)
+		}
+	}
+
+	if got, _ = status(VerifyOptions{Exact: true}); strings.Contains(got, VerifyLineEndings) || strings.Join(downloads, " ") != "www/swap.php" {
+		t.Errorf("exact: status %s, downloads %v", got, downloads)
+	}
+}
+
+// A want without content (include files compared by size) stays a size comparison.
+func TestVerifyWithoutContent(t *testing.T) {
+	t.Parallel()
+	srv := remotetest.NewMem(map[string]string{"www/a.js": "a\r\n"})
+	checks, err := Verify(context.Background(), srv, []Want{{Rel: "a.js", Remote: "www/a.js", Size: 2}}, VerifyOptions{Fast: true})
+	if err != nil || checks[0].Status != VerifyDiffers || checks[0].MaybeLineEndings {
+		t.Errorf("%+v %v", checks, err)
+	}
+}

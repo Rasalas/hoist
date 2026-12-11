@@ -210,11 +210,11 @@ func releaseSteps(r *app.ReleaseInfo) []view.Step {
 	return steps
 }
 
-// Failure prints the error that ended a run on stderr.
-func Failure(rt *app.Runtime, o Options, msg string) {
+// Failure prints the error that ended a run on stderr, with lines of explanation.
+func Failure(rt *app.Runtime, o Options, msg string, lines ...string) {
 	au := AudienceOf(rt, o)
 	th := theme.New(theme.Options{Plain: !au.Styled, Output: rt.Stdout, LookupEnv: rt.Env()})
-	failLines(th, rt.Stderr, app.Fail{Text: msg})
+	failLines(th, rt.Stderr, app.Fail{Text: msg, Lines: lines})
 }
 
 // UpdateNotice prints the daily update notice on stderr, after a blank line.

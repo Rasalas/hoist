@@ -180,8 +180,8 @@ func TestPhase1WithoutReconnectStopsAndSaysSo(t *testing.T) {
 	if out.State != Unchanged || !strings.Contains(out.Err.Error(), "reconnecting failed") {
 		t.Fatalf("%s %v", out.State, out.Err)
 	}
-	if len(out.Warnings) == 0 || !strings.Contains(out.Warnings[len(out.Warnings)-1], "hoist clean") {
-		t.Errorf("the temp file of a.php stays on a dead connection; warnings %v", out.Warnings)
+	if len(out.Left) != 2 || !strings.Contains(out.Left[0], "a.php.hoist-") || !strings.Contains(out.Left[1], "b.php.hoist-") {
+		t.Errorf("the temp file of a.php stays on a dead connection; left %v", out.Left)
 	}
 }
 

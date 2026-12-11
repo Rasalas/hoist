@@ -59,6 +59,9 @@ type Runtime struct {
 	// CacheDir holds build checkouts and caches; "" means $HOIST_CACHE_DIR,
 	// else hoist/ in the user cache folder. Tests set it.
 	CacheDir string
+	// RetryDelays are the waits before each new attempt after a transient
+	// network error, for reads and phase-1 uploads; nil means the defaults.
+	RetryDelays []time.Duration
 	// AgentHint is how long an SSH agent signature may take before hoist
 	// says it is waiting for the agent; 0 means 2 seconds.
 	AgentHint time.Duration

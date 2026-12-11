@@ -33,7 +33,7 @@ type op struct {
 func (a *App) newOp(s *Session, c remote.Client, kind string) *op {
 	t := s.Target
 	return &op{sess: s, client: c, spec: deploy.Spec{Strategy: s.Strategy, Kind: kind, Target: t.Name, Live: t.IsLive(), RemoteRoot: t.RemoteRoot, Temp: t.TempFile(),
-		Backups: deploy.Backups{Dir: filepath.Join(s.Project.Root, config.BackupsDir)}, Between: a.held.between()}}
+		Backups: deploy.Backups{Dir: filepath.Join(s.Project.Root, config.BackupsDir)}, Between: a.held.between(), RetryDelays: a.RT.RetryDelays}}
 }
 
 // inspect backs up the remote files the candidates touch into a new backup

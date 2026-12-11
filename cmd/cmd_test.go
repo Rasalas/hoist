@@ -30,9 +30,10 @@ func testRuntime(t *testing.T) *app.Runtime {
 		env[k] = os.Getenv(k)
 	}
 	rt := &app.Runtime{Dial: remote.Dial, Now: time.Now, Version: version.Get().Short(), TempDir: t.TempDir(), CacheDir: t.TempDir(),
-		LookupEnv: func(k string) (string, bool) { v, ok := env[k]; return v, ok },
-		Line:      func(string) (string, error) { return "", noTerminal },
-		YesNo:     func(string, bool) (bool, error) { return false, noTerminal }}
+		LookupEnv:   func(k string) (string, bool) { v, ok := env[k]; return v, ok },
+		Line:        func(string) (string, error) { return "", noTerminal },
+		YesNo:       func(string, bool) (bool, error) { return false, noTerminal },
+		RetryDelays: []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}}
 	runtimes.Store(t, rt)
 	t.Cleanup(func() { runtimes.Delete(t) })
 	return rt

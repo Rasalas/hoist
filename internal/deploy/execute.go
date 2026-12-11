@@ -119,8 +119,11 @@ type Outcome struct {
 	Stage       Stage    // where it stopped
 	RestoreErrs []error
 	Cleaned     []string
-	Warnings    []string
-	Took        time.Duration
+	// Left are temp files of this run that could not be removed after a
+	// failure before the swap; hoist clean removes them.
+	Left     []string
+	Warnings []string
+	Took     time.Duration
 	// Marker is what the run wrote as deployed.json (nil: none written);
 	// MarkerChanged is set when it wrote or removed the marker.
 	Marker        []byte
@@ -163,6 +166,7 @@ type runner struct {
 
 	includesRemoved bool // the old include manifest was removed in phase 2
 	warnings        []string
+	left            []string // temp files abortPhase1 could not remove
 	pruned          []string // Job.PruneDirs that were removed
 	rechecked       *Recheck
 	setup           bool // Hooks.Setup started; stop it at the end
@@ -211,7 +215,7 @@ func execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Out
 			out.Warnings = append(out.Warnings, err.Error())
 		}
 	}
-	out.Results, out.Took, out.RemovedDirs, out.Recheck = r.results, time.Since(start), r.pruned, r.rechecked
+	out.Results, out.Took, out.RemovedDirs, out.Recheck, out.Left = r.results, time.Since(start), r.pruned, r.rechecked, r.left
 	out.Warnings = append(out.Warnings, r.warnings...)
 	if job.Manifest != nil {
 		job.Manifest.State = map[OutcomeState]string{Complete: StateDeployed, MarkerFailed: StateDeployed, Unchanged: StateUnchanged,
@@ -344,12 +348,12 @@ func (r *runner) run() Outcome {
 		var err error
 		if job.Temp {
 			err = meta.Replace(r.live, r.c, r.temps[i], it.Remote, r.runID)
-			if err != nil && remote.IsConnLost(err) {
+			if err != nil && remote.Transient(err) {
 				err = r.recoverSwap(it, r.temps[i], err)
 			}
 		} else {
 			err = r.put(i, it, it.Remote)
-			if err != nil && remote.IsConnLost(err) {
+			if err != nil && remote.Transient(err) {
 				r.reconnect() // a partial file is put back by the restore below
 			}
 		}
@@ -398,7 +402,7 @@ func (r *runner) run() Outcome {
 			}
 		}
 		err := r.c.Remove(r.live, it.Remote)
-		if err != nil && remote.IsConnLost(err) {
+		if err != nil && remote.Transient(err) {
 			err = r.recoverDelete(it, err)
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -420,7 +424,7 @@ func (r *runner) run() Outcome {
 		}
 	}
 	err := r.writeMarker()
-	if err != nil && remote.IsConnLost(err) && r.reconnect() == nil {
+	if err != nil && remote.Transient(err) && r.reconnect() == nil {
 		err = r.writeMarker() // written through a temp name, so repeating it is safe
 	}
 	if err != nil {
@@ -454,7 +458,7 @@ func (r *runner) pruneDirs() {
 		}
 		r.between()
 		err := r.c.RemoveDir(r.live, d)
-		if err != nil && remote.IsConnLost(err) && r.reconnect() == nil {
+		if err != nil && remote.Transient(err) && r.reconnect() == nil {
 			if err = r.c.RemoveDir(r.live, d); errors.Is(err, fs.ErrNotExist) {
 				err = nil // removed before the connection dropped
 			}
@@ -501,26 +505,29 @@ func (r *runner) put(i int, it Item, dest string) error {
 	return nil
 }
 
-// abortPhase1 removes temp files and folders created for them; nothing is live yet.
+// abortPhase1 removes temp files and folders created for them; nothing is
+// live yet. Temp files it cannot remove are listed in r.left.
 func (r *runner) abortPhase1(from int) {
-	left, redialled := 0, false
+	redialled, gone := false, false
 	for k := 0; k < from && k < len(r.temps); k++ {
 		if r.temps[k] == "" {
 			continue
 		}
-		err := r.c.Remove(r.live, r.temps[k])
-		if err != nil && remote.IsConnLost(err) && !redialled {
+		var err error
+		if gone {
+			err = errors.New("no connection")
+		} else {
+			err = r.c.Remove(r.live, r.temps[k])
+		}
+		if err != nil && remote.Transient(err) && !redialled {
 			redialled = true
-			if r.reconnect() == nil {
+			if gone = r.reconnect() != nil; !gone {
 				err = r.c.Remove(r.live, r.temps[k])
 			}
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			left++
+			r.left = append(r.left, r.temps[k])
 		}
-	}
-	if left > 0 {
-		r.warn("%d temp %s could not be removed; hoist clean removes them", left, map[bool]string{true: "file", false: "files"}[left == 1])
 	}
 	r.removeNewDirs()
 	r.skipFrom(0) // staged files were never live

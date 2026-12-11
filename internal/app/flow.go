@@ -354,6 +354,7 @@ func (f *flow) outcome(out deploy.Outcome) {
 	r.Result = string(out.State)
 	r.Files = out.Results
 	r.Cleaned = append(r.Cleaned, out.Cleaned...)
+	r.Leftovers = append(r.Leftovers, out.Left...)
 	r.Warnings = append(r.Warnings, out.Warnings...)
 	r.RestoreErrors = nil
 	for _, e := range out.RestoreErrs {
@@ -421,8 +422,9 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 	}
 	counts[len(counts)-1] += " in " + format.Duration(out.Took)
 	notes := taskNotes(out.Tasks)
+	_, netFailure := explainNet(out.Err) // runFailure names the file
 	for _, r := range out.Results {
-		if r.Status == deploy.Failed {
+		if r.Status == deploy.Failed && !netFailure {
 			notes = append(notes, badNote(fmt.Sprintf("%s %s: %v", r.Item.Op, r.Item.Rel, r.Err)))
 		}
 	}
@@ -455,21 +457,31 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 		}
 		f.a.emit(Message{Kind: MessageOK, Title: append([]string{"Done"}, counts...), Notes: notes})
 	case deploy.Unchanged:
-		title := "Failed: " + errText(out.Err)
+		title, why, hint := runFailure(out, "Failed: ")
 		if ctx.Err() != nil {
-			title = "Stopped"
+			title, why, hint = "Stopped", nil, nil
 		}
-		notes = append(notes, muted("nothing on the server was changed; temp files were removed"))
-		f.a.emit(Message{Kind: MessageFail, Title: []string{title}, Notes: notes})
+		notes = append(append(notes, why...), leftNotes(out.Left)...)
+		f.a.emit(Message{Kind: MessageFail, Title: []string{title}, Notes: append(notes, hint...)})
 	case deploy.Restored:
-		notes = append(notes, muted(fmt.Sprintf("the %d %s already swapped were restored from the backup; the server is as before", sum.RolledBack, plural(sum.RolledBack, "file"))))
-		f.a.emit(Message{Kind: MessageFail, Title: []string{"Failed during the swap: " + errText(out.Err)}, Notes: notes})
+		title, why, hint := runFailure(out, "Failed during the swap: ")
+		notes = append(notes, why...)
+		notes = append(notes, muted(fmt.Sprintf("the %d %s already swapped %s restored from the backup; the live site is as before",
+			sum.RolledBack, plural(sum.RolledBack, "file"), plural(sum.RolledBack, "was", "were"))))
+		f.a.emit(Message{Kind: MessageFail, Title: []string{title}, Notes: append(notes, hint...)})
 	case deploy.Inconsistent:
+		title, why, hint := runFailure(out, "Server in a mixed state: ")
+		if len(why) > 0 {
+			title = "Server in a mixed state: " + lowerFirst(title)
+		}
+		notes = append(notes, why...)
 		for _, e := range out.RestoreErrs {
 			notes = append(notes, badNote("restore "+e.Error()))
 		}
+		notes = append(notes, textNote(fmt.Sprintf("live now: %d %s restored to the previous version, %d new or partly written (listed above)",
+			sum.RolledBack, plural(sum.RolledBack, "file"), len(out.RestoreErrs))))
 		notes = append(notes, textNote(fmt.Sprintf("the originals are in %s; fix the cause and run hoist rollback %s", o.relBackup(), o.backupID())))
-		f.a.emit(Message{Kind: MessageFail, Title: []string{"Server in a mixed state: " + errText(out.Err)}, Notes: notes})
+		f.a.emit(Message{Kind: MessageFail, Title: []string{title}, Notes: append(notes, hint...)})
 	case deploy.TaskFailed:
 		notes = append(notes, textNote("fix the cause and push again, or undo with hoist rollback "+o.backupID()))
 		f.a.emit(Message{Kind: MessageFail, Title: append([]string{"The files are live, but " + failedName(out.Tasks) + " failed"}, counts...), Notes: notes})
@@ -508,6 +520,56 @@ func markerUpdated(written []byte) string {
 		return "deploy marker updated"
 	}
 	return "deploy marker updated: " + gitdiff.Short(m.Commit) + " + " + overlaySummary(m.Overlay)
+}
+
+// runFailure is the title of a failed run and, for a network failure, the
+// likely cause and a hint; the raw error stays in --json.
+func runFailure(out deploy.Outcome, prefix string) (title string, why, hint []Note) {
+	p, ok := explainNet(out.Err)
+	if !ok {
+		return prefix + errText(out.Err), nil, nil
+	}
+	p.Read = false
+	for _, r := range out.Results {
+		if r.Status != deploy.Failed {
+			continue
+		}
+		switch {
+		case out.Stage == deploy.StageSwap:
+			p.What = "renaming " + r.Item.Rel + " into place"
+		case r.Item.Op == deploy.Delete:
+			p.What = "deleting " + r.Item.Rel
+		default:
+			p.What = "uploading " + r.Item.Rel
+		}
+		break
+	}
+	return p.Title(), []Note{textNote(upper(p.Cause) + ".")}, []Note{muted(p.Hint)}
+}
+
+// leftNotes say that the live site is unchanged and which temp files of
+// the run stay on the server.
+func leftNotes(left []string) []Note {
+	if len(left) == 0 {
+		return []Note{muted("nothing on the server was changed; temp files were removed")}
+	}
+	notes := []Note{warnNote(fmt.Sprintf("the live site is unchanged; %d temp %s of this run could not be removed, hoist clean removes %s",
+		len(left), plural(len(left), "file"), plural(len(left), "it", "them")))}
+	for i, l := range left {
+		if i == 10 {
+			notes = append(notes, muted(fmt.Sprintf("and %d more", len(left)-10)))
+			break
+		}
+		notes = append(notes, muted("  "+l))
+	}
+	return notes
+}
+
+func lowerFirst(s string) string {
+	if s == "" || s[0] < 'A' || s[0] > 'Z' {
+		return s
+	}
+	return string(s[0]-'A'+'a') + s[1:]
 }
 
 func errText(err error) string {

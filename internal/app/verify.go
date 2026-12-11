@@ -251,7 +251,7 @@ func (a *App) moreConns(c remote.Client) func(ctx context.Context) (remote.Clien
 		if err != nil {
 			return nil, err
 		}
-		return remote.Reconnecting(nc, remote.DialFunc(cn.dialer.dial)), nil
+		return a.reconnecting(nc, cn.dialer), nil
 	}
 }
 

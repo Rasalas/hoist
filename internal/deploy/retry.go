@@ -25,15 +25,26 @@ func (r *runner) delays() []time.Duration {
 
 func (r *runner) warn(f string, a ...any) { r.warnings = append(r.warnings, fmt.Sprintf(f, a...)) }
 
-// putRetry is put for phase 1: a lost connection is redialled and the
-// upload repeated from the start, a few times with growing waits. Temp
-// names are not live, so repeating an upload is safe.
+// putRetry is put for phase 1: after a transient network error the
+// session is redialled and the upload repeated from the start, a few times
+// with growing waits. Temp names are not live, so repeating it is safe.
 func (r *runner) putRetry(i int, it Item, dest string) error {
 	delays := r.delays()
 	for attempt := 0; ; attempt++ {
 		err := r.put(i, it, dest)
-		if err == nil || !remote.IsConnLost(err) || attempt >= len(delays) {
+		if err == nil && attempt > 0 {
+			r.warn("the connection failed while uploading %s; hoist reconnected and uploaded it again", it.Rel)
+		}
+		if err == nil || !remote.Transient(err) {
 			return err
+		}
+		if attempt >= len(delays) {
+			ne := &remote.NetError{Op: "upload", Path: dest, Err: err}
+			if errors.As(err, &ne) {
+				ne = &remote.NetError{Op: ne.Op, Path: ne.Path, Err: ne.Err}
+			}
+			ne.Attempts = attempt + 1
+			return ne
 		}
 		rd, ok := remote.AsRedialer(r.c)
 		if !ok {
@@ -44,13 +55,9 @@ func (r *runner) putRetry(i int, it Item, dest string) error {
 			return err
 		case <-time.After(delays[attempt]):
 		}
-		if rerr := rd.Reconnect(r.ctx); rerr != nil {
-			if attempt+1 >= len(delays) {
-				return fmt.Errorf("%w; reconnecting failed: %v", err, rerr)
-			}
-			continue
+		if rerr := rd.Reconnect(r.ctx); rerr != nil && attempt+1 >= len(delays) {
+			return fmt.Errorf("%w; reconnecting failed: %v", err, rerr)
 		}
-		r.warn("the connection dropped while uploading %s; hoist reconnected and uploaded it again", it.Rel)
 	}
 }
 

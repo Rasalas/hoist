@@ -282,7 +282,8 @@ func (c *cli) exit(err error) int {
 		fmt.Fprintln(c.rt.Stderr, "Aborted; nothing changed.")
 	case errors.As(err, &ee) && ee.Err == nil:
 	default:
-		presenter.Failure(c.rt, presenter.Options{Plain: c.flags.plain || !c.ready}, err.Error())
+		text, lines := app.Explain(err)
+		presenter.Failure(c.rt, presenter.Options{Plain: c.flags.plain || !c.ready}, text, lines...)
 	}
 	var caught os.Signal
 	if s := c.caught.Load(); s != nil {

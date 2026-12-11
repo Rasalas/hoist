@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"github.com/rasalas/hoist/internal/realpath"
 	"os"
 	"path/filepath"
@@ -191,8 +190,17 @@ func (a *App) connect(ctx context.Context, t *config.Target, trust bool) (*conn,
 		a.emit(Idle{})
 		return nil, err
 	}
-	// Reads redial after a lost session; the engine reconnects for writes it can repeat.
-	return &conn{Client: remote.Reconnecting(client, remote.DialFunc(d.dial)), dialer: d}, nil
+	// Reads retry after transient network errors; the engine reconnects for writes it can repeat.
+	return &conn{Client: a.reconnecting(client, d), dialer: d}, nil
+}
+
+// reconnecting wraps a session of d so that reads retry (remote.Reconnecting).
+func (a *App) reconnecting(c remote.Client, d *connector) remote.Client {
+	rc := remote.Reconnecting(c, remote.DialFunc(d.dial))
+	if a.RT.RetryDelays != nil {
+		remote.SetRetryDelays(rc, a.RT.RetryDelays)
+	}
+	return rc
 }
 
 // agentHint says so in the live region when the SSH agent takes a while to
@@ -411,7 +419,7 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 		client, err = c.dialer(ctx, opts)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", t.Host, remote.Interrupted(ctx, err))
+		return nil, &connectError{host: t.Host, err: remote.Interrupted(ctx, err)}
 	}
 	for _, save := range c.saves {
 		if err := save(ctx); err != nil {

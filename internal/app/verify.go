@@ -226,7 +226,7 @@ func verifyScope(pl *planned, rep *VerifyReport, n int, how, command string) str
 	if rep.Scope == "range" {
 		of = "changed in " + rangeLabel(pl)
 	}
-	s := fmt.Sprintf("Comparing %d %s %s with the server %s", n, plural(n, "file"), of, how)
+	s := fmt.Sprintf("Comparing %d %s %s %s", n, plural(n, "file"), of, how)
 	if command != "verify" || rep.Scope != "all" {
 		return s
 	}

@@ -500,7 +500,7 @@ hoist restore 20261210T093000Z-production wp-content/themes
 
 ### Verify
 
-`hoist verify` compares the server with the committed files at HEAD (`--ref` picks another commit) and lists files that are missing or differ. Before it starts it says what it compares and how, e.g. `Comparing 812 files of 1a2b3c4 with the server by content (whole tree; --since for a range, --fast for sizes only)`. Sizes come from one directory listing per folder. Files of equal size are downloaded and compared by content unless `--fast`. Files deployed through `include` are compared with the working tree. A file the deploy marker records as uploaded uncommitted is expected to hold what hoist uploaded: it is listed as "uploaded uncommitted, recorded" and is not a mismatch.
+`hoist verify` compares the server with the committed files at HEAD (`--ref` picks another commit) and lists files that are missing or differ. Before it starts it says what it compares and how, e.g. `Comparing 812 files of 1a2b3c4 by content (whole tree; --since for a range, --fast for sizes only)`. Sizes come from one directory listing per folder. Files of equal size are downloaded and compared by content unless `--fast`. Files deployed through `include` are compared with the working tree. A file the deploy marker records as uploaded uncommitted is expected to hold what hoist uploaded: it is listed as "uploaded uncommitted, recorded" and is not a mismatch.
 
 - Without `--since` or paths it checks every file of the commit, which takes a while on FTP: each download needs its own data connection. `--since remote` checks only what changed since the last deploy.
 - `--since REF` / `--since-date DATE` checks only the files changed in that range, including that deleted files are gone from the server.

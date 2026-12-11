@@ -143,6 +143,8 @@ type File struct {
 	Overlay bool
 	// Pulled marks a file hoist pull merged with the server's change (ADR 045).
 	Pulled bool
+	// LineEndings marks an upload that changes only line endings (ADR 054).
+	LineEndings bool
 }
 
 // Plan is a plan card.

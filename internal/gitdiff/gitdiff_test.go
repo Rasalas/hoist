@@ -324,3 +324,28 @@ func TestUnifiedDiff(t *testing.T) {
 		t.Errorf("equal = %q", d)
 	}
 }
+
+// A file with other line endings shows its real edits, not every line.
+func TestDiffAcrossLineEndings(t *testing.T) {
+	server, local := []byte("a\r\nb\r\nc\r\n"), []byte("a\nB\nc\n")
+	if add, del, ok := Count(server, local); add != 1 || del != 1 || !ok {
+		t.Errorf("Count = +%d -%d %v", add, del, ok)
+	}
+	d, err := UnifiedDiff("x (server)", server, "x (new)", local)
+	if want := "line endings: CRLF before, LF after\n--- x (server)\n+++ x (new)\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c"; err != nil || d != want {
+		t.Errorf("diff = %q, %v", d, err)
+	}
+	if d, _ = UnifiedDiff("x", server, "y", []byte("a\nb\nc\n")); d != "line endings: CRLF before, LF after" {
+		t.Errorf("only line endings: %q", d)
+	}
+	if add, del, _ := Count(server, []byte("a\nb\nc\n")); add+del != 0 {
+		t.Errorf("only line endings count as +%d -%d", add, del)
+	}
+	// The same style on both sides needs no note; a lone CR is content.
+	if d, _ = UnifiedDiff("x", []byte("a\r\n"), "y", []byte("b\r\n")); strings.Contains(d, "line endings") {
+		t.Errorf("same style: %q", d)
+	}
+	if add, del, _ := Count([]byte("a\n"), []byte("a\r\r\n")); add != 1 || del != 1 {
+		t.Errorf("a lone CR counts as +%d -%d", add, del)
+	}
+}

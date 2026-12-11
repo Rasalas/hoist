@@ -9,6 +9,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/eol"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
@@ -563,6 +564,7 @@ func offlinePlan(pl *planned, armed, allowRisky bool, notes []Note) Plan {
 			if local, err := os.ReadFile(it.Local); err == nil {
 				e, _ := base(it)
 				f.Add, f.Del, f.Lines = gitdiff.Count(e.Content, local)
+				f.LineEndings = eol.Only(e.Content, local)
 			}
 		}
 		p.Files = append(p.Files, f)

@@ -167,6 +167,9 @@ func Same(a, b []byte) bool {
 	return d.Fits(int64(len(b))) && d.Same(Of(b))
 }
 
+// Only reports whether a and b are text that differs in line endings and nothing else.
+func Only(a, b []byte) bool { return !bytes.Equal(a, b) && Same(a, b) }
+
 // ToLF returns text with every CRLF as LF. It returns b itself when nothing changes.
 func ToLF(b []byte) []byte {
 	if !bytes.Contains(b, []byte("\r\n")) {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/eol"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
@@ -167,8 +168,9 @@ func (o *op) planFile(it deploy.Item) File {
 	if err != nil {
 		return f
 	}
-	server, _ := o.serverCopy(it)
+	server, ok := o.serverCopy(it)
 	f.Add, f.Del, f.Lines = gitdiff.Count(server, local)
+	f.LineEndings = ok && eol.Only(server, local)
 	return f
 }
 

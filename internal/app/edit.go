@@ -15,6 +15,7 @@ import (
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/editor"
+	"github.com/rasalas/hoist/internal/eol"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/private"
@@ -365,7 +366,8 @@ func (e *editSession) review(ctx context.Context, preconfirmed bool) (string, er
 			return "no changes", nil
 		}
 		add, del, _ := gitdiff.Count(e.orig, content)
-		file := File{Path: e.rel, Change: Modified, Add: add, Del: del, Lines: true, Size: int64(len(content))}
+		file := File{Path: e.rel, Change: Modified, Add: add, Del: del, Lines: true, Size: int64(len(content)),
+			LineEndings: e.exists && eol.Only(e.orig, content)}
 		if !e.exists {
 			file.Change = Added
 		}

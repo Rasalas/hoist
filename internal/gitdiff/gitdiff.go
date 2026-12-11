@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rasalas/hoist/internal/eol"
 	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/realpath"
 )
@@ -439,8 +440,17 @@ func git(dir string, args ...string) (string, error) {
 }
 
 // UnifiedDiff renders a unified diff from a to b with git, labelled with the
-// given names. Binary content yields git's "Binary files differ" line.
+// given names. Binary content yields git's "Binary files differ" line. Text
+// is compared with LF line endings; a first line names them when they differ.
 func UnifiedDiff(aLabel string, a []byte, bLabel string, b []byte) (string, error) {
+	note := ""
+	if da, db := eol.Of(a), eol.Of(b); da.Text() && db.Text() {
+		sa, sb := da.Style(), db.Style()
+		if sa != "" && sb != "" && sa != sb || eol.Only(a, b) {
+			note = fmt.Sprintf("line endings: %s before, %s after", sa, sb)
+		}
+		a, b = eol.ToLF(a), eol.ToLF(b)
+	}
 	dir, err := private.MkdirTemp("", "hoist-diff-")
 	if err != nil {
 		return "", err
@@ -472,6 +482,9 @@ func UnifiedDiff(aLabel string, a []byte, bLabel string, b []byte) (string, erro
 			l = fmt.Sprintf("Binary files %s and %s differ", aLabel, bLabel)
 		}
 		lines = append(lines, l)
+	}
+	if note != "" {
+		lines = append([]string{note}, lines...)
 	}
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n"), nil
 }

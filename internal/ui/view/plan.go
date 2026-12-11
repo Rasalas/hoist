@@ -40,6 +40,8 @@ type File struct {
 	// uploaded uncommitted; such a delete is selected only on its own row.
 	Overlay bool
 	Pulled  bool // merged with the server's change by hoist pull
+	// LineEndings marks an upload that changes only line endings.
+	LineEndings bool
 }
 
 // DefaultBudget is how many rows a plan shows before it groups by folder.
@@ -235,6 +237,8 @@ func MakeRow(th theme.Theme, files []File, n *Node) Row {
 		r.Note = "(" + PulledNote + ")"
 	case f.Overlay:
 		r.Note = "(was uncommitted)"
+	case f.LineEndings:
+		r.Note = "(line endings only)"
 	}
 	if r.Note != "" {
 		r.NameW += 1 + lipgloss.Width(r.Note)

@@ -3,19 +3,22 @@ package gitdiff
 import (
 	"bytes"
 	"hash/maphash"
+
+	"github.com/rasalas/hoist/internal/eol"
 )
 
 // maxEdits bounds the diff search; beyond it counts are estimated.
 const maxEdits = 4000
 
 // Count returns how many lines turning a into b adds and removes, like the
-// numbers of git diff --numstat. ok is false for binary content (a NUL byte
+// numbers of git diff --numstat, except that CRLF and LF count as the same
+// line ending (ADR 054). ok is false for binary content (a NUL byte
 // in the first 8 KiB of either side).
 func Count(a, b []byte) (add, del int, ok bool) {
 	if isBinary(a) || isBinary(b) {
 		return 0, 0, false
 	}
-	x, y := hashLines(a), hashLines(b)
+	x, y := hashLines(eol.ToLF(a)), hashLines(eol.ToLF(b))
 	// Common prefix and suffix cost nothing and are the usual case.
 	for len(x) > 0 && len(y) > 0 && x[0] == y[0] {
 		x, y = x[1:], y[1:]

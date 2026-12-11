@@ -2,6 +2,7 @@ package editor
 
 import (
 	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -79,6 +80,22 @@ func TestResolveOrder(t *testing.T) {
 		got, err := Resolve(func(k string) string { return env[k] })
 		if err != nil || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%+v: Resolve() = %q, %v", c, got, err)
+		}
+	}
+}
+
+func TestCommandStartsNextToTheFileOnWindows(t *testing.T) {
+	getenv := func(k string) string {
+		if k == "VISUAL" {
+			return "notepad"
+		}
+		return ""
+	}
+	file := filepath.Join(t.TempDir(), "hoist-edit-1", ".htaccess")
+	for goos, want := range map[string]string{"windows": filepath.Dir(file), "linux": "", "darwin": ""} {
+		cmd, err := commandFor(goos, file, getenv)
+		if err != nil || cmd.Dir != want || cmd.Args[len(cmd.Args)-1] != file {
+			t.Errorf("%s: dir %q, args %q, %v", goos, cmd.Dir, cmd.Args, err)
 		}
 	}
 }

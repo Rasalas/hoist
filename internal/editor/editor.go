@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -38,12 +39,21 @@ func Resolve(getenv func(string) string) ([]string, error) {
 
 // Command returns the editor command for file, wired to the terminal.
 func Command(file string, getenv func(string) string) (*exec.Cmd, error) {
+	return commandFor(runtime.GOOS, file, getenv)
+}
+
+func commandFor(goos, file string, getenv func(string) string) (*exec.Cmd, error) {
 	args, err := Resolve(getenv)
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.Command(args[0], append(args[1:], file)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if goos == "windows" {
+		// A working folder cannot be deleted on Windows, and a GUI editor may
+		// outlive hoist: start it next to the file, not in the project.
+		cmd.Dir = filepath.Dir(file)
+	}
 	return cmd, nil
 }
 

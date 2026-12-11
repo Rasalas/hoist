@@ -15,9 +15,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/muesli/cancelreader"
+	"golang.org/x/term"
+
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/secret"
-	"golang.org/x/term"
+	"github.com/rasalas/hoist/internal/ui/console"
 )
 
 var (
@@ -28,10 +30,15 @@ var (
 )
 
 // terminal is where questions go: one file on Unix, two on Windows.
-type terminal struct{ in, out *os.File }
+type terminal struct {
+	in, out *os.File
+	stdin   bool // in is os.Stdin, which stays open
+}
 
 func (t terminal) Close() {
-	t.in.Close()
+	if !t.stdin {
+		t.in.Close()
+	}
 	if t.out != t.in {
 		t.out.Close()
 	}
@@ -62,27 +69,76 @@ func ask(question string, echo bool) (string, error) {
 	return ReadLine(in, t.out, echo)
 }
 
-// hangups makes a read from f end when SIGHUP or SIGTERM arrives; a
-// raw-mode prompt would otherwise outlive the run that asked.
+// hangups makes a read from f end when SIGHUP or SIGTERM arrives or the
+// Windows console goes away; a raw-mode prompt would otherwise outlive the
+// run that asked.
 func hangups(f *os.File) (io.Reader, func()) {
+	var in io.Reader = f
 	cr, err := cancelreader.NewReader(f)
-	if err != nil {
-		return f, func() {}
+	if err == nil {
+		in = cr
 	}
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGHUP, syscall.SIGTERM)
-	done := make(chan struct{})
+	done, hup := make(chan struct{}), make(chan struct{})
+	gone := console.Gone(done)
 	go func() {
 		select {
 		case <-ch:
-			cr.Cancel()
+		case <-gone:
 		case <-done:
+			return
+		}
+		close(hup)
+		if cr != nil {
+			cr.Cancel()
 		}
 	}()
-	return cr, func() {
+	return &stoppable{r: in, stop: hup}, func() {
 		signal.Stop(ch)
 		close(done)
-		cr.Close()
+		if cr != nil {
+			cr.Close()
+		}
+	}
+}
+
+// errHangup ends a read the terminal will never answer.
+var errHangup = errors.New("the terminal was closed")
+
+// stoppable returns from Read once stop closes, even while the read below
+// still waits: a console that went away may never answer it.
+type stoppable struct {
+	r    io.Reader
+	stop <-chan struct{}
+	res  chan readResult // the read in flight, nil when none
+}
+
+type readResult struct {
+	b   byte
+	n   int
+	err error
+}
+
+func (s *stoppable) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if s.res == nil {
+		s.res = make(chan readResult, 1)
+		go func(ch chan<- readResult) {
+			var b [1]byte
+			n, err := s.r.Read(b[:])
+			ch <- readResult{b[0], n, err}
+		}(s.res)
+	}
+	select {
+	case r := <-s.res:
+		s.res = nil
+		p[0] = r.b
+		return r.n, r.err
+	case <-s.stop:
+		return 0, errHangup
 	}
 }
 

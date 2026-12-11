@@ -52,7 +52,7 @@ func Run(ctx context.Context, a *app.App, o Options) error {
 	}
 	if !o.Keep {
 		defer func() {
-			if err := os.RemoveAll(s.Dir); err != nil {
+			if err := removeAll(s.Dir); err != nil {
 				out.Emit(app.Warn{Text: "could not remove the demo folder " + s.Dir + ": " + err.Error(), Now: true})
 			}
 		}()
@@ -140,6 +140,10 @@ func (s *Session) shell(hup context.Context, rt *app.Runtime, norc bool) (*exec.
 		}
 		c := exec.CommandContext(hup, sh)
 		c.Dir, c.Env = s.Project(), append(env, "PROMPT=(hoist demo) $P$G")
+		// A closed console told every process in it; give them time to clean
+		// up, then Attached's job object ends what is left.
+		c.Cancel = func() error { return nil }
+		c.WaitDelay = 2500 * time.Millisecond
 		return c, nil
 	}
 	sh := rt.Getenv("SHELL")
@@ -190,6 +194,17 @@ func (s *Session) shell(hup context.Context, rt *app.Runtime, norc bool) (*exec.
 	}
 	c.WaitDelay = 10 * time.Second
 	return c, nil
+}
+
+// removeAll retries for a second: on Windows, processes the shell's job just
+// ended may still hold files in the folder.
+func removeAll(dir string) error {
+	err := os.RemoveAll(dir)
+	for i := 0; err != nil && runtime.GOOS == "windows" && i < 10; i++ {
+		time.Sleep(100 * time.Millisecond)
+		err = os.RemoveAll(dir)
+	}
+	return err
 }
 
 // installSelf puts the running hoist into bin, so the shell runs this

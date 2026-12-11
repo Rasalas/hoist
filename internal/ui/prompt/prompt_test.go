@@ -3,10 +3,12 @@ package prompt
 import (
 	"bytes"
 	"errors"
+	"io"
 	"strings"
 	"syscall"
 	"testing"
 	"testing/iotest"
+	"time"
 )
 
 func TestReadLine(t *testing.T) {
@@ -49,5 +51,36 @@ func TestReadLineEndsOnAReadError(t *testing.T) {
 	_, err := ReadLine(iotest.ErrReader(syscall.EIO), &out, true)
 	if !errors.Is(err, ErrInterrupted) || !errors.Is(err, syscall.EIO) {
 		t.Fatalf("err = %v, want ErrInterrupted wrapping EIO", err)
+	}
+}
+
+// A hangup ends a question even when the terminal read never returns.
+func TestStoppableEndsABlockedRead(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	stop := make(chan struct{})
+	s := &stoppable{r: r, stop: stop}
+	go func() { _, _ = w.Write([]byte("ab")) }()
+	line := make(chan error, 1)
+	go func() {
+		_, err := ReadLine(s, io.Discard, false)
+		line <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	close(stop)
+	select {
+	case err := <-line:
+		if !errors.Is(err, ErrInterrupted) || !errors.Is(err, errHangup) {
+			t.Errorf("err %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the read outlived the hangup")
+	}
+}
+
+func TestStoppablePassesInput(t *testing.T) {
+	s := &stoppable{r: strings.NewReader("yes\r"), stop: make(chan struct{})}
+	if got, err := ReadLine(s, io.Discard, true); got != "yes" || err != nil {
+		t.Errorf("%q %v", got, err)
 	}
 }

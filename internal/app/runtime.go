@@ -61,8 +61,15 @@ type Runtime struct {
 	// RunLocal runs build tasks on this machine; nil runs them with sh.
 	RunLocal task.RunLocalFunc
 	// Attached runs an interactive program on the terminal (hoist demo's
-	// shell); nil when there is none.
+	// shell) and ends what it leaves running; nil when there is none.
 	Attached func(*exec.Cmd) error
+	// TerminalGone closes its channel when the terminal goes away without a
+	// hangup (a closed Windows console) until stop closes; nil never does.
+	TerminalGone func(stop <-chan struct{}) <-chan struct{}
+	// HangupExit ends the process with this status when a run has not ended
+	// HangupDeadline after a hangup (Windows kills it soon anyway); nil waits.
+	HangupExit     func(code int)
+	HangupDeadline time.Duration
 }
 
 // cacheDir is the folder of build checkouts and caches, its links resolved

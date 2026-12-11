@@ -7,22 +7,27 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/mattn/go-isatty"
-	"github.com/rasalas/hoist/internal/app"
-	"github.com/rasalas/hoist/internal/demo"
-	"github.com/rasalas/hoist/internal/remote"
-	"github.com/rasalas/hoist/internal/secret"
-	"github.com/rasalas/hoist/internal/ui/presenter"
-	"github.com/rasalas/hoist/internal/ui/prompt"
-	"github.com/rasalas/hoist/internal/version"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	xterm "golang.org/x/term"
+
+	"github.com/rasalas/hoist/internal/app"
+	"github.com/rasalas/hoist/internal/demo"
+	"github.com/rasalas/hoist/internal/proctree"
+	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/secret"
+	"github.com/rasalas/hoist/internal/ui/console"
+	"github.com/rasalas/hoist/internal/ui/presenter"
+	"github.com/rasalas/hoist/internal/ui/prompt"
+	"github.com/rasalas/hoist/internal/version"
 )
 
 // cli is one invocation of hoist: the runtime it was given and the global
@@ -104,17 +109,32 @@ func (c *cli) signals() (context.Context, context.CancelFunc) {
 	return c.notify(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 }
 
+// notify cancels the context on the first of sig. With SIGHUP among them, a
+// terminal that goes away without one (Runtime.TerminalGone) counts as one.
 func (c *cli) notify(sig ...os.Signal) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, sig...)
 	done := make(chan struct{})
+	var gone <-chan struct{}
+	if c.rt.TerminalGone != nil && slices.Contains(sig, os.Signal(syscall.SIGHUP)) {
+		gone = c.rt.TerminalGone(done)
+	}
 	go func() {
+		var s os.Signal
 		select {
-		case s := <-ch:
-			c.caught.CompareAndSwap(nil, &s)
-			cancel()
+		case s = <-ch:
+		case <-gone:
+			s = syscall.SIGHUP
 		case <-done:
+			return
+		}
+		s = hangupOf(runtime.GOOS, s)
+		c.caught.CompareAndSwap(nil, &s)
+		cancel()
+		if s == syscall.SIGHUP && c.rt.HangupExit != nil {
+			exit := c.rt.HangupExit
+			time.AfterFunc(c.rt.HangupDeadline, func() { exit(128 + int(syscall.SIGHUP)) })
 		}
 	}()
 	return ctx, func() {
@@ -122,6 +142,15 @@ func (c *cli) notify(sig ...os.Signal) (context.Context, context.CancelFunc) {
 		close(done)
 		cancel()
 	}
+}
+
+// hangupOf is the signal a run ends with: on Windows, SIGTERM means the
+// console was closed (CTRL_CLOSE_EVENT), logged off or shut down.
+func hangupOf(goos string, s os.Signal) os.Signal {
+	if goos == "windows" && s == syscall.SIGTERM {
+		return syscall.SIGHUP
+	}
+	return s
 }
 
 // exitStatus is the process exit status of a command's error: an abort
@@ -178,7 +207,7 @@ func confirmHostRemoved(command, value string) error {
 func systemRuntime() *app.Runtime {
 	isTerm := func(f *os.File) bool { return isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd()) }
 	wd, _ := os.Getwd()
-	return &app.Runtime{Stdout: os.Stdout, Stderr: os.Stderr, Dir: wd, LookupEnv: os.LookupEnv,
+	rt := &app.Runtime{Stdout: os.Stdout, Stderr: os.Stderr, Dir: wd, LookupEnv: os.LookupEnv,
 		StdinTTY: isTerm(os.Stdin), StdoutTTY: isTerm(os.Stdout), Dial: remote.Dial, Now: time.Now,
 		Size: func() (int, int) {
 			w, h, err := xterm.GetSize(int(os.Stdout.Fd()))
@@ -191,8 +220,19 @@ func systemRuntime() *app.Runtime {
 		Version: version.Get().Short(), Release: version.Get().Release,
 		Attached: func(c *exec.Cmd) error {
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-			return c.Run()
-		}}
+			tree, err := proctree.Start(c, false)
+			if err != nil {
+				return err
+			}
+			defer tree.Close() // on Windows, what the program left running ends with it
+			return c.Wait()
+		},
+		TerminalGone: console.Gone}
+	if runtime.GOOS == "windows" {
+		// Windows kills a process 5 seconds after its console closed, ConPTY maybe never.
+		rt.HangupExit, rt.HangupDeadline = os.Exit, 4*time.Second
+	}
+	return rt
 }
 
 // Exit codes (CLAUDE.md); app defines them.

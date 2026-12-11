@@ -191,7 +191,7 @@ func TestLoadPrefersHoistTOMLAndSearchesUpward(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Source != filepath.Join(".vscode", "sftp.json") || p.Targets[0].Host != "v.test" {
+	if p.Source != VSCodeFile || p.Targets[0].Host != "v.test" {
 		t.Fatalf("expected sftp.json, got %s", p.Source)
 	}
 

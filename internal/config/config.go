@@ -12,7 +12,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -111,11 +113,64 @@ type Target struct {
 	OpcacheReset string `toml:"opcache_reset,omitempty"`
 	Tasks        *Hooks `toml:"tasks,omitempty"`
 
+	// ConnectTimeout limits connecting (Go duration, default 20s).
+	ConnectTimeout string `toml:"connect_timeout,omitempty"`
+	// SSH logins (sftp and ssh): the ssh config file instead of
+	// ~/.ssh/config, the agent socket instead of SSH_AUTH_SOCK, prompts
+	// for keyboard-interactive questions, and jump hosts with their own logins.
+	SSHConfig       string  `toml:"ssh_config,omitempty"`
+	Agent           string  `toml:"agent,omitempty"`
+	InteractiveAuth bool    `toml:"interactive_auth,omitempty"`
+	Jumps           []*Jump `toml:"jump,omitempty"`
+
 	// Only set when read from sftp.json; never written back.
-	PlainPassword   string `toml:"-"`
-	PlainPassphrase string `toml:"-"`
-	AskPassphrase   bool   `toml:"-"`
-	DisplayName     string `toml:"-"`
+	PlainPassword   string   `toml:"-"`
+	PlainPassphrase string   `toml:"-"`
+	AskPassphrase   bool     `toml:"-"`
+	DisplayName     string   `toml:"-"`
+	PlainAnswers    []string `toml:"-"` // interactiveAuth answers
+	// VSCodeIgnored are the sftp.json fields of workflows hoist replaces.
+	VSCodeIgnored []string `toml:"-"`
+}
+
+// Jump is a host logged in to before the target, with its own login.
+type Jump struct {
+	Host            string `toml:"host"`
+	Port            int    `toml:"port,omitempty"`
+	User            string `toml:"user,omitempty"`
+	Password        string `toml:"password,omitempty"` // secret reference
+	PrivateKey      string `toml:"private_key,omitempty"`
+	Passphrase      string `toml:"passphrase,omitempty"` // secret reference
+	Agent           string `toml:"agent,omitempty"`
+	InteractiveAuth bool   `toml:"interactive_auth,omitempty"`
+
+	PlainPassword   string   `toml:"-"`
+	PlainPassphrase string   `toml:"-"`
+	AskPassphrase   bool     `toml:"-"`
+	PlainAnswers    []string `toml:"-"`
+}
+
+// Login renders user@host:port of a jump host for display.
+func (j *Jump) Login() string {
+	s := j.Host
+	if j.User != "" {
+		s = url.User(j.User).String() + "@" + s
+	}
+	if j.Port != 0 {
+		s += ":" + strconv.Itoa(j.Port)
+	}
+	return s
+}
+
+// DefaultConnectTimeout is the connect timeout without connect_timeout.
+const DefaultConnectTimeout = 20 * time.Second
+
+// Timeout is connect_timeout, or the default.
+func (t *Target) Timeout() time.Duration {
+	if d, err := time.ParseDuration(t.ConnectTimeout); err == nil && d > 0 {
+		return d
+	}
+	return DefaultConnectTimeout
 }
 
 // Build runs tasks in a clean local checkout before a release is uploaded.
@@ -355,6 +410,38 @@ func (t *Target) Validate() error {
 	}
 	if t.PrivateKey != "" && !isSSH {
 		return fmt.Errorf("target %q: private_key only applies to sftp and ssh", t.Name)
+	}
+	if !isSSH {
+		for key, set := range map[string]bool{"ssh_config": t.SSHConfig != "", "agent": t.Agent != "", "interactive_auth": t.InteractiveAuth, "jump": len(t.Jumps) > 0} {
+			if set {
+				return fmt.Errorf("target %q: %s only applies to sftp and ssh", t.Name, key)
+			}
+		}
+	}
+	if t.SSHConfig != "" && !filepath.IsAbs(t.SSHConfig) && !strings.HasPrefix(t.SSHConfig, "~/") {
+		return fmt.Errorf("target %q: ssh_config must be an absolute path or start with ~/, got %q", t.Name, t.SSHConfig)
+	}
+	if strings.EqualFold(t.Agent, "pageant") {
+		return fmt.Errorf("target %q: hoist does not talk to Pageant; use the OpenSSH agent or IdentityAgent in ~/.ssh/config", t.Name)
+	}
+	if t.ConnectTimeout != "" {
+		if d, err := time.ParseDuration(t.ConnectTimeout); err != nil || d <= 0 {
+			return fmt.Errorf("target %q: connect_timeout must be a duration like \"15s\", got %q", t.Name, t.ConnectTimeout)
+		}
+	}
+	for i, j := range t.Jumps {
+		switch {
+		case j == nil || j.Host == "":
+			return fmt.Errorf("target %q: jump %d needs a host", t.Name, i+1)
+		case j.Password != "" && !IsSecretRef(j.Password):
+			return fmt.Errorf("target %q: jump %s: password must be a reference (keychain:, pass:// or env:)", t.Name, j.Host)
+		case j.Passphrase != "" && !IsSecretRef(j.Passphrase):
+			return fmt.Errorf("target %q: jump %s: passphrase must be a reference (keychain:, pass:// or env:)", t.Name, j.Host)
+		case strings.EqualFold(j.Agent, "pageant"):
+			return fmt.Errorf("target %q: jump %s: hoist does not talk to Pageant; use the OpenSSH agent", t.Name, j.Host)
+		case j.Port < 0 || j.Port > 65535:
+			return fmt.Errorf("target %q: jump %s: bad port %d", t.Name, j.Host, j.Port)
+		}
 	}
 	switch t.Strategy {
 	case "", StrategyAuto, StrategyFilePhase:
@@ -716,8 +803,25 @@ func ToFile(p *Project) *File {
 		if c.PlainPassphrase != "" && c.Passphrase == "" {
 			c.Passphrase = "keychain:hoist/" + t.User + "@" + t.Host + "#passphrase"
 		}
-		c.PlainPassword, c.PlainPassphrase = "", ""
+		c.PlainPassword, c.PlainPassphrase, c.PlainAnswers = "", "", nil
+		c.Jumps = nil
+		for _, j := range t.Jumps {
+			jc := *j
+			if jc.PlainPassword != "" && jc.Password == "" {
+				jc.Password = JumpKeychainRef(j)
+			}
+			if jc.PlainPassphrase != "" && jc.Passphrase == "" {
+				jc.Passphrase = JumpKeychainRef(j) + "#passphrase"
+			}
+			jc.PlainPassword, jc.PlainPassphrase, jc.PlainAnswers = "", "", nil
+			c.Jumps = append(c.Jumps, &jc)
+		}
 		f.Targets[t.Name] = &c
 	}
 	return f
+}
+
+// JumpKeychainRef is where hoist stores the password of a jump host.
+func JumpKeychainRef(j *Jump) string {
+	return "keychain:hoist/" + j.User + "@" + j.Host
 }

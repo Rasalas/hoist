@@ -281,6 +281,7 @@ type connector struct {
 	resolver *secret.Resolver
 	saves    []func(context.Context) error
 	sources  []string
+	keys     []string // the request of each source
 	retried  bool
 	signing  func(bool) // reports agent signatures during the first login
 }
@@ -299,6 +300,7 @@ func (c *connector) secretFunc(req secret.Request) remote.SecretFunc {
 			return "", err
 		}
 		c.sources = append(c.sources, res.Source)
+		c.keys = append(c.keys, req.Key)
 		if res.Save != nil {
 			c.saves = append(c.saves, res.Save)
 		}
@@ -337,13 +339,24 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 			Key: pwKey, Label: "Password for " + t.Protocol + "://" + id,
 			Ref: t.Password, Plain: t.PlainPassword, StoreRef: config.DefaultKeychainRef(t),
 		}),
-		HostKeys:  hk,
-		Warn:      c.warn,
-		SSHConfig: c.rt.sshConfig(),
-		Getenv:    c.rt.Getenv,
+		HostKeys:    hk,
+		Warn:        c.warn,
+		SSHConfig:   c.sshConfig(),
+		Getenv:      c.rt.Getenv,
+		Timeout:     t.Timeout(),
+		Agent:       t.Agent,
+		Interactive: t.InteractiveAuth || len(t.PlainAnswers) > 0,
+		Answers:     t.PlainAnswers,
 	}
 	if c.signing != nil {
 		opts.AgentSigning = c.signing
+	}
+	if c.prompter != nil {
+		opts.Prompt = func(host, q string, _ bool) (string, error) {
+			label := host + " asks: " + strings.TrimSuffix(strings.TrimSpace(q), ":")
+			v, _, err := c.prompter.PromptSecret(secret.Request{Key: "question:" + host, Label: label}, nil, false)
+			return v, err
+		}
 	}
 	if t.PrivateKey != "" {
 		opts.Passphrase = c.secretFunc(secret.Request{
@@ -351,14 +364,31 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 			Ref: t.Passphrase, Plain: t.PlainPassphrase, StoreRef: config.DefaultKeychainRef(t) + "#passphrase",
 		})
 	}
+	for _, j := range t.Jumps {
+		id := j.Login()
+		rj := remote.Jump{Host: j.Host, Port: j.Port, User: j.User, PrivateKey: j.PrivateKey, Agent: j.Agent,
+			Interactive: j.InteractiveAuth || len(j.PlainAnswers) > 0, Answers: j.PlainAnswers}
+		rj.Password = c.secretFunc(secret.Request{
+			Key: "password:jump:" + id, Label: "Password for jump host ssh://" + id,
+			Ref: j.Password, Plain: j.PlainPassword, StoreRef: config.JumpKeychainRef(j),
+		})
+		if j.PrivateKey != "" {
+			rj.Passphrase = c.secretFunc(secret.Request{
+				Key: "passphrase:" + j.PrivateKey, Label: "Passphrase for " + j.PrivateKey,
+				Ref: j.Passphrase, Plain: j.PlainPassphrase, StoreRef: config.JumpKeychainRef(j) + "#passphrase",
+			})
+		}
+		opts.Jumps = append(opts.Jumps, rj)
+	}
 	used := len(c.sources)
 	client, err := c.dialer(ctx, opts)
 	var ae *remote.AuthError
 	if err != nil && errors.As(err, &ae) && c.prompter != nil && !c.retried && len(c.sources) > used {
+		// The secret asked last is the one the server rejected: logins run in order.
 		c.retried = true
 		c.saves = nil
-		c.resolver.Reject(pwKey, "rejected the password from "+c.sources[len(c.sources)-1])
-		c.sources = c.sources[:used]
+		c.resolver.Reject(c.keys[len(c.keys)-1], "rejected the password from "+c.sources[len(c.sources)-1])
+		c.sources, c.keys = c.sources[:used], c.keys[:used]
 		client, err = c.dialer(ctx, opts)
 	}
 	if err != nil {
@@ -373,6 +403,14 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 	}
 	c.saves = nil
 	return client, nil
+}
+
+// sshConfig is the target's ssh_config, unless HOIST_SSH_CONFIG names one.
+func (c *connector) sshConfig() string {
+	if c.target.SSHConfig != "" && c.rt.Getenv("HOIST_SSH_CONFIG") == "" {
+		return expandHome(c.target.SSHConfig)
+	}
+	return c.rt.sshConfig()
 }
 
 // plural picks the singular or plural form; with one form it appends "s".

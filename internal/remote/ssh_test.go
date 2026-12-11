@@ -381,3 +381,110 @@ func TestSSHConfigExpandsTokensAndJumps(t *testing.T) {
 		t.Error("empty jump host accepted")
 	}
 }
+
+func TestSSHExplicitJumpsWithTheirOwnLogins(t *testing.T) {
+	jumpPriv, jumpPub := newEd25519(t)
+	keyFile := filepath.Join(t.TempDir(), "jump_key")
+	writeKey(t, keyFile) // a key the first jump does not know, then the password
+	j1 := newTestSSH(t, func(s *testSSH) { s.Password = "jump-pw" })
+	j2 := newTestSSH(t, func(s *testSSH) { s.Authorized = []ssh.PublicKey{jumpPub}; s.Password = "" })
+	target := newTestSSH(t, nil)
+	sock := startAgent(t, jumpPriv)
+
+	o := sshOptions(t, target, nil)
+	// ProxyJump in the ssh config is replaced by the explicit chain.
+	o.SSHConfig = writeSSHConfig(t, "Host 127.0.0.1\n  ProxyJump nowhere.invalid\n")
+	var asked []string
+	o.Jumps = []Jump{
+		{Host: "127.0.0.1", Port: j1.Port, User: "hoist", PrivateKey: keyFile,
+			Password: func() (string, error) { asked = append(asked, "jump"); return "jump-pw", nil }},
+		{Host: "127.0.0.1", Port: j2.Port, User: "hoist", Agent: sock, Password: noPassword(t)},
+	}
+	o.Password = func() (string, error) { asked = append(asked, "target"); return "pw", nil }
+	c := dialT(t, o)
+	if _, err := c.List(context.Background(), "."); err != nil {
+		t.Fatal(err)
+	}
+	if f := j1.Forwards(); len(f) != 1 || f[0] != j2.Addr {
+		t.Errorf("first hop forwarded to %v, want %s", f, j2.Addr)
+	}
+	if f := j2.Forwards(); len(f) != 1 || f[0] != target.Addr {
+		t.Errorf("second hop forwarded to %v, want %s", f, target.Addr)
+	}
+	if strings.Join(asked, ",") != "jump,target" {
+		t.Errorf("passwords asked: %v", asked)
+	}
+
+	// A wrong jump password names the jump host.
+	o.Jumps[0].Password = func() (string, error) { return "wrong", nil }
+	_, err := Dial(context.Background(), o)
+	var ae *AuthError
+	if !errors.As(err, &ae) || !strings.Contains(err.Error(), "jump host 127.0.0.1") {
+		t.Errorf("wrong jump password: %v", err)
+	}
+}
+
+func TestSSHAgentOption(t *testing.T) {
+	priv, pub := newEd25519(t)
+	s := newTestSSH(t, func(s *testSSH) { s.Authorized = []ssh.PublicKey{pub}; s.Password = "" })
+	sock := startAgent(t, priv)
+	o := sshOptions(t, s, map[string]string{"SSH_AUTH_SOCK": filepath.Join(t.TempDir(), "none")})
+	o.Password = noPassword(t)
+	o.Agent = sock
+	dialT(t, o)
+}
+
+func TestSSHKeyboardInteractive(t *testing.T) {
+	s := newTestSSH(t, func(s *testSSH) {
+		s.Password = ""
+		s.Questions = []string{"Password: ", "Verification code: "}
+		s.Replies = []string{"pw", "123456"}
+	})
+	o := sshOptions(t, s, nil)
+
+	// Without interactive, only password questions are answered.
+	_, err := Dial(context.Background(), o)
+	if err == nil || !strings.Contains(err.Error(), "interactive_auth") {
+		t.Fatalf("without interactive: %v", err)
+	}
+
+	// Nobody to ask: the error says so.
+	o.Interactive = true
+	_, err = Dial(context.Background(), o)
+	if err == nil || !strings.Contains(err.Error(), `asks "Verification code:"`) || !strings.Contains(err.Error(), "nobody can answer") {
+		t.Fatalf("without a person: %v", err)
+	}
+
+	// The person answers the second factor; the password comes from Password.
+	var questions []string
+	o.Prompt = func(host, q string, echo bool) (string, error) {
+		questions = append(questions, host+" "+q)
+		return "123456", nil
+	}
+	dialT(t, o)
+	if len(questions) != 1 || questions[0] != "127.0.0.1 Verification code: " {
+		t.Errorf("asked %q", questions)
+	}
+
+	// Predefined answers come first, in order.
+	o.Prompt = nil
+	o.Password = nil
+	o.Answers = []string{"pw", "123456"}
+	dialT(t, o)
+}
+
+func TestSSHPromptHoldsTheLoginTimeout(t *testing.T) {
+	s := newTestSSH(t, func(s *testSSH) {
+		s.Password = ""
+		s.Questions = []string{"Verification code: "}
+		s.Replies = []string{"42"}
+	})
+	o := sshOptions(t, s, nil)
+	o.Timeout = 300 * time.Millisecond
+	o.Interactive = true
+	o.Prompt = func(string, string, bool) (string, error) {
+		time.Sleep(600 * time.Millisecond) // a person typing
+		return "42", nil
+	}
+	dialT(t, o)
+}

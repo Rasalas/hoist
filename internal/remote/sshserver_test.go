@@ -39,6 +39,9 @@ type testSSH struct {
 	NoShell bool
 	// MaxAuthTries disconnects after that many failed attempts (0: x/crypto's default of 6).
 	MaxAuthTries int
+	// Questions are asked keyboard-interactive; Replies are the answers that log in.
+	Questions []string
+	Replies   []string
 
 	sh       string // "" without a sh on this machine
 	mu       sync.Mutex
@@ -75,6 +78,16 @@ func newTestSSH(t *testing.T, configure func(*testSSH)) *testSSH {
 			}
 			return nil, errDenied
 		},
+	}
+	if len(s.Questions) > 0 {
+		cfg.KeyboardInteractiveCallback = func(m ssh.ConnMetadata, ask ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			echos := make([]bool, len(s.Questions))
+			got, err := ask(m.User(), "", s.Questions, echos)
+			if err != nil || strings.Join(got, "\n") != strings.Join(s.Replies, "\n") {
+				return nil, errDenied
+			}
+			return nil, nil
+		}
 	}
 	cfg.AddHostKey(s.HostKey)
 	l, err := net.Listen("tcp", "127.0.0.1:0")

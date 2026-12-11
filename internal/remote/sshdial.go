@@ -16,7 +16,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 )
 
-// dialSSH logs in to the endpoint, through its ProxyJump hosts, and returns
+// dialSSH logs in to the endpoint, through its jump hosts, and returns
 // one connection that can carry SFTP and exec sessions.
 func dialSSH(ctx context.Context, o Options) (*ssh.Client, error) {
 	cfg := loadSSHConfig(o.SSHConfig, o.getenv, o.Warn)
@@ -25,11 +25,16 @@ func dialSSH(ctx context.Context, o Options) (*ssh.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	var key ssh.Signer
+	cfg.setAgent(&h, o.Agent)
+	target := credentials{password: o.Password, interactive: o.Interactive, answers: o.Answers}
 	if t.PrivateKey != "" {
-		if key, err = loadKey(t.PrivateKey, o.Passphrase); err != nil {
+		if target.key, err = loadKey(t.PrivateKey, o.Passphrase); err != nil {
 			return nil, err
 		}
+	}
+	chain, err := o.jumpChain(cfg, h)
+	if err != nil {
+		return nil, err
 	}
 	var hops []*ssh.Client
 	closeHops := func() {
@@ -38,24 +43,19 @@ func dialSSH(ctx context.Context, o Options) (*ssh.Client, error) {
 		}
 	}
 	var via *ssh.Client
-	for _, spec := range h.jumps {
-		jh, err := cfg.jump(spec)
+	for _, j := range chain {
+		if len(j.host.knownHosts) == 0 {
+			j.host.knownHosts = h.knownHosts
+		}
+		c, err := o.login(ctx, via, j.host, j.cred)
 		if err != nil {
 			closeHops()
-			return nil, err
-		}
-		if len(jh.knownHosts) == 0 {
-			jh.knownHosts = h.knownHosts
-		}
-		c, err := o.login(ctx, via, jh, nil, nil)
-		if err != nil {
-			closeHops()
-			return nil, fmt.Errorf("jump host %s: %w", jh.alias, err)
+			return nil, fmt.Errorf("jump host %s: %w", j.host.alias, err)
 		}
 		hops = append(hops, c)
 		via = c
 	}
-	c, err := o.login(ctx, via, h, key, o.Password)
+	c, err := o.login(ctx, via, h, target)
 	if err != nil {
 		closeHops()
 		return nil, err
@@ -72,6 +72,50 @@ func dialSSH(ctx context.Context, o Options) (*ssh.Client, error) {
 	return c, nil
 }
 
+// credentials are what one login offers besides the ssh config.
+type credentials struct {
+	key         ssh.Signer
+	password    SecretFunc
+	interactive bool
+	answers     []string
+}
+
+type jumpHost struct {
+	host sshHost
+	cred credentials
+}
+
+// jumpChain resolves Options.Jumps, or else the ProxyJump of the target.
+func (o Options) jumpChain(cfg *sshConfig, target sshHost) ([]jumpHost, error) {
+	var out []jumpHost
+	if len(o.Jumps) == 0 {
+		for _, spec := range target.jumps {
+			jh, err := cfg.jump(spec)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, jumpHost{host: jh})
+		}
+		return out, nil
+	}
+	for _, j := range o.Jumps {
+		jh, err := cfg.resolve(j.Host, j.Port, j.User)
+		if err != nil {
+			return nil, fmt.Errorf("jump host %s: %w", j.Host, err)
+		}
+		jh.jumps = nil
+		cfg.setAgent(&jh, j.Agent)
+		c := credentials{password: j.Password, interactive: j.Interactive, answers: j.Answers}
+		if j.PrivateKey != "" {
+			if c.key, err = loadKey(j.PrivateKey, j.Passphrase); err != nil {
+				return nil, fmt.Errorf("jump host %s: %w", j.Host, err)
+			}
+		}
+		out = append(out, jumpHost{host: jh, cred: c})
+	}
+	return out, nil
+}
+
 func (o Options) getenv(k string) string {
 	if o.Getenv == nil {
 		return ""
@@ -81,13 +125,14 @@ func (o Options) getenv(k string) string {
 
 // login opens one SSH connection to h, directly or through via. Public keys
 // go first (key, then the agent, then identity files), the password last.
-func (o Options) login(ctx context.Context, via *ssh.Client, h sshHost, key ssh.Signer, password SecretFunc) (*ssh.Client, error) {
+func (o Options) login(ctx context.Context, via *ssh.Client, h sshHost, cred credentials) (*ssh.Client, error) {
 	addr := h.addr()
-	keys := &signers{host: h, key: key, signing: o.AgentSigning}
+	keys := &signers{host: h, key: cred.key, signing: o.AgentSigning}
 	defer keys.close()
 	auths := []ssh.AuthMethod{ssh.PublicKeysCallback(keys.get)}
-	if password != nil {
-		auths = append(auths, passwordAuths(password, &keys.asked)...)
+	dl := &deadline{}
+	if cred.password != nil || cred.interactive {
+		auths = append(auths, o.passwordAuths(h, cred, &keys.asked, dl)...)
 	}
 
 	hk := o.HostKeys
@@ -127,9 +172,10 @@ func (o Options) login(ctx context.Context, via *ssh.Client, h sshHost, key ssh.
 		limit = o.AuthTimeout
 	}
 	timer := time.AfterFunc(limit, func() { _ = conn.Close() })
+	dl.start(timer, limit)
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	sc, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
-	expired, cancelled := !timer.Stop(), !stop()
+	expired, cancelled := !dl.stop(), !stop()
 	if err != nil {
 		_ = conn.Close()
 		switch {
@@ -147,33 +193,94 @@ func (o Options) login(ctx context.Context, via *ssh.Client, h sshHost, key ssh.
 	return ssh.NewClient(sc, chans, reqs), nil
 }
 
+// deadline is the login timer; it holds while a person answers a prompt.
+type deadline struct {
+	mu    sync.Mutex
+	t     *time.Timer
+	limit time.Duration
+}
+
+func (d *deadline) start(t *time.Timer, limit time.Duration) {
+	d.mu.Lock()
+	d.t, d.limit = t, limit
+	d.mu.Unlock()
+}
+
+// hold stops the timer until the returned func runs.
+func (d *deadline) hold() (resume func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.t == nil || !d.t.Stop() {
+		return func() {}
+	}
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.t != nil {
+			d.t.Reset(d.limit)
+		}
+	}
+}
+
+// stop ends the timer; false when it fired.
+func (d *deadline) stop() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	t := d.t
+	d.t = nil
+	return t.Stop()
+}
+
 // passwordAuths asks for the password only if the server gets that far;
-// asked records that it did.
-func passwordAuths(password SecretFunc, asked *bool) []ssh.AuthMethod {
+// asked records that it did. With interactive set, other keyboard-interactive
+// questions take the predefined answers first, then go to Options.Prompt.
+func (o Options) passwordAuths(h sshHost, cred credentials, asked *bool, dl *deadline) []ssh.AuthMethod {
 	var once sync.Once
 	var pw string
 	var pwErr error
 	get := func() (string, error) {
-		once.Do(func() { *asked = true; pw, pwErr = password() })
+		once.Do(func() {
+			*asked = true
+			defer dl.hold()()
+			pw, pwErr = cred.password()
+		})
 		return pw, pwErr
 	}
-	return []ssh.AuthMethod{
-		ssh.PasswordCallback(get),
-		ssh.KeyboardInteractive(func(_, _ string, questions []string, echos []bool) ([]string, error) {
-			answers := make([]string, len(questions))
-			for i, q := range questions {
-				if echos[i] || !strings.Contains(strings.ToLower(q), "password") {
-					return nil, fmt.Errorf("unsupported keyboard-interactive prompt %q", q)
-				}
+	var out []ssh.AuthMethod
+	if cred.password != nil {
+		out = append(out, ssh.PasswordCallback(get))
+	}
+	answers := append([]string(nil), cred.answers...)
+	out = append(out, ssh.KeyboardInteractive(func(_, _ string, questions []string, echos []bool) ([]string, error) {
+		replies := make([]string, len(questions))
+		for i, q := range questions {
+			isPassword := !echos[i] && strings.Contains(strings.ToLower(q), "password")
+			switch {
+			case cred.interactive && len(answers) > 0:
+				replies[i], answers = answers[0], answers[1:]
+			case isPassword && cred.password != nil:
 				p, err := get()
 				if err != nil {
 					return nil, err
 				}
-				answers[i] = p
+				replies[i] = p
+			case !cred.interactive:
+				return nil, fmt.Errorf("unsupported keyboard-interactive prompt %q (interactive_auth = true lets hoist ask you)", q)
+			case o.Prompt == nil:
+				return nil, fmt.Errorf("%s asks %q (keyboard-interactive) and nobody can answer it here; run hoist in a terminal", h.alias, strings.TrimSpace(q))
+			default:
+				resume := dl.hold()
+				a, err := o.Prompt(h.alias, q, echos[i])
+				resume()
+				if err != nil {
+					return nil, err
+				}
+				replies[i] = a
 			}
-			return answers, nil
-		}),
-	}
+		}
+		return replies, nil
+	}))
+	return out
 }
 
 // signers collects the public keys one login offers.

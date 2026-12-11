@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseTOML(t *testing.T) {
@@ -541,5 +542,79 @@ func TestLoadThroughALinkedFolder(t *testing.T) {
 		if err != nil || p.Root != root || p.Source != FileName {
 			t.Errorf("Load(%s, %q) = %+v, %v; want root %s", c[0], c[1], p, err, root)
 		}
+	}
+}
+
+func TestConnectionKeys(t *testing.T) {
+	cfg := `[targets.app]
+protocol = "sftp"
+host = "shop.example.invalid"
+user = "deploy"
+remote_root = "/var/www/shop"
+connect_timeout = "45s"
+ssh_config = "~/.ssh/config.work"
+agent = "~/.1password/agent.sock"
+interactive_auth = true
+
+[[targets.app.jump]]
+host = "bastion.example.invalid"
+user = "jump"
+password = "env:JUMP_PW"
+
+[[targets.app.jump]]
+host = "inner.example.invalid"
+port = 2222
+private_key = "~/.ssh/inner"
+passphrase = "keychain:hoist/inner"
+interactive_auth = true
+`
+	f, err := ParseTOML([]byte(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := f.Targets["app"]
+	if a.Timeout() != 45*time.Second || a.SSHConfig != "~/.ssh/config.work" || a.Agent == "" || !a.InteractiveAuth {
+		t.Errorf("%+v", a)
+	}
+	if len(a.Jumps) != 2 || a.Jumps[0].Login() != "jump@bastion.example.invalid" || a.Jumps[1].Login() != "inner.example.invalid:2222" || !a.Jumps[1].InteractiveAuth {
+		t.Errorf("jumps %+v", a.Jumps)
+	}
+	if (&Target{}).Timeout() != DefaultConnectTimeout {
+		t.Error("default timeout")
+	}
+	// The encoder writes the jumps back as an array of tables.
+	out, err := Encode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(out), "[[targets.app.jump]]") != 2 {
+		t.Errorf("encoded:\n%s", out)
+	}
+	if _, err := ParseTOML(out); err != nil {
+		t.Errorf("round trip: %v", err)
+	}
+
+	ftp := "[targets.app]\nprotocol = \"ftps\"\nhost = \"h.invalid\"\nuser = \"u\"\n"
+	sftp := "[targets.app]\nprotocol = \"sftp\"\nhost = \"h.invalid\"\nuser = \"u\"\n"
+	cases := map[string]struct{ cfg, want string }{
+		"agent on ftp":       {ftp + "agent = \"/tmp/a\"\n", "only applies to sftp and ssh"},
+		"jump on ftp":        {ftp + "[[targets.app.jump]]\nhost = \"j\"\n", "only applies to sftp and ssh"},
+		"interactive on ftp": {ftp + "interactive_auth = true\n", "only applies to sftp and ssh"},
+		"ssh_config on ftp":  {ftp + "ssh_config = \"/x\"\n", "only applies to sftp and ssh"},
+		"relative config":    {sftp + "ssh_config = \"ssh/config\"\n", "absolute path"},
+		"pageant":            {sftp + "agent = \"pageant\"\n", "Pageant"},
+		"bad timeout":        {sftp + "connect_timeout = \"10000\"\n", "duration"},
+		"jump without host":  {sftp + "[[targets.app.jump]]\nuser = \"j\"\n", "needs a host"},
+		"jump plaintext pw":  {sftp + "[[targets.app.jump]]\nhost = \"j\"\npassword = \"hunter2\"\n", "must be a reference"},
+		"jump unknown key":   {sftp + "[[targets.app.jump]]\nhost = \"j\"\nhop = 1\n", "unknown keys"},
+	}
+	for name, c := range cases {
+		if _, err := ParseTOML([]byte(c.cfg)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want %q", name, err, c.want)
+		}
+	}
+	// connect_timeout applies to FTP too.
+	if _, err := ParseTOML([]byte(ftp + "connect_timeout = \"5s\"\n")); err != nil {
+		t.Error(err)
 	}
 }

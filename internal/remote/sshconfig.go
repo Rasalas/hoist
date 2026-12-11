@@ -165,6 +165,13 @@ func (s *sshConfig) resolve(alias string, port int, usr string) (sshHost, error)
 	return h, nil
 }
 
+// setAgent makes agent (a socket path, ~ and tokens expanded) the agent of h.
+func (s *sshConfig) setAgent(h *sshHost, agent string) {
+	if agent != "" {
+		h.agent, h.agentSet = s.expand(agent, *h), true
+	}
+}
+
 // jump resolves one ProxyJump entry, [user@]host[:port], through ~/.ssh/config.
 func (s *sshConfig) jump(spec string) (sshHost, error) {
 	usr, hostport := "", strings.TrimPrefix(spec, "ssh://")

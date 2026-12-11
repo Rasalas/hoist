@@ -105,6 +105,33 @@ type Options struct {
 	AgentSigning func(signing bool)
 	// RootCAs overrides the system CA pool (tests).
 	RootCAs *x509.CertPool
+
+	// Agent is the SSH agent socket of the target login; it overrides
+	// SSH_AUTH_SOCK and IdentityAgent. Empty leaves them in charge.
+	Agent string
+	// Interactive lets keyboard-interactive questions other than the
+	// password reach Answers, then Prompt (a second factor).
+	Interactive bool
+	Answers     []string
+	// Prompt asks a person a keyboard-interactive question; nil when nobody can.
+	Prompt func(host, question string, echo bool) (string, error)
+	// Jumps are the hosts logged in to before the target, first to last.
+	// When set they replace the ProxyJump of the ssh config.
+	Jumps []Jump
+}
+
+// Jump is one jump host with its own credentials. ~/.ssh/config still
+// applies to Host (HostName, identity files, known hosts).
+type Jump struct {
+	Host        string
+	Port        int    // 0: ssh config, else 22
+	User        string // "": ssh config, else the local user
+	PrivateKey  string // local key file
+	Password    SecretFunc
+	Passphrase  SecretFunc
+	Agent       string
+	Interactive bool
+	Answers     []string
 }
 
 // Dial connects and logs in.

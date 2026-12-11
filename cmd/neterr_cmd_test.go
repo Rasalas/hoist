@@ -42,7 +42,7 @@ func TestVerifyExplainsANetworkFailure(t *testing.T) {
 	}
 	out, _, _ := run(t, dir, "verify", "--json")
 	var doc struct{ Error string }
-	if err := json.Unmarshal([]byte(out), &doc); err != nil || !strings.Contains(doc.Error, "read: can't assign requested address") {
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || !strings.Contains(doc.Error, "read: "+syscall.EADDRNOTAVAIL.Error()) {
 		t.Errorf("--json keeps the raw error: %q (%v)", doc.Error, err)
 	}
 }

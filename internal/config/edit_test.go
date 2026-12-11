@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -60,7 +61,7 @@ tls_server_name = "ftp.provider.invalid"
 	if string(got) != want {
 		t.Errorf("got\n%s", got)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(p); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v", fi.Mode())
 	}
 	if err := SetTLSServerName(p, "dev", "x.invalid"); !errors.Is(err, ErrNoTable) {

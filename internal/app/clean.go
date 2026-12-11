@@ -351,14 +351,14 @@ func (a *App) cleanReleases(ctx context.Context, s *Session, o CleanOptions, sav
 	return finish(appr, len(appr.Leftovers()))
 }
 
-// releaseExtras are leftovers outside the release layout: OPcache scripts
-// in the web root and what a failed hoist docroot --remove-old left. The
+// releaseExtras are leftovers outside the release layout: PHP agent and
+// OPcache scripts in the web root and what a failed hoist docroot --remove-old left. The
 // docroot folders set aside are kept: only hoist docroot --remove-old
 // removes them (ADR 041).
 func (a *App) releaseExtras(ctx context.Context, c remote.Client, t *config.Target) (out, kept []remote.Entry, err error) {
 	if es, err := c.List(ctx, t.WebRoot()); err == nil {
 		for _, e := range es {
-			if !e.IsDir && meta.IsOpcacheScript(e.Name) {
+			if !e.IsDir && (meta.IsOpcacheScript(e.Name) || meta.IsAgentScript(e.Name)) {
 				out = append(out, e)
 			}
 		}

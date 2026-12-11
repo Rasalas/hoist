@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/remote"
 )
 
 // builtins are the commands of config.Builtins; a test keeps the two equal.
@@ -18,11 +19,11 @@ var builtins = map[string]func(t *config.Target, local bool) string{
 		}
 		return bin + " install --no-dev --no-interaction --prefer-dist --optimize-autoloader"
 	},
-	"laravel:migrate":       artisan("migrate --force"),
-	"laravel:optimize":      artisan("optimize"),
-	"laravel:cache:clear":   artisan("optimize:clear"),
+	"laravel:migrate":       artisan(artisanBuiltins["laravel:migrate"]),
+	"laravel:optimize":      artisan(artisanBuiltins["laravel:optimize"]),
+	"laravel:cache:clear":   artisan(artisanBuiltins["laravel:cache:clear"]),
 	"laravel:storage:link":  artisan("storage:link --relative"),
-	"laravel:queue:restart": artisan("queue:restart"),
+	"laravel:queue:restart": artisan(artisanBuiltins["laravel:queue:restart"]),
 	// The CLI's opcache_reset() does not reach PHP-FPM: the target names a command, or
 	// hoist requests a single-use script through url (ADR 042).
 	"opcache:reset": func(t *config.Target, _ bool) string { return t.OpcacheReset },
@@ -30,14 +31,44 @@ var builtins = map[string]func(t *config.Target, local bool) string{
 	"doctor": func(*config.Target, bool) string { return "" },
 }
 
+// artisanBuiltins are the artisan command lines the PHP agent runs for the
+// Laravel built-ins (ADR 052). storage:link makes absolute links there:
+// --relative needs symfony/filesystem, and in-place targets do not move.
+var artisanBuiltins = map[string]string{
+	"laravel:migrate":       "migrate --force",
+	"laravel:optimize":      "optimize",
+	"laravel:cache:clear":   "optimize:clear",
+	"laravel:storage:link":  "storage:link",
+	"laravel:queue:restart": "queue:restart",
+}
+
 func artisan(args string) func(*config.Target, bool) string {
-	return func(t *config.Target, _ bool) string {
-		php := t.PHP
-		if php == "" {
-			php = "php"
-		}
-		return php + " artisan " + args
+	return func(t *config.Target, _ bool) string { return phpBin(t) + " artisan " + args }
+}
+
+func phpBin(t *config.Target) string {
+	if t.PHP == "" {
+		return "php"
 	}
+	return t.PHP
+}
+
+// phpFileCode runs a php task over SSH the way the agent does: the file
+// returns a function that gets the project root and the environment.
+const phpFileCode = `$f = require $argv[1]; if (!is_callable($f)) { fwrite(STDERR, $argv[1] . " must return a function (callable(array $ctx): int)\n"); exit(1); } ` +
+	`$r = $f(["root" => getcwd(), "env" => getenv()]); exit(is_int($r) ? $r : ($r === false ? 1 : 0));`
+
+// shellCommand is the command of a php or artisan task on a target with a shell.
+func shellCommand(t *config.Target, k *config.Task) string {
+	if k.PHP != "" {
+		return phpBin(t) + " -r " + remote.ShellQuote(phpFileCode) + " -- " + remote.ShellQuote(k.PHP)
+	}
+	args, _ := config.SplitArgs(k.Artisan) // validated with the config
+	cmd := phpBin(t) + " artisan"
+	for _, a := range args {
+		cmd += " " + remote.ShellQuote(a)
+	}
+	return cmd
 }
 
 // cacheTasks are the built-ins after_rollback runs by default, when they
@@ -118,6 +149,12 @@ func resolve(t *config.Target, defs map[string]*config.Task, hook, name string) 
 			return s, fmt.Errorf("built-in task %s is not implemented", name)
 		}
 		s.Builtin, s.Destructive, s.Command = true, b.Destructive, cmd(t, s.Local)
+		if err := t.AgentTaskError(hook, name, nil); err != nil {
+			return s, err
+		}
+		if a, ok := artisanBuiltins[name]; ok && t.AgentTasks() {
+			s.Command, s.Artisan = "", a
+		}
 		if name == "opcache:reset" && s.Command == "" && t.SiteURL == "" {
 			return s, fmt.Errorf("%s runs opcache:reset, which needs opcache_reset (a command that resets PHP-FPM, e.g. \"cachetool opcache:reset\") or url (hoist then requests a single-use script in the web root)", hook)
 		}
@@ -130,7 +167,17 @@ func resolve(t *config.Target, defs map[string]*config.Task, hook, name string) 
 	if !ok || k == nil {
 		return s, fmt.Errorf("%s runs %q, which is neither a built-in task nor defined under [tasks.%s]", hook, name, name)
 	}
+	if err := t.AgentTaskError(hook, name, k); err != nil {
+		return s, err
+	}
 	s.Command, s.Timeout, s.Destructive, s.Local = k.Run, k.TimeoutDuration(), k.Destructive, k.RunsLocal()
+	switch {
+	case k.Run != "":
+	case t.AgentTasks():
+		s.PHP, s.Artisan = k.PHP, k.Artisan
+	default:
+		s.Command = shellCommand(t, k)
+	}
 	if k.OnFailure != "" {
 		s.OnFailure = k.OnFailure
 	}

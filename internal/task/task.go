@@ -21,8 +21,13 @@ type Spec struct {
 	Name    string `json:"name"`
 	Hook    string `json:"hook"`
 	Builtin bool   `json:"builtin,omitempty"`
-	// Command is the shell command; empty for tasks hoist runs itself (doctor).
-	Command     string        `json:"command,omitempty"`
+	// Command is the shell command; empty for tasks hoist runs itself (doctor)
+	// and for tasks the PHP agent runs (PHP, Artisan) on targets without a shell.
+	Command string `json:"command,omitempty"`
+	// PHP is a project file returning callable(array $ctx): int; Artisan an
+	// artisan command line. Only targets without a shell set them (ADR 052).
+	PHP         string        `json:"php,omitempty"`
+	Artisan     string        `json:"artisan,omitempty"`
 	Local       bool          `json:"local,omitempty"`
 	Timeout     time.Duration `json:"timeout"`
 	OnFailure   string        `json:"on_failure"`
@@ -32,6 +37,9 @@ type Spec struct {
 	EnvNames []string          `json:"env,omitempty"`
 	Env      map[string]string `json:"-"`
 }
+
+// Agent reports whether the PHP agent runs the task.
+func (s Spec) Agent() bool { return s.PHP != "" || s.Artisan != "" }
 
 // Warns reports whether a failure only warns.
 func (s Spec) Warns() bool { return s.OnFailure == config.OnFailureWarn }
@@ -134,12 +142,12 @@ func (r *Runner) Run(ctx context.Context, s Spec, i, n int) Result {
 	defer cancel()
 	code, err := 0, error(nil)
 	switch {
-	case s.Command == "" && r.Internal != nil:
+	case s.Command == "" && !s.Agent() && r.Internal != nil:
 		err = r.Internal(tctx, s, func(l string) { lw.Write([]byte(l + "\n")) })
 		if err != nil {
 			code = 1
 		}
-	case s.Command == "":
+	case s.Command == "" && !s.Agent():
 		err = fmt.Errorf("task %s has no command", s.Name)
 	default:
 		if err = r.Executor.Supports(s); err == nil {

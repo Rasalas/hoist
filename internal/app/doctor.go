@@ -257,8 +257,14 @@ func (a *App) doctorChecks(ctx context.Context, s *Session, c remote.Client, m *
 	a.emit(Busy{Text: "Looking for risky files on the server"})
 	var risky []probe
 	root := strings.TrimSuffix(t.WebRoot(), "/")
+	var scripts []DoctorCheck
 	err = remote.Walk(ctx, c, t.WebRoot(), func(e remote.Entry) error {
 		rel := strings.TrimPrefix(strings.TrimPrefix(e.Path, root), "/")
+		if !e.IsDir && (meta.IsAgentScript(e.Name) || meta.IsOpcacheScript(e.Name)) && e.Name != a.agentName {
+			// A killed run left it: reachable by anyone, though it answers only signed requests.
+			scripts = append(scripts, DoctorCheck{Path: rel, URL: siteURL(base, rel), Result: "exposed", Note: "a PHP script an interrupted hoist run left; hoist clean removes it"})
+			return nil
+		}
 		if meta.IsReserved(e.Name) || rel == meta.Dir {
 			if e.IsDir {
 				return remote.ErrSkipDir
@@ -294,5 +300,5 @@ func (a *App) doctorChecks(ctx context.Context, s *Session, c remote.Client, m *
 	if err := ctx.Err(); err != nil {
 		return nil, 0, 0, 0, err
 	}
-	return checks, unchecked, answered, len(probes), nil
+	return append(scripts, checks...), unchecked, answered, len(probes), nil
 }

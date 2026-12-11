@@ -56,9 +56,6 @@ func (a *App) TaskRun(ctx context.Context, o TaskRunOptions) error {
 		return err
 	}
 	t := s.Target
-	if t.Protocol != config.SSH {
-		return Usagef("hoist task run needs a shell on the server: target %s uses %s, tasks need protocol = \"ssh\"", t.Name, t.Protocol)
-	}
 	spec, err := task.ResolveRun(t, p.Tasks, o.Name)
 	if err != nil {
 		return Usage(err)
@@ -126,14 +123,23 @@ func (a *App) TaskRun(ctx context.Context, o TaskRunOptions) error {
 	}
 	tr := a.newTaskRun(hookSpecs{task.HookRun: {spec}}, releaseEnv(t, commit, branch, id), logs)
 	tr.internal, tr.keep = a.internalTask(s, c), true
+	var setup *deploy.Setup
+	if t.AgentTasks() {
+		ag := a.newPHPAgent(s, c, []task.Spec{spec})
+		tr.useAgent(ag)
+		setup = ag.setup()
+	}
 	run := tr.remoteTasks(c)
 	op := a.newOp(s, c, "task")
 	op.spec.PrevMarker = raw
-	op.spec.Task = &deploy.TaskRun{Name: spec.Name, Run: func(ctx context.Context) []task.Result { return run(ctx, task.HookRun, dir) }}
+	op.spec.Task = &deploy.TaskRun{Name: spec.Name, Setup: setup, Run: func(ctx context.Context) []task.Result { return run(ctx, task.HookRun, dir) }}
 	if op.prep, err = deploy.PrepareTask(ctx, c, op.spec); err != nil {
 		return a.fail(rep, releaseErr(t, err))
 	}
 	plan := taskPlan(spec, dir)
+	if needsAgent([]task.Spec{spec}) {
+		plan.Notes = append(plan.Notes, agentNotes(t)...)
+	}
 	if saved != nil {
 		rep.PlanID = saved.ID
 		appr, err := deploy.Authorize(op.prep, deploy.Request{Armed: true, Confirm: deploy.ConfirmPlan, Plan: saved.Gate()})
@@ -194,6 +200,9 @@ func (a *App) taskRunExecute(ctx context.Context, op *op, appr deploy.Approval, 
 		rep.Error = out.Err.Error()
 	}
 	notes := taskNotes(out.Tasks)
+	for _, w := range out.Warnings {
+		notes = append(notes, warnNote(w))
+	}
 	if out.State == deploy.Complete {
 		a.emit(Message{Kind: MessageOK, Title: []string{"Ran " + spec.Name, "in " + format.Duration(out.Took)}, Notes: append(notes, muted(dir))})
 		return a.done(rep, nil)
@@ -201,6 +210,11 @@ func (a *App) taskRunExecute(ctx context.Context, op *op, appr deploy.Approval, 
 	if ctx.Err() != nil {
 		a.emit(Message{Kind: MessageFail, Title: []string{spec.Name + " interrupted"}, Notes: append(notes, muted("the task was stopped; what it already changed stays"))})
 		return a.done(rep, Silent(ExitAbort))
+	}
+	if out.State == deploy.Unchanged {
+		// The PHP agent did not start: the task never ran.
+		a.emit(Message{Kind: MessageFail, Title: []string{spec.Name + " did not run"}, Notes: append(notes, badNote(errText(out.Err)), muted("nothing changed on the server"))})
+		return a.done(rep, Silent(ExitFailure))
 	}
 	if len(notes) == 0 && out.Err != nil {
 		notes = append(notes, badNote(out.Err.Error()))
@@ -215,6 +229,10 @@ func taskPlan(spec task.Spec, dir string) Plan {
 	switch {
 	case spec.Command != "":
 		pl.Notes = append(pl.Notes, textNote("runs  "+spec.Command))
+	case spec.Artisan != "":
+		pl.Notes = append(pl.Notes, textNote("runs  artisan "+spec.Artisan+" (in the web server's PHP)"))
+	case spec.PHP != "":
+		pl.Notes = append(pl.Notes, textNote("runs  "+spec.PHP+" (in the web server's PHP)"))
 	case spec.Builtin:
 		pl.Notes = append(pl.Notes, textNote("built-in task, hoist runs it itself"))
 	}

@@ -299,6 +299,8 @@ type taskRun struct {
 	keep     bool // show the output after a success too
 	internal func(ctx context.Context, s task.Spec, line func(string)) error
 	results  []task.Result
+	// agent runs php and artisan tasks on servers without a shell (ADR 052).
+	agent *phpAgent
 }
 
 func (a *App) newTaskRun(hooks hookSpecs, env map[string]string, logDir func() string) *taskRun {
@@ -429,14 +431,29 @@ func (a *App) buildFunc(pl *planned, src *releaseSource, tr *taskRun, noCache bo
 	}
 }
 
-// remoteTasks runs a hook's tasks on the server.
+// remoteTasks runs a hook's tasks on the server: over SSH, or through the
+// run's PHP agent on servers without a shell.
 func (tr *taskRun) remoteTasks(c remote.Client) func(ctx context.Context, hook, dir string) []task.Result {
 	return func(ctx context.Context, hook, dir string) []task.Result {
-		sc, ok := remote.AsShell(c)
-		if !ok {
-			return []task.Result{{Name: hook, Hook: hook, Status: task.Failed, Error: "no shell on the server"}}
+		if sc, ok := remote.AsShell(c); ok {
+			return tr.run(ctx, task.SSHExecutor{C: sc}, hook, dir, nil)
 		}
-		return tr.run(ctx, task.SSHExecutor{C: sc}, hook, dir, nil)
+		return tr.run(ctx, task.PHPExecutor{Agent: tr.agent}, hook, dir, nil)
+	}
+}
+
+// useAgent lets the run's PHP agent run its tasks, opcache:reset included.
+func (tr *taskRun) useAgent(p *phpAgent) {
+	if p == nil {
+		return
+	}
+	tr.agent = p
+	internal := tr.internal
+	tr.internal = func(ctx context.Context, sp task.Spec, line func(string)) error {
+		if sp.Name == "opcache:reset" {
+			return p.opcache(ctx, sp, line)
+		}
+		return internal(ctx, sp, line)
 	}
 }
 
@@ -448,7 +465,7 @@ func (a *App) internalTask(s *Session, c remote.Client) func(ctx context.Context
 		case "doctor":
 			return a.doctorTask(ctx, s, c, line)
 		case "opcache:reset":
-			return a.opcacheTask(ctx, s.Target, c, line)
+			return a.opcacheTask(ctx, s, c, sp, line)
 		}
 		return fmt.Errorf("task %s has no command", sp.Name)
 	}
@@ -594,6 +611,7 @@ func (a *App) pushRelease(ctx context.Context, pl *planned, po PushOptions, save
 	o.baseLabel = "live release"
 	tr := a.newTaskRun(hooks, releaseEnv(t, src.commit, src.branch, id), o.backupDir)
 	tr.internal = a.internalTask(pl.sess, c)
+	o.agent = needsAgent(hooks[config.HookBeforeSwitch], hooks[config.HookAfterSwitch])
 	rp := &deploy.ReleasePlan{ID: id, Partial: src.partial, Shared: t.Shared, Keep: t.Keep(), Tasks: tr.remoteTasks(c),
 		Record: meta.ReleaseRecord{Commit: src.commit, Branch: src.branch, Uncommitted: src.uncommitted(), Overlay: slices.Sorted(maps.Keys(src.overlay)),
 			CreatedAt: now, User: a.localUser(), HoistVersion: a.RT.Version, Target: t.Name}}
@@ -910,6 +928,7 @@ func (a *App) rollbackRelease(ctx context.Context, p *config.Project, t *config.
 	}
 	tr := a.newTaskRun(hooks, releaseEnv(t, trec.Commit, trec.Branch, target), o.backupDir)
 	tr.internal = a.internalTask(s, c)
+	o.agent = needsAgent(hooks[config.HookAfterRollback])
 	o.spec.Release = &deploy.ReleasePlan{SwitchTo: target, Shared: t.Shared, Keep: t.Keep(), Tasks: tr.remoteTasks(c)}
 	marker := releaseMarker(trec, m, a.RT.now())
 	o.spec.Marker = func(deploy.MarkerInput) ([]byte, bool) { return marker, false }
@@ -1090,9 +1109,17 @@ func (a *App) fileHooks(s *Session, c remote.Client, o *op, before, after, commi
 	o.tasks = &ReleaseInfo{Before: taskRows(hooks[before]), After: taskRows(hooks[after]), Rollback: after == config.HookAfterRollback}
 	tr := a.newTaskRun(hooks, releaseEnv(t, commit, branch, ""), o.backupDir)
 	tr.internal = a.internalTask(s, c)
+	var setup *deploy.Setup
+	if t.AgentTasks() {
+		// One agent for the run, started before the swap (ADR 052).
+		ag := a.newPHPAgent(s, c, append(append([]task.Spec{}, hooks[before]...), hooks[after]...))
+		tr.useAgent(ag)
+		setup = ag.setup()
+	}
+	o.agent = needsAgent(hooks[before], hooks[after])
 	run := tr.remoteTasks(c)
 	dir := t.LiveRoot()
-	return &deploy.Hooks{Before: before, After: after, Run: func(ctx context.Context, hook string) []task.Result { return run(ctx, hook, dir) }}, nil
+	return &deploy.Hooks{Before: before, After: after, Setup: setup, Run: func(ctx context.Context, hook string) []task.Result { return run(ctx, hook, dir) }}, nil
 }
 
 // taskNotes lists the tasks of a run that did not simply succeed.

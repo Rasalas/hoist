@@ -143,7 +143,7 @@ func (c *Client) Probe(ctx context.Context) (*Probe, error) {
 		return nil, &ProbeError{Reason: fmt.Sprintf("the request was redirected (%s to %s)", resp.Status, resp.Header.Get("Location"))}
 	case bytes.Contains(head, []byte("<?php")) || bytes.Contains(head, []byte("HoistAgent")):
 		// Never quote it: without public_dir the script holds the key.
-		return nil, &ProbeError{Reason: "the server sent the agent's PHP source instead of running it: PHP does not run there"}
+		return nil, &ProbeError{Reason: "the server sent the agent's PHP source instead of running it"}
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, &ProbeError{Reason: "the agent was not found (404 Not Found)"}
 	case resp.StatusCode >= 500:

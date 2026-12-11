@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -463,7 +464,15 @@ func TestSSHTargetErrors(t *testing.T) {
 		"user on sftp":         {strings.Replace(sshBase, `"ssh"`, `"sftp"`, 1), "user is required"},
 		"shared on ftp":        {ftp + "shared = [\".env\"]\n", "only applies to release targets"},
 		"build on filephase":   {sshBase + "strategy = \"filephase\"\n[targets.app.build]\ntasks = []\n", "only applies to release targets"},
-		"tasks on ftp":         {ftp + "[targets.app.tasks]\nafter_switch = []\n", "needs protocol"},
+		"run on ftp":           {ftp + "url = \"https://shop.example.invalid\"\n[targets.app.tasks]\nafter_switch = [\"x\"]\n[tasks.x]\nrun = \"make\"\n", "has no shell"},
+		"composer on sftp":     {ftp + "url = \"https://shop.example.invalid\"\n[targets.app.tasks]\nafter_switch = [\"composer:install\"]\n", "deploy vendor/ with include"},
+		"agent without url":    {ftp + "[targets.app.tasks]\nafter_switch = [\"laravel:migrate\"]\n", "needs url"},
+		"php task without url": {ftp + "[targets.app.tasks]\nafter_switch = [\"x\"]\n[tasks.x]\nphp = \"warm.php\"\n", "needs url"},
+		"run and php":          {sshBase + "[tasks.x]\nrun = \"x\"\nphp = \"x.php\"\n", "one of run, php and artisan"},
+		"php outside":          {sshBase + "[tasks.x]\nphp = \"../x.php\"\n", "inside the project"},
+		"php not php":          {sshBase + "[tasks.x]\nphp = \"warm.sh\"\n", ".php file"},
+		"artisan quote":        {sshBase + "[tasks.x]\nartisan = \"cache:forget 'a\"\n", "unbalanced"},
+		"local artisan":        {sshBase + "[tasks.x]\nartisan = \"about\"\nwhere = \"local\"\n", "needs run"},
 		"php on sftp":          {strings.Replace(sshBase, `"ssh"`, `"sftp"`, 1) + "user = \"u\"\nphp = \"php\"\n", "needs protocol"},
 		"keep zero":            {sshBase + "keep_releases = 0\n", "at least 1"},
 		"shared outside":       {sshBase + "shared = [\"../x\"]\n", "plain path"},
@@ -494,6 +503,12 @@ func TestSSHTargetErrors(t *testing.T) {
 		if _, err := ParseTOML([]byte(c.cfg)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: got %v, want %q", name, err, c.want)
 		}
+	}
+	// Targets without a shell run built-ins, php and artisan tasks through the agent (ADR 052).
+	agent := ftp + "url = \"https://shop.example.invalid\"\n[targets.app.tasks]\nafter_switch = [\"laravel:migrate\", \"opcache:reset\", \"warm\", \"seed\", \"doctor\"]\n" +
+		"[tasks.warm]\nphp = \"deploy/warm.php\"\n[tasks.seed]\nartisan = \"db:seed --class='CouponSeeder'\"\n"
+	if _, err := ParseTOML([]byte(agent)); err != nil {
+		t.Errorf("agent tasks: %v", err)
 	}
 	// With url, hoist resets OPcache through a single-use script (ADR 042).
 	if _, err := ParseTOML([]byte(sshBase + "url = \"https://shop.example.invalid\"\n[targets.app.tasks]\nafter_switch = [\"opcache:reset\"]\n")); err != nil {
@@ -616,5 +631,34 @@ interactive_auth = true
 	// connect_timeout applies to FTP too.
 	if _, err := ParseTOML([]byte(ftp + "connect_timeout = \"5s\"\n")); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestSplitArgs(t *testing.T) {
+	for in, want := range map[string][]string{
+		"migrate --force":                 {"migrate", "--force"},
+		`db:seed --class='Coupon Seeder'`: {"db:seed", "--class=Coupon Seeder"},
+		`cache:forget "a b" c\ d  `:       {"cache:forget", "a b", "c d"},
+		`about ""`:                        {"about", ""},
+		`x 'it''s'`:                       {"x", "its"},
+		"tinker --execute=\"echo 'hi';\"": {"tinker", "--execute=echo 'hi';"},
+		`x "a\"b"`:                        {"x", `a"b`},
+		"  queue:restart":                 {"queue:restart"},
+		"migrate\t--step":                 {"migrate", "--step"},
+		`x 'back\slash'`:                  {"x", `back\slash`},
+		`x $HOME`:                         {"x", "$HOME"},
+		`x a"b"c`:                         {"x", "abc"},
+		`x \'`:                            {"x", "'"},
+		`about`:                           {"about"},
+	} {
+		got, err := SplitArgs(in)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("SplitArgs(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "   ", `x 'a`, `x "a`, `x \`} {
+		if _, err := SplitArgs(in); err == nil {
+			t.Errorf("SplitArgs(%q) accepted", in)
+		}
 	}
 }

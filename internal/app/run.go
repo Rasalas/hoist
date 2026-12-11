@@ -26,6 +26,7 @@ type op struct {
 	baseNote  string       // why drift is not checked, if it is not
 	marked    bool         // the run wrote or removed the deploy marker
 	tasks     *ReleaseInfo // the tasks of a file-phase run, for the plan card
+	agent     bool         // a task runs through the temporary PHP agent (ADR 052)
 }
 
 // newOp starts a run; the deploy lock, if held, renews between its steps.

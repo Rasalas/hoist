@@ -268,3 +268,12 @@ func FindLeftovers(ctx context.Context, c remote.Client, root, dir string, skip 
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out, err
 }
+
+// maxAgentStatus caps how much of the agent's status file is read.
+const maxAgentStatus = 1 << 20
+
+// ReadAgentStatus reads the status file of PHP agent id (ADR 052); an
+// error matching fs.ErrNotExist when there is none yet.
+func (s Store) ReadAgentStatus(ctx context.Context, id string) ([]byte, error) {
+	return s.readFile(ctx, AgentFile(s.Root, id, AgentStatus), maxAgentStatus)
+}

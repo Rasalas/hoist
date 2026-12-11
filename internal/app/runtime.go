@@ -50,8 +50,12 @@ type Runtime struct {
 	PID  int
 	// User names who deploys in markers and the lock; "" means the CI actor or the OS account.
 	User string
-	// HTTP fetches the target's url for hoist doctor; nil means a default client.
+	// HTTP fetches the target's url for hoist doctor and talks to the PHP
+	// agent; nil means a default client.
 	HTTP *http.Client
+	// AgentWait is how long a broken-off request to the PHP agent may take
+	// to show up in its status file (ADR 052); 0 means a minute.
+	AgentWait time.Duration
 	// CacheDir holds build checkouts and caches; "" means $HOIST_CACHE_DIR,
 	// else hoist/ in the user cache folder. Tests set it.
 	CacheDir string

@@ -33,6 +33,8 @@ type App struct {
 	Interactive bool
 
 	held *lockHold // the deploy lock this run holds
+	// agentName is the PHP agent this run has on the server; doctor does not report it.
+	agentName string
 }
 
 func (a *App) emit(e Event) { a.Out.Emit(e) }

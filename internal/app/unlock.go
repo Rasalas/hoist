@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/meta"
 )
@@ -97,8 +98,32 @@ func (a *App) Unlock(ctx context.Context, o UnlockOptions) error {
 	if err := store.RemoveLock(ctx); err != nil {
 		return Failure(err)
 	}
-	a.emit(Message{Kind: MessageOK, Title: []string{"Removed the deploy lock"}})
+	a.emit(Message{Kind: MessageOK, Title: []string{"Removed the deploy lock"}, Notes: a.unlockLeftovers(ctx, store, t)})
 	return nil
+}
+
+// unlockLeftovers names what the run that held the lock may have left: temp
+// files in .hoist/ and PHP agent scripts in the web root (ADR 052).
+func (a *App) unlockLeftovers(ctx context.Context, store meta.Store, t *config.Target) []Note {
+	var found []string
+	if st, err := store.ReadState(ctx); err == nil {
+		found = append(found, st.Leftovers...)
+	}
+	if es, err := store.C.List(ctx, t.WebRoot()); err == nil {
+		for _, e := range es {
+			if !e.IsDir && (meta.IsAgentScript(e.Name) || meta.IsOpcacheScript(e.Name)) {
+				found = append(found, e.Path)
+			}
+		}
+	}
+	if len(found) == 0 {
+		return nil
+	}
+	notes := []Note{warnNote(fmt.Sprintf("the run that held it left %d %s; hoist clean removes them", len(found), plural(len(found), "file")))}
+	for _, p := range found {
+		notes = append(notes, muted(p))
+	}
+	return notes
 }
 
 func isDamagedLock(err error) bool { return errors.Is(err, meta.ErrDamagedLock) }

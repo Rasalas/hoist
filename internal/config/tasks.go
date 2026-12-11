@@ -82,11 +82,34 @@ func (k *Task) validate(name string) error {
 		}
 		return fmt.Errorf("task %q: use letters, digits, '.', '_' and '-'", name)
 	}
-	if strings.TrimSpace(k.Run) == "" {
-		return fmt.Errorf("task %q: run is required", name)
+	set := 0
+	for _, v := range []string{k.Run, k.PHP, k.Artisan} {
+		if strings.TrimSpace(v) != "" {
+			set++
+		}
+	}
+	switch {
+	case set == 0:
+		return fmt.Errorf("task %q: run is required (or php = \"file.php\", or artisan = \"command\")", name)
+	case set > 1:
+		return fmt.Errorf("task %q: set one of run, php and artisan", name)
+	}
+	if k.PHP != "" {
+		if err := checkRelDir(k.PHP); err != nil || !strings.HasSuffix(k.PHP, ".php") || strings.HasSuffix(k.PHP, "/") {
+			return fmt.Errorf("task %q: php must name a .php file inside the project, like \"deploy/warm.php\"", name)
+		}
+	}
+	if k.Artisan != "" {
+		if _, err := SplitArgs(k.Artisan); err != nil {
+			return fmt.Errorf("task %q: artisan: %w", name, err)
+		}
 	}
 	switch k.Where {
-	case "", WhereRemote, WhereLocal:
+	case "", WhereRemote:
+	case WhereLocal:
+		if k.Run == "" {
+			return fmt.Errorf("task %q: where = \"local\" needs run; php and artisan tasks run on the server", name)
+		}
 	default:
 		return fmt.Errorf("task %q: unknown where %q (want remote or local)", name, k.Where)
 	}
@@ -180,11 +203,16 @@ func (t *Target) checkHookTask(hook, name string, tasks map[string]*Task) error 
 		case name == "doctor" && t.SiteURL == "":
 			return fmt.Errorf("%s runs doctor, which needs url", hook)
 		}
-		return nil
+		return t.AgentTaskError(hook, name, nil)
 	}
 	k, ok := tasks[name]
 	if !ok {
 		return fmt.Errorf("%s runs %q, which is neither a built-in task nor defined under [tasks.%s]", hook, name, name)
+	}
+	if hook != HookBuild {
+		if err := t.AgentTaskError(hook, name, k); err != nil {
+			return err
+		}
 	}
 	if hook == HookBuild && !k.RunsLocal() {
 		return fmt.Errorf("build runs task %q, which runs on the server; set where = \"local\" on [tasks.%s]", name, name)
@@ -193,4 +221,65 @@ func (t *Target) checkHookTask(hook, name string, tasks map[string]*Task) error 
 		return fmt.Errorf("%s runs task %q with on_failure = \"warn\"; only after_switch and after_rollback can go on after a failure", hook, name)
 	}
 	return nil
+}
+
+// AgentTaskError explains why a target without a shell cannot run a task
+// (ADR 052); k is nil for built-in tasks. Targets with a shell run all.
+func (t *Target) AgentTaskError(hook, name string, k *Task) error {
+	if !t.AgentTasks() {
+		return nil
+	}
+	switch {
+	case k == nil && name == "doctor":
+		return nil // hoist fetches the site itself
+	case k == nil && name == "composer:install":
+		return fmt.Errorf("%s runs composer:install, which needs a shell; target %s uses %s: run composer install locally and deploy vendor/ with include", hook, t.Name, t.Protocol)
+	case k != nil && k.Run != "":
+		return fmt.Errorf("%s runs task %q, a shell command (run), but target %s uses %s, which has no shell; on such targets tasks use php = \"file.php\" or artisan = \"command\"", hook, name, t.Name, t.Protocol)
+	case t.SiteURL == "":
+		return fmt.Errorf("%s runs %s, which needs url: on %s targets hoist runs PHP tasks through a temporary script in the web root, requested through url", hook, name, t.Protocol)
+	}
+	return nil
+}
+
+// SplitArgs splits an artisan command line like a shell does, with single
+// and double quotes and backslashes, but without expansions.
+func SplitArgs(s string) ([]string, error) {
+	var out []string
+	var cur strings.Builder
+	in, quote, esc := false, rune(0), false
+	for _, r := range s {
+		switch {
+		case esc:
+			cur.WriteRune(r)
+			esc = false
+		case r == '\\' && quote != '\'':
+			esc, in = true, true
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			cur.WriteRune(r)
+		case r == '\'' || r == '"':
+			quote, in = r, true
+		case r == ' ' || r == '\t' || r == '\n':
+			if in {
+				out = append(out, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteRune(r)
+			in = true
+		}
+	}
+	if quote != 0 || esc {
+		return nil, fmt.Errorf("unbalanced quote or trailing backslash in %q", s)
+	}
+	if in {
+		out = append(out, cur.String())
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no command in %q", s)
+	}
+	return out, nil
 }

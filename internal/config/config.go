@@ -188,9 +188,13 @@ type Hooks struct {
 	AfterRollback []string `toml:"after_rollback,omitempty"`
 }
 
-// Task is a command defined under [tasks.<name>].
+// Task is a command defined under [tasks.<name>]: a shell command (run),
+// or a PHP file or an artisan command, which also run through the PHP agent
+// on targets without a shell (ADR 052).
 type Task struct {
-	Run         string `toml:"run"`
+	Run         string `toml:"run,omitempty"`
+	PHP         string `toml:"php,omitempty"`        // a project file returning callable(array $ctx): int
+	Artisan     string `toml:"artisan,omitempty"`    // an artisan command line, split like a shell without expansions
 	Where       string `toml:"where,omitempty"`      // remote (default) or local
 	Timeout     string `toml:"timeout,omitempty"`    // Go duration, default 10m
 	OnFailure   string `toml:"on_failure,omitempty"` // fail (default) or warn
@@ -280,6 +284,10 @@ const (
 	currentLink = "current"
 	sharedDir   = "shared"
 )
+
+// AgentTasks reports whether the target's tasks run through the temporary
+// PHP agent (ADR 052): every protocol without a shell.
+func (t *Target) AgentTasks() bool { return t.Protocol != SSH }
 
 // IsReleases reports whether runs deploy into release folders behind a
 // current symlink: strategy releases, or auto on protocol ssh.
@@ -473,7 +481,7 @@ func (t *Target) Validate() error {
 		return fmt.Errorf("target %q: %w", t.Name, err)
 	}
 	if t.Protocol != SSH {
-		for key, set := range map[string]bool{"php": t.PHP != "", "composer": t.Composer != "", "opcache_reset": t.OpcacheReset != "", "tasks": t.Tasks != nil} {
+		for key, set := range map[string]bool{"php": t.PHP != "", "composer": t.Composer != "", "opcache_reset": t.OpcacheReset != ""} {
 			if set {
 				return fmt.Errorf("target %q: %s needs protocol = \"ssh\" (commands on the server)", t.Name, key)
 			}

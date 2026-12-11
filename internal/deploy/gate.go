@@ -84,6 +84,8 @@ type Spec struct {
 type TaskRun struct {
 	Name string
 	Run  func(ctx context.Context) []task.Result
+	// Setup runs before the task and after it on every path (ADR 052).
+	Setup *Setup
 }
 
 // PrepareTask prepares a task run: nothing is backed up, the inspection
@@ -109,9 +111,23 @@ func PrepareTask(ctx context.Context, c remote.Client, spec Spec) (*Prepared, er
 }
 
 // runTask executes an approved task run.
-func runTask(ctx context.Context, t *TaskRun) Outcome {
+func runTask(ctx context.Context, t *TaskRun) (out Outcome) {
 	start := time.Now()
-	out := Outcome{State: Complete, Tasks: t.Run(ctx)}
+	if t.Setup != nil {
+		defer func() {
+			if err := t.Setup.Stop(context.WithoutCancel(ctx)); err != nil {
+				out.Warnings = append(out.Warnings, err.Error())
+			}
+			out.Took = time.Since(start)
+		}()
+		if err := t.Setup.Start(ctx); err != nil {
+			if ctx.Err() != nil {
+				err = ctx.Err()
+			}
+			return Outcome{State: Unchanged, Stage: StageBeforeSwitch, Err: err}
+		}
+	}
+	out = Outcome{State: Complete, Tasks: t.Run(ctx)}
 	for _, r := range out.Tasks {
 		if r.Status == task.Failed {
 			out.State, out.Stage = TaskFailed, StageAfterSwitch

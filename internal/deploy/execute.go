@@ -165,6 +165,7 @@ type runner struct {
 	warnings        []string
 	pruned          []string // Job.PruneDirs that were removed
 	rechecked       *Recheck
+	setup           bool // Hooks.Setup started; stop it at the end
 }
 
 func (r *runner) emit(stage Stage, i int, status Status, bytes int64, err error, took time.Duration) {
@@ -185,6 +186,8 @@ func (r *runner) emit(stage Stage, i int, status Status, bytes int64, err error,
 type Hooks struct {
 	Before, After string
 	Run           func(ctx context.Context, hook string) []task.Result
+	// Setup runs before the swap and after everything else (ADR 052).
+	Setup *Setup
 }
 
 // execute runs a job in two phases. Phase 1 uploads every file to a temp name
@@ -203,6 +206,11 @@ func execute(ctx context.Context, c remote.Client, job *Job, on func(Event)) Out
 		r.results = append(r.results, Result{Item: it, Status: Queued})
 	}
 	out := r.run()
+	if r.setup {
+		if err := job.Hooks.Setup.Stop(r.live); err != nil {
+			out.Warnings = append(out.Warnings, err.Error())
+		}
+	}
 	out.Results, out.Took, out.RemovedDirs, out.Recheck = r.results, time.Since(start), r.pruned, r.rechecked
 	out.Warnings = append(out.Warnings, r.warnings...)
 	if job.Manifest != nil {
@@ -282,6 +290,21 @@ func (r *runner) run() Outcome {
 			out.Err = r.ctx.Err()
 		}
 		return out
+	}
+	if h := job.Hooks; h != nil && h.Setup != nil {
+		r.setup = true
+		if err := h.Setup.Start(r.ctx); err != nil {
+			if job.Temp {
+				r.abortPhase1(r.nUp)
+			} else {
+				r.skipFrom(0)
+			}
+			out.State, out.Stage, out.Err = Unchanged, StageBeforeSwitch, err
+			if r.ctx.Err() != nil {
+				out.Err = r.ctx.Err()
+			}
+			return out
+		}
 	}
 	if h := job.Hooks; h != nil && h.Before != "" {
 		res := h.Run(r.ctx, h.Before)

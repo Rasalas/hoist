@@ -218,3 +218,81 @@ func TestLocalTaskCancelEndsTheWholeTree(t *testing.T) {
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func TestResolveOnTargetsWithoutAShell(t *testing.T) {
+	defs := map[string]*config.Task{
+		"warm":  {PHP: "deploy/warm.php"},
+		"seed":  {Artisan: "db:seed --class='Coupon Seeder'", Destructive: true},
+		"shell": {Run: "make"},
+	}
+	ftp := &config.Target{Name: "shop", Protocol: config.FTPS, SiteURL: "https://shop.example.invalid",
+		Tasks: &config.Hooks{AfterSwitch: []string{"laravel:migrate", "laravel:storage:link", "opcache:reset", "warm", "seed"}}}
+	after, err := Resolve(ftp, defs, config.HookAfterSwitch)
+	if err != nil || len(after) != 5 {
+		t.Fatalf("%+v %v", after, err)
+	}
+	if s := after[0]; s.Command != "" || s.Artisan != "migrate --force" || !s.Agent() || !s.Destructive {
+		t.Errorf("migrate %+v", s)
+	}
+	if s := after[1]; s.Artisan != "storage:link" {
+		t.Errorf("storage:link %+v", s)
+	}
+	if s := after[2]; s.Command != "" || s.Agent() {
+		t.Errorf("opcache %+v", s)
+	}
+	if s := after[3]; s.PHP != "deploy/warm.php" || s.Command != "" {
+		t.Errorf("warm %+v", s)
+	}
+	if s := after[4]; s.Artisan != "db:seed --class='Coupon Seeder'" || !s.Destructive {
+		t.Errorf("seed %+v", s)
+	}
+	for name, want := range map[string]string{"shell": "has no shell", "composer:install": "deploy vendor/ with include"} {
+		if _, err := ResolveRun(ftp, defs, name); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	ftp.SiteURL = ""
+	if _, err := ResolveRun(ftp, defs, "warm"); err == nil || !strings.Contains(err.Error(), "needs url") {
+		t.Errorf("without url: %v", err)
+	}
+	if s, err := ResolveRun(ftp, defs, "doctor"); err == nil || s.Agent() {
+		t.Errorf("doctor needs url too: %+v %v", s, err)
+	}
+
+	// With a shell they are commands.
+	ssh := target()
+	warm, err := ResolveRun(ssh, defs, "warm")
+	if err != nil || warm.Agent() || !strings.HasPrefix(warm.Command, "php8.3 -r '$f = require $argv[1];") || !strings.HasSuffix(warm.Command, " -- deploy/warm.php") {
+		t.Errorf("warm over ssh %+v %v", warm, err)
+	}
+	seed, _ := ResolveRun(ssh, defs, "seed")
+	if seed.Command != "php8.3 artisan db:seed '--class=Coupon Seeder'" {
+		t.Errorf("seed over ssh %q", seed.Command)
+	}
+}
+
+type fakeAgent struct{ ran []string }
+
+func (f *fakeAgent) Run(_ context.Context, s Spec, out io.Writer) (int, error) {
+	f.ran = append(f.ran, s.Name)
+	io.WriteString(out, "ran "+s.Name+"\n")
+	return 0, nil
+}
+
+func TestTheRunnerSendsAgentTasksToTheExecutor(t *testing.T) {
+	ag := &fakeAgent{}
+	var internal []string
+	r := Runner{Executor: PHPExecutor{Agent: ag}, Internal: func(_ context.Context, s Spec, line func(string)) error {
+		internal = append(internal, s.Name)
+		return nil
+	}}
+	specs := []Spec{{Name: "warm", PHP: "warm.php", Timeout: time.Minute}, {Name: "opcache:reset", Builtin: true, Timeout: time.Minute},
+		{Name: "shell", Command: "make", Timeout: time.Minute}}
+	res, failed := r.RunAll(context.Background(), specs)
+	if !failed || res[0].Status != Done || res[1].Status != Done || res[2].Status != Failed || !strings.Contains(res[2].Error, "no shell") {
+		t.Errorf("%+v", res)
+	}
+	if !slices.Equal(ag.ran, []string{"warm"}) || !slices.Equal(internal, []string{"opcache:reset"}) {
+		t.Errorf("agent %v, internal %v", ag.ran, internal)
+	}
+}

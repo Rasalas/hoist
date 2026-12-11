@@ -80,6 +80,9 @@ func (f *flow) card() Plan {
 		how = "r in the review or " + how
 	}
 	p.Notes = append(append(riskyNotes(f.files, f.o.sess.Target.IsLive() && !f.allowRisky, how), f.massNotes()...), p.Notes...)
+	if f.o.agent {
+		p.Notes = append(p.Notes, agentNotes(f.o.sess.Target)...)
+	}
 	p.Summary = p.Summary || len(f.files)+len(f.deletes) > 0
 	if !f.whole && armable(f.deletes) > 0 && p.DeleteNote == "" {
 		p.DeleteNote = "stays on the server unless deletes are armed (d, or --delete)"

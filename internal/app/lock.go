@@ -26,6 +26,7 @@ type lockHold struct {
 	renewed time.Time
 	lost    bool
 	tidy    bool // the lock created .hoist/; remove it again if nothing else landed there
+	keeping bool // a keepAlive is running
 }
 
 // releaseTimeout bounds releasing the lock after ctrl+c.
@@ -116,6 +117,13 @@ func (h *lockHold) keepAlive() func() {
 	if h == nil {
 		return func() {}
 	}
+	h.mu.Lock()
+	nested := h.keeping
+	h.keeping = true
+	h.mu.Unlock()
+	if nested { // the outer one renews already
+		return func() {}
+	}
 	ctx := h.ctx
 	stop := make(chan struct{})
 	done := make(chan struct{})
@@ -138,7 +146,13 @@ func (h *lockHold) keepAlive() func() {
 			}
 		}
 	}()
-	return func() { close(stop); <-done }
+	return func() {
+		close(stop)
+		<-done
+		h.mu.Lock()
+		h.keeping = false
+		h.mu.Unlock()
+	}
 }
 
 // release removes the lock if it is still this run's, also after ctrl+c.

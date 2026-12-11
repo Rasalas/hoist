@@ -349,7 +349,7 @@ Killed runs can leave `.hoist-*.tmp` or `.tmp.bak` files behind. `push` notices 
 
 ### Backups and rollback
 
-The downloaded originals go to `.hoist/backups/<UTC time>-<target>/` with a `manifest.json` that records, per file, whether it existed, its size and SHA-256, whether the push overwrote, created or deleted it, the hash it wrote, and the previous deploy marker. Backups of runs that changed nothing are removed again. The folder is gitignored. Backups can contain credentials (`.env`, config files), so hoist keeps the folder readable by your user only (0700, files 0600).
+The downloaded originals go to `.hoist/backups/<UTC time>-<target>/` with a `manifest.json` that records, per file, whether it existed, its size and SHA-256, whether the push overwrote, created or deleted it, the hash it wrote, and the previous deploy marker. Backups of runs that changed nothing are removed again. The folder is gitignored. Backups can contain credentials (`.env`, config files), so hoist keeps the folder readable by your user only (0700, files 0600; on Windows an access list for your user and SYSTEM).
 
 ```bash
 hoist rollback --list                 # all backups with state, commit and what undid what

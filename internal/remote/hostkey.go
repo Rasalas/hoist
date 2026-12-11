@@ -9,6 +9,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/rasalas/hoist/internal/private"
 )
 
 // HostKeyQuestion is shown to the user for an unknown SFTP host key.
@@ -111,10 +113,10 @@ func (h *HostKeys) save(hostname string, remote net.Addr, key ssh.PublicKey) err
 	if h.SaveTo == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(h.SaveTo), 0o700); err != nil {
+	if err := private.MkdirAll(filepath.Dir(h.SaveTo)); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(h.SaveTo, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := private.OpenFile(h.SaveTo, os.O_APPEND|os.O_CREATE|os.O_WRONLY)
 	if err != nil {
 		return err
 	}

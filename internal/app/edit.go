@@ -17,6 +17,7 @@ import (
 	"github.com/rasalas/hoist/internal/editor"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/ui/format"
 )
@@ -155,12 +156,12 @@ func (a *App) openEdit(ctx context.Context, s *Session, c remote.Client, arg str
 			return nil, err
 		}
 	}
-	dir, err := os.MkdirTemp(a.RT.TempDir, "hoist-edit-*")
+	dir, err := private.MkdirTemp(a.RT.TempDir, "hoist-edit-*")
 	if err != nil {
 		return nil, Failure(err)
 	}
 	e := &editSession{a: a, sess: s, client: c, remote: p, rel: rel, dir: dir, file: filepath.Join(dir, path.Base(p)), orig: data, exists: exists}
-	if err := os.WriteFile(e.file, start, 0o600); err != nil {
+	if err := private.WriteFile(e.file, start); err != nil {
 		e.cleanup()
 		return nil, Failure(err)
 	}
@@ -237,7 +238,7 @@ func (e *editSession) cleanup() {
 }
 
 func (e *editSession) content() ([]byte, error) {
-	_ = os.Chmod(e.file, 0o600) // editors that save by renaming may widen it
+	_ = private.Ensure(e.file) // editors that save by renaming may widen it
 	return os.ReadFile(e.file)
 }
 

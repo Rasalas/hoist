@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/rasalas/hoist/internal/private"
 )
 
 // Schema versions manifest.json.
@@ -98,13 +100,12 @@ func (s Store) ArchivePath(id string) string { return filepath.Join(s.Dir, id+ar
 
 // Create makes the folder for a new snapshot, readable by the owner only.
 func (s Store) Create(now time.Time, target string) (id, dir string, err error) {
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+	if err := private.Root(s.Dir); err != nil {
 		return "", "", err
 	}
-	_ = os.Chmod(s.Dir, 0o700)
 	gi := filepath.Join(s.Dir, ".gitignore")
 	if _, err := os.Stat(gi); errors.Is(err, os.ErrNotExist) {
-		_ = os.WriteFile(gi, []byte("# hoist snapshots contain server files; never commit them\n*\n"), 0o600)
+		_ = private.WriteFile(gi, []byte("# hoist snapshots contain server files; never commit them\n*\n"))
 	}
 	base := now.UTC().Format("20060102T150405Z") + "-" + target
 	id = base
@@ -117,7 +118,7 @@ func (s Store) Create(now time.Time, target string) (id, dir string, err error) 
 		id = fmt.Sprintf("%s-%d", base, i)
 	}
 	dir = s.Path(id)
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	if err := private.Mkdir(dir); err != nil {
 		return "", "", err
 	}
 	return id, dir, nil
@@ -131,7 +132,7 @@ func Save(dir string, m *Manifest) error {
 		return err
 	}
 	tmp := filepath.Join(dir, ".manifest.json.tmp")
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
+	if err := private.WriteFile(tmp, append(data, '\n')); err != nil {
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(dir, "manifest.json"))
@@ -233,7 +234,7 @@ func (s Store) Remove(m *Manifest) error {
 func (s Store) Archive(id string) (string, error) {
 	dir, dst := s.Path(id), s.ArchivePath(id)
 	tmp := dst + ".part"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	f, err := private.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
 	if err != nil {
 		return "", err
 	}
@@ -340,7 +341,7 @@ func (s Store) Extract(id string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	dir, err := os.MkdirTemp(s.Dir, ".extract-"+id+"-")
+	dir, err := private.MkdirTemp(s.Dir, ".extract-"+id+"-")
 	if err != nil {
 		return "", err
 	}
@@ -368,14 +369,14 @@ func (s Store) Extract(id string) (string, error) {
 		p := filepath.Join(dir, name)
 		switch h.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(p, 0o700); err != nil {
+			if err := private.MkdirAll(p); err != nil {
 				return fail(err)
 			}
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			if err := private.MkdirAll(filepath.Dir(p)); err != nil {
 				return fail(err)
 			}
-			out, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			out, err := private.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 			if err != nil {
 				return fail(err)
 			}

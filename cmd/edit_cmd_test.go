@@ -12,6 +12,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 	"github.com/rasalas/hoist/internal/ui/prompt"
@@ -196,8 +197,8 @@ func TestEditStopsWhenTheServerChangedMeanwhile(t *testing.T) {
 	if err != nil || string(data) != "Deny from all\nmine\n" {
 		t.Errorf("kept copy %q, %v", data, err)
 	}
-	if fi, _ := os.Stat(filepath.Join(kept[0], ".htaccess")); fi.Mode().Perm() != 0o600 {
-		t.Errorf("kept copy mode %v", fi.Mode().Perm())
+	if err := private.Check(filepath.Join(kept[0], ".htaccess")); err != nil {
+		t.Errorf("kept copy: %v", err)
 	}
 	if bs, _ := (deploy.Backups{Dir: filepath.Join(dir, ".hoist", "backups")}).List(""); len(bs) > 0 {
 		t.Errorf("backup of the aborted upload left: %v", bs[0].ID)

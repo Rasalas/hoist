@@ -15,6 +15,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/private"
 )
 
 // PlanTTL is how long a saved plan can be applied.
@@ -142,13 +143,12 @@ func (s PlanStore) New(command string, t *config.Target, p *deploy.Prepared, arm
 
 // Save writes the plan and prunes expired ones.
 func (s PlanStore) Save(p *SavedPlan) error {
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+	if err := private.Root(s.Dir); err != nil {
 		return err
 	}
-	_ = os.Chmod(s.Dir, 0o700)
 	ignore := filepath.Join(s.Dir, ".gitignore")
 	if _, err := os.Stat(ignore); errors.Is(err, fs.ErrNotExist) {
-		_ = os.WriteFile(ignore, []byte("*\n"), 0o600)
+		_ = private.WriteFile(ignore, []byte("*\n"))
 	}
 	s.prune()
 	b, err := json.MarshalIndent(p, "", "  ")
@@ -156,7 +156,7 @@ func (s PlanStore) Save(p *SavedPlan) error {
 		return err
 	}
 	p.Path = filepath.Join(s.Dir, p.ID+".json")
-	return os.WriteFile(p.Path, append(b, '\n'), 0o600)
+	return private.WriteFile(p.Path, append(b, '\n'))
 }
 
 func (s PlanStore) prune() {

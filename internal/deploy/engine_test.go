@@ -3,7 +3,6 @@ package deploy
 import (
 	"context"
 	"encoding/json"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 )
@@ -489,13 +489,9 @@ func TestBackupsAreOwnerOnly(t *testing.T) {
 	if _, _, err := download(context.Background(), srv, "www/App/Config.php", dest); err != nil {
 		t.Fatal(err)
 	}
-	for p, want := range map[string]fs.FileMode{b.Dir: 0o700, dir: 0o700, filepath.Dir(dest): 0o700, dest: 0o600} {
-		st, err := os.Stat(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if st.Mode().Perm() != want {
-			t.Errorf("%s: mode %v, want %v", p, st.Mode().Perm(), want)
+	for _, p := range []string{b.Dir, dir, filepath.Dir(dest), dest} {
+		if err := private.Check(p); err != nil {
+			t.Error(err)
 		}
 	}
 }

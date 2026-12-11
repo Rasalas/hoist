@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/rasalas/hoist/internal/private"
 )
 
 // Labels name the three sides in conflict markers.
@@ -16,13 +18,13 @@ type Labels struct{ Ours, Base, Theirs string }
 // (base nil) the sides are merged against an empty file, so only the regions
 // where they differ become conflicts. conflicts is 0 for a clean merge.
 func MergeFile(ours, base, theirs []byte, l Labels) (merged []byte, conflicts int, err error) {
-	dir, err := os.MkdirTemp("", "hoist-merge-")
+	dir, err := private.MkdirTemp("", "hoist-merge-")
 	if err != nil {
 		return nil, 0, err
 	}
 	defer os.RemoveAll(dir)
 	for name, data := range map[string][]byte{"ours": ours, "base": base, "theirs": theirs} {
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+		if err := private.WriteFile(filepath.Join(dir, name), data); err != nil {
 			return nil, 0, err
 		}
 	}

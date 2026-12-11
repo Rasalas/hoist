@@ -16,6 +16,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/casefold"
 	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -230,10 +231,10 @@ func savedNames(items []Item) []string {
 
 func download(ctx context.Context, c remote.Client, remotePath, dest string) (int64, [32]byte, error) {
 	var sum [32]byte
-	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+	if err := private.MkdirAll(filepath.Dir(dest)); err != nil {
 		return 0, sum, err
 	}
-	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	f, err := private.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
 	if err != nil {
 		return 0, sum, err
 	}

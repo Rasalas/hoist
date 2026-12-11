@@ -13,6 +13,7 @@ import (
 	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 	"github.com/rasalas/hoist/internal/ui/presenter"
 )
@@ -34,12 +35,11 @@ func savePlan(t *testing.T, dir string, args ...string) string {
 	if err := json.Unmarshal([]byte(out), &doc); err != nil || doc.Result != "planned" || doc.Plan.ID == "" {
 		t.Fatalf("--plan json %+v %v\n%s", doc, err, out)
 	}
-	fi, err := os.Stat(filepath.Join(dir, filepath.FromSlash(doc.Plan.Path)))
-	if err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("plan file %v %v", fi, err)
+	if err := private.Check(filepath.Join(dir, filepath.FromSlash(doc.Plan.Path))); err != nil {
+		t.Fatalf("plan file: %v", err)
 	}
-	if di, _ := os.Stat(filepath.Join(dir, config.PlansDir)); di.Mode().Perm() != 0o700 {
-		t.Errorf("plans folder mode %v", di.Mode().Perm())
+	if err := private.Check(filepath.Join(dir, config.PlansDir)); err != nil {
+		t.Errorf("plans folder: %v", err)
 	}
 	return doc.Plan.ID
 }

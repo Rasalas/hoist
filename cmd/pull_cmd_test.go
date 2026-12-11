@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 )
 
@@ -45,8 +46,8 @@ func pullBackups(t *testing.T, dir string) map[string]string {
 				rel, _ := filepath.Rel(r, p)
 				b, _ := os.ReadFile(p)
 				out[filepath.ToSlash(rel)] = string(b)
-				if fi.Mode().Perm() != 0o600 {
-					t.Errorf("backup %s has mode %v", rel, fi.Mode().Perm())
+				if err := private.Check(p); err != nil {
+					t.Errorf("backup %s: %v", rel, err)
 				}
 			}
 			return nil
@@ -124,8 +125,8 @@ func TestSecondPullMergesAgainstTheLastPulledCopy(t *testing.T) {
 	if len(copies) != 1 {
 		t.Fatalf("server copies %v", copies)
 	}
-	if fi, err := os.Stat(copies[0]); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Errorf("copy %v %v", fi, err)
+	if err := private.Check(copies[0]); err != nil {
+		t.Errorf("copy: %v", err)
 	}
 	mem.Put("/www/index.php", "A\nB\nc\nd\ne\n")
 	out, errOut, code := run(t, dir, "pull")

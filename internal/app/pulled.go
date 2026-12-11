@@ -15,6 +15,7 @@ import (
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/private"
 )
 
 // The pulled record (ADR 045): per target and path, the server content hoist
@@ -96,7 +97,7 @@ func (s PulledStore) Update(target string, fn func(rec map[string]PulledFile)) e
 		return err
 	}
 	tmp := s.file() + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+	if err := private.WriteFile(tmp, append(b, '\n')); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, s.file()); err != nil {
@@ -119,11 +120,11 @@ func (s PulledStore) SaveCopy(data []byte) error {
 	if _, err := os.Stat(p); err == nil {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	if err := private.MkdirAll(filepath.Dir(p)); err != nil {
 		return err
 	}
 	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if err := private.WriteFile(tmp, data); err != nil {
 		return err
 	}
 	return os.Rename(tmp, p)
@@ -159,13 +160,12 @@ func (s PulledStore) dropCopies(d pulledDoc) {
 
 // ensure creates the owner-only folder with a .gitignore that hides it from git.
 func (s PulledStore) ensure() error {
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+	if err := private.Root(s.Dir); err != nil {
 		return err
 	}
-	_ = os.Chmod(s.Dir, 0o700)
 	ignore := filepath.Join(s.Dir, ".gitignore")
 	if _, err := os.Stat(ignore); errors.Is(err, fs.ErrNotExist) {
-		return os.WriteFile(ignore, []byte("*\n"), 0o600)
+		return private.WriteFile(ignore, []byte("*\n"))
 	}
 	return nil
 }

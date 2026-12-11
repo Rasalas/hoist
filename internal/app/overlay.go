@@ -13,6 +13,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -140,17 +141,17 @@ func sameContent(file string, data []byte) bool {
 // the upload's content source; close removes it.
 func (pl *planned) committedCopy(rel string, data []byte) (string, error) {
 	if pl.committedDir == "" {
-		dir, err := os.MkdirTemp(pl.app.RT.TempDir, "hoist-committed-*")
+		dir, err := private.MkdirTemp(pl.app.RT.TempDir, "hoist-committed-*")
 		if err != nil {
 			return "", err
 		}
 		pl.committedDir = dir
 	}
 	p := filepath.Join(pl.committedDir, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	if err := private.MkdirAll(filepath.Dir(p)); err != nil {
 		return "", err
 	}
-	return p, os.WriteFile(p, data, 0o600)
+	return p, private.WriteFile(p, data)
 }
 
 // close removes the committed copies.

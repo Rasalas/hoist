@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/update"
 	"github.com/rasalas/hoist/internal/version"
 )
@@ -194,7 +195,7 @@ func (u *UpdateCheck) Notice(wait time.Duration) string {
 
 func (u *UpdateCheck) save() {
 	b, _ := json.Marshal(u.st)
-	if os.MkdirAll(filepath.Dir(u.path), 0o700) == nil {
-		_ = os.WriteFile(u.path, b, 0o600)
+	if private.MkdirAll(filepath.Dir(u.path)) == nil {
+		_ = private.WriteFile(u.path, b)
 	}
 }

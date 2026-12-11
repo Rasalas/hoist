@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rasalas/hoist/internal/private"
 )
 
 const (
@@ -82,8 +84,8 @@ func TestHashCacheSkipsUnchangedFiles(t *testing.T) {
 	if err := c.Save(); err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Stat(cacheDir); err != nil || fi.Mode().Perm() != 0o700 {
-		t.Fatalf("cache folder %v %v", fi, err)
+	if err := private.Check(cacheDir); err != nil {
+		t.Fatalf("cache folder: %v", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(cacheDir, ".gitignore")); string(b) != "*\n" {
 		t.Errorf("cache .gitignore = %q", b)

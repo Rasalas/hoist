@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rasalas/hoist/internal/gitdiff"
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/task"
 )
@@ -109,22 +110,19 @@ var slugRE = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
 // Create makes a new, empty backup folder and returns its id and path.
 func (b Backups) Create(now time.Time, target string) (string, string, error) {
 	// Backups can hold credentials (.env, config files): owner only, also for older folders.
-	if err := os.MkdirAll(b.Dir, 0o700); err != nil {
-		return "", "", err
-	}
-	if err := os.Chmod(b.Dir, 0o700); err != nil {
+	if err := private.Root(b.Dir); err != nil {
 		return "", "", err
 	}
 	// Backups hold server files; never let them reach git, even without hoist init.
 	gi := filepath.Join(b.Dir, ".gitignore")
 	if _, err := os.Stat(gi); errors.Is(err, fs.ErrNotExist) {
-		_ = os.WriteFile(gi, []byte("*\n"), 0o644)
+		_ = private.WriteFile(gi, []byte("*\n"))
 	}
 	base := now.UTC().Format("20060102T150405Z") + "-" + slugRE.ReplaceAllString(target, "-")
 	id := base
 	for i := 2; ; i++ {
 		dir := filepath.Join(b.Dir, id)
-		err := os.Mkdir(dir, 0o700)
+		err := private.Mkdir(dir)
 		if err == nil {
 			return id, dir, nil
 		}
@@ -212,7 +210,7 @@ func SaveManifest(dir string, m *Manifest) error {
 		return err
 	}
 	tmp := filepath.Join(dir, ".manifest.json.tmp")
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
+	if err := private.WriteFile(tmp, append(data, '\n')); err != nil {
 		return err
 	}
 	return os.Rename(tmp, filepath.Join(dir, "manifest.json"))

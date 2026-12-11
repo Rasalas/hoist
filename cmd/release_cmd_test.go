@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 	"github.com/rasalas/hoist/internal/task"
@@ -394,9 +395,9 @@ func TestReleaseBuildRedactsSecrets(t *testing.T) {
 	if len(logs) != 1 {
 		t.Fatalf("task logs %v", logs)
 	}
-	st, _ := os.Stat(logs[0])
-	if b, _ := os.ReadFile(logs[0]); strings.Contains(string(b), "s3cr3t-value") || st.Mode().Perm() != 0o600 {
-		t.Errorf("log %v:\n%s", st.Mode(), b)
+	perm := private.Check(logs[0])
+	if b, _ := os.ReadFile(logs[0]); strings.Contains(string(b), "s3cr3t-value") || perm != nil {
+		t.Errorf("log %v:\n%s", perm, b)
 	}
 }
 

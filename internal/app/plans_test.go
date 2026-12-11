@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/rasalas/hoist/internal/private"
 )
 
 func TestPlanStore(t *testing.T) {
@@ -18,8 +20,8 @@ func TestPlanStore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if fi, err := os.Stat(p.Path); err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("plan file %v %v", fi, err)
+	if err := private.Check(p.Path); err != nil {
+		t.Fatalf("plan file: %v", err)
 	}
 	if _, err := os.Stat(old.Path); !os.IsNotExist(err) {
 		t.Errorf("saving did not prune the expired plan: %v", err)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 )
@@ -61,9 +62,9 @@ func TestTakeCopiesEverythingButHoistFiles(t *testing.T) {
 			t.Errorf("unexpected entry %+v", f)
 		}
 	}
-	for p, want := range map[string]os.FileMode{s.Dir: 0o700, dir: 0o700, FilePath(dir, "index.php"): 0o600, filepath.Join(dir, "manifest.json"): 0o600} {
-		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != want {
-			t.Errorf("%s: mode %v, %v", p, fi.Mode().Perm(), err)
+	for _, p := range []string{s.Dir, dir, FilePath(dir, "index.php"), filepath.Join(dir, "manifest.json")} {
+		if err := private.Check(p); err != nil {
+			t.Error(err)
 		}
 	}
 	if b, _ := os.ReadFile(filepath.Join(s.Dir, ".gitignore")); !strings.Contains(string(b), "*") {
@@ -134,8 +135,8 @@ func TestArchiveRoundTrip(t *testing.T) {
 	if _, err := os.Stat(s.Path(m.ID)); !os.IsNotExist(err) {
 		t.Error("folder should be gone after archiving")
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
-		t.Errorf("archive mode %v", fi.Mode().Perm())
+	if err := private.Check(p); err != nil {
+		t.Errorf("archive: %v", err)
 	}
 	all, err := s.List("web")
 	if err != nil || len(all) != 1 || !all[0].Archive || len(all[0].Files) != 2 {

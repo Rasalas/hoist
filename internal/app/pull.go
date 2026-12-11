@@ -18,6 +18,7 @@ import (
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -434,10 +435,10 @@ func (pu *puller) keep(rel string, data []byte) (string, error) {
 		pu.backup = dir
 	}
 	p := filepath.Join(pu.backup, "files", filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	if err := private.MkdirAll(filepath.Dir(p)); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(p, data, 0o600); err != nil {
+	if err := private.WriteFile(p, data); err != nil {
 		return "", err
 	}
 	return pu.relPath(p), nil

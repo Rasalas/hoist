@@ -20,6 +20,7 @@ import (
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote"
 	"github.com/rasalas/hoist/internal/task"
 	"github.com/rasalas/hoist/internal/ui/format"
@@ -303,7 +304,7 @@ func (tr *taskRun) run(ctx context.Context, ex task.Executor, hook, dir string, 
 	return res
 }
 
-// openLog creates tasks/<hook>.log (0600) in the backup folder.
+// openLog creates tasks/<hook>.log (owner-only) in the backup folder.
 func (tr *taskRun) openLog(hook string) *os.File {
 	if tr.logDir == nil {
 		return nil
@@ -313,10 +314,10 @@ func (tr *taskRun) openLog(hook string) *os.File {
 		return nil
 	}
 	dir = filepath.Join(dir, "tasks")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := private.MkdirAll(dir); err != nil {
 		return nil
 	}
-	f, err := os.OpenFile(filepath.Join(dir, hook+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := private.OpenFile(filepath.Join(dir, hook+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY)
 	if err != nil {
 		return nil
 	}

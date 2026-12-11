@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/rasalas/hoist/internal/realpath"
 	"io"
 	"os"
 	"os/exec"
@@ -15,6 +14,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/rasalas/hoist/internal/private"
+	"github.com/rasalas/hoist/internal/realpath"
 )
 
 // Kind is a change type letter: A, M, D or R.
@@ -415,13 +417,13 @@ func git(dir string, args ...string) (string, error) {
 // UnifiedDiff renders a unified diff from a to b with git, labelled with the
 // given names. Binary content yields git's "Binary files differ" line.
 func UnifiedDiff(aLabel string, a []byte, bLabel string, b []byte) (string, error) {
-	dir, err := os.MkdirTemp("", "hoist-diff-")
+	dir, err := private.MkdirTemp("", "hoist-diff-")
 	if err != nil {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
 	for name, data := range map[string][]byte{"a": a, "b": b} {
-		if err := os.WriteFile(dir+"/"+name, data, 0o600); err != nil {
+		if err := private.WriteFile(filepath.Join(dir, name), data); err != nil {
 			return "", err
 		}
 	}

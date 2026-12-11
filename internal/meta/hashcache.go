@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/rasalas/hoist/internal/private"
 )
 
 // HashCache remembers the SHA-256 of local files in the project's
@@ -89,13 +91,12 @@ func (c *HashCache) Save() error {
 		return nil
 	}
 	dir := filepath.Dir(c.file)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := private.Root(dir); err != nil {
 		return err
 	}
-	_ = os.Chmod(dir, 0o700)
 	ignore := filepath.Join(dir, ".gitignore")
 	if _, err := os.Stat(ignore); errors.Is(err, fs.ErrNotExist) {
-		_ = os.WriteFile(ignore, []byte("*\n"), 0o600)
+		_ = private.WriteFile(ignore, []byte("*\n"))
 	}
 	b, err := json.Marshal(c.entries)
 	if err != nil {

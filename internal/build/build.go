@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/rasalas/hoist/internal/private"
 )
 
 // Workspace is one run's checkout below <cache>/<repo>/work/.
@@ -40,10 +42,10 @@ const staleAfter = 24 * time.Hour
 func Open(cacheDir, repoRoot, runID string, now time.Time) (*Workspace, error) {
 	base := filepath.Join(cacheDir, repoKey(repoRoot))
 	work := filepath.Join(base, "work")
-	if err := os.MkdirAll(work, 0o700); err != nil {
+	if err := private.MkdirAll(work); err != nil {
 		return nil, err
 	}
-	_ = os.Chmod(cacheDir, 0o700)
+	_ = private.Ensure(cacheDir)
 	if es, err := os.ReadDir(work); err == nil {
 		for _, e := range es {
 			if fi, err := e.Info(); err == nil && now.Sub(fi.ModTime()) > staleAfter {
@@ -52,7 +54,7 @@ func Open(cacheDir, repoRoot, runID string, now time.Time) (*Workspace, error) {
 		}
 	}
 	root := filepath.Join(work, runID)
-	if err := os.Mkdir(root, 0o700); err != nil {
+	if err := private.Mkdir(root); err != nil {
 		return nil, err
 	}
 	return &Workspace{Root: root, base: base}, nil
@@ -222,7 +224,7 @@ func (w *Workspace) SaveCaches(target, dir string, rels []string) error {
 			errs = append(errs, err)
 			continue
 		}
-		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		if err := private.MkdirAll(filepath.Dir(dest)); err != nil {
 			errs = append(errs, err)
 			continue
 		}

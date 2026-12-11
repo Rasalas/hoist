@@ -19,6 +19,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/casefold"
 	"github.com/rasalas/hoist/internal/meta"
+	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -233,7 +234,7 @@ func fetch(ctx context.Context, c remote.Client, e Entry, stored, dir string, op
 		f.Mode = fmt.Sprintf("%04o", e.Mode.Perm())
 	}
 	dst := f.Local(dir)
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+	if err := private.MkdirAll(filepath.Dir(dst)); err != nil {
 		return fetched{f: f, err: err}
 	}
 	if b := opt.Base; b != nil && !f.ModTime.IsZero() {
@@ -254,7 +255,7 @@ func fetch(ctx context.Context, c remote.Client, e Entry, stored, dir string, op
 
 func download(ctx context.Context, c remote.Client, remotePath, dst string) (int64, string, error) {
 	tmp := dst + ".part"
-	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	out, err := private.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
 	if err != nil {
 		return 0, "", err
 	}
@@ -300,7 +301,7 @@ func linkOrCopy(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	out, err := private.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		return err
 	}

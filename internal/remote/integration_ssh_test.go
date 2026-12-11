@@ -163,3 +163,23 @@ func TestSSHAgainstSFTPOnlyServer(t *testing.T) {
 		t.Errorf("reported as a login failure: %v", err)
 	}
 }
+
+// An explicit jump host with its own password: the ssh server forwards to
+// the SFTP-only server by its compose service name.
+func TestSSHJumpToTheSFTPServer(t *testing.T) {
+	jumpPW, jumpAsked := password("hoistpw")
+	pw, asked := password("hoistpw")
+	o := Options{Endpoint: Endpoint{Protocol: SFTP, Host: "sftp", Port: 22, User: "hoist"}, Password: pw, HostKeys: trustAll(t),
+		Jumps: []Jump{{Host: "localhost", Port: 2223, User: "hoist", Password: jumpPW}}}
+	c, err := Dial(ctx, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if *jumpAsked != 1 || *asked != 1 {
+		t.Errorf("passwords asked: jump %d, target %d", *jumpAsked, *asked)
+	}
+	if _, err := c.List(ctx, "."); err != nil {
+		t.Fatal(err)
+	}
+}

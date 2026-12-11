@@ -526,7 +526,7 @@ where = "local"
 | `transfer` | `auto` | `auto`, `tar` (stream a tar.gz) or `rsync` (needs key or agent logins, not `password`). |
 | `php`, `composer` | `php`, `composer` | How tasks call PHP and Composer on the server. |
 | `opcache_reset` | — | A command that resets PHP-FPM's OPcache (`php -r` does not). Without it `opcache:reset` resets OPcache through `url` with a single-use script; one of the two is required. |
-| `[targets.<name>.build]` | — | `tasks` run locally in a clean checkout of HEAD; `cache` folders survive between builds; `include` patterns add gitignored build output; `env` holds literals or secret references. |
+| `[targets.<name>.build]` | — | `tasks` run locally with `sh -c` in a clean checkout of HEAD (on Windows the `sh` of Git for Windows); `cache` folders survive between builds; `include` patterns add gitignored build output; `env` holds literals or secret references. |
 | `[targets.<name>.tasks]` | — | Task names for `before_switch`, `after_switch` and `after_rollback`. |
 | `[tasks.<name>]` (top level) | — | `run` (shell command), `where` (`remote` or `local`; build tasks must be `local`), `timeout` (`10m`), `on_failure` (`fail`, or `warn` in after hooks only), `destructive` (changes data, e.g. a migration). |
 

@@ -5,8 +5,11 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -168,19 +171,88 @@ func TestSSHExecutorKeepsSecretsOffTheCommandLine(t *testing.T) {
 }
 
 func TestLocalExecutor(t *testing.T) {
+	if _, err := Shell(); err != nil {
+		t.Skip(err)
+	}
 	dir := t.TempDir()
-	r := Runner{Executor: LocalExecutor{BaseEnv: []string{"PATH=" + os.Getenv("PATH")}}, Dir: dir}
+	r := Runner{Executor: LocalExecutor{BaseEnv: os.Environ()}, Dir: dir}
 	s := WithEnv([]Spec{{Name: "x", Command: `printf '%s' "$GREETING" > out.txt; echo done; exit 3`, Local: true, Timeout: time.Minute}}, map[string]string{"GREETING": "hi"})[0]
 	res := r.Run(context.Background(), s, 0, 1)
 	b, _ := os.ReadFile(filepath.Join(dir, "out.txt"))
 	if res.ExitCode != 3 || string(b) != "hi" || strings.Join(res.Tail, ",") != "done" {
 		t.Errorf("%+v %q", res, b)
 	}
+}
+
+// A cancelled task ends with everything it started, also a background
+// child that holds its output open.
+func TestLocalTaskCancelEndsTheWholeTree(t *testing.T) {
+	if _, err := Shell(); err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	r := Runner{Executor: LocalExecutor{BaseEnv: os.Environ()}, Dir: dir}
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	go func() {
+		for !isFile(filepath.Join(dir, "pid")) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
 	start := time.Now()
-	res = r.Run(ctx, Spec{Name: "sleep", Command: "sleep 30", Local: true, Timeout: time.Minute}, 0, 1)
-	if res.Status != Failed || time.Since(start) > 10*time.Second {
+	res := r.Run(ctx, Spec{Name: "sleep", Command: "sleep 30 & echo $! > pid; sleep 30", Local: true, Timeout: time.Minute}, 0, 1)
+	// Under 5 seconds: no SIGKILL and no WaitDelay was needed.
+	if res.Status != Failed || time.Since(start) > 4*time.Second {
 		t.Errorf("cancel: %+v after %s", res, time.Since(start))
+	}
+	if runtime.GOOS != "windows" { // MSYS pids are not Windows pids
+		b, _ := os.ReadFile(filepath.Join(dir, "pid"))
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+		for deadline := time.Now().Add(2 * time.Second); pid > 0 && alive(pid) && time.Now().Before(deadline); {
+			time.Sleep(20 * time.Millisecond) // the reaper may need a moment
+		}
+		if pid == 0 || alive(pid) {
+			t.Errorf("background child %d still runs", pid)
+		}
+	}
+}
+
+func TestFindShell(t *testing.T) {
+	root := filepath.Join("C:", "Program Files", "Git")
+	files := map[string]bool{filepath.Join(root, "bin", "sh.exe"): true}
+	exists := func(p string) bool { return files[p] }
+	look := func(paths map[string]string) func(string) (string, error) {
+		return func(name string) (string, error) {
+			if p, ok := paths[name]; ok {
+				return p, nil
+			}
+			return "", exec.ErrNotFound
+		}
+	}
+	for _, c := range []struct {
+		goos  string
+		paths map[string]string
+		want  string
+	}{
+		{"linux", map[string]string{"sh": "/bin/sh"}, "/bin/sh"},
+		{"windows", map[string]string{"sh": `C:\tools\sh.exe`, "git": filepath.Join(root, "cmd", "git.exe")}, `C:\tools\sh.exe`},
+		{"windows", map[string]string{"git": filepath.Join(root, "cmd", "git.exe")}, filepath.Join(root, "bin", "sh.exe")},
+		{"windows", map[string]string{"git": filepath.Join(root, "mingw64", "bin", "git.exe")}, filepath.Join(root, "bin", "sh.exe")},
+		{"windows", map[string]string{"git": filepath.Join(root, "bin", "git.exe")}, filepath.Join(root, "bin", "sh.exe")},
+	} {
+		got, err := findShell(c.goos, look(c.paths), exists)
+		if err != nil || got != c.want {
+			t.Errorf("%s %v: %q, %v; want %q", c.goos, c.paths, got, err, c.want)
+		}
+	}
+	files = map[string]bool{filepath.Join(root, "usr", "bin", "sh.exe"): true}
+	if got, _ := findShell("windows", look(map[string]string{"git": filepath.Join(root, "cmd", "git.exe")}), exists); got != filepath.Join(root, "usr", "bin", "sh.exe") {
+		t.Errorf("usr/bin: %q", got)
+	}
+	if _, err := findShell("windows", look(nil), exists); err == nil || !strings.Contains(err.Error(), "Git for Windows") {
+		t.Errorf("no sh, no git: %v", err)
+	}
+	if _, err := findShell("linux", look(nil), exists); err == nil {
+		t.Error("no sh on Unix must fail")
 	}
 }

@@ -8,13 +8,14 @@ import (
 	"maps"
 	"os/exec"
 	"slices"
-	"syscall"
 	"time"
+
+	"github.com/rasalas/hoist/internal/proctree"
 )
 
 // LocalCommand is a command run on this machine.
 type LocalCommand struct {
-	Command string // run with sh -c
+	Command string // run with sh -c (see Shell)
 	Dir     string
 	Env     []string // the whole environment, KEY=value
 	Out     io.Writer
@@ -23,34 +24,44 @@ type LocalCommand struct {
 // RunLocalFunc runs a local command; tests inject one through app.Runtime.
 type RunLocalFunc func(ctx context.Context, c LocalCommand) (int, error)
 
-// RunLocal runs c with sh -c in its own process group, which ctx's end kills.
+// RunLocal runs c with sh -c. When ctx ends, the command and everything it
+// started are ended: SIGTERM to its process group, SIGKILL 5 seconds later;
+// on Windows its job object is closed.
 func RunLocal(ctx context.Context, c LocalCommand) (int, error) {
-	cmd := exec.Command("sh", "-c", c.Command)
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = c.Dir, c.Env, c.Out, c.Out
-	setpgid(cmd)
-	if err := cmd.Start(); err != nil {
+	sh, err := Shell()
+	if err != nil {
 		return -1, err
 	}
+	cmd := exec.Command(sh, "-c", c.Command)
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = c.Dir, c.Env, c.Out, c.Out
+	// A process that left the group may hold the output open; stop waiting for it.
+	cmd.WaitDelay = 5 * time.Second
+	tree, err := proctree.Start(cmd, true)
+	if err != nil {
+		return -1, err
+	}
+	defer tree.Close()
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	var err error
 	select {
 	case err = <-done:
 	case <-ctx.Done():
-		kill(cmd, syscall.SIGTERM)
+		tree.Terminate()
 		select {
-		case err = <-done:
+		case <-done:
 		case <-time.After(5 * time.Second):
-			kill(cmd, syscall.SIGKILL)
-			err = <-done
+			tree.Kill()
+			<-done
 		}
 		return -1, ctx.Err()
 	}
 	var ee *exec.ExitError
-	if errors.As(err, &ee) {
+	switch {
+	case errors.As(err, &ee):
 		return ee.ExitCode(), nil
-	}
-	if err != nil {
+	case errors.Is(err, exec.ErrWaitDelay): // the command succeeded; a straggler kept its output
+		return 0, nil
+	case err != nil:
 		return -1, err
 	}
 	return 0, nil

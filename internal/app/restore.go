@@ -170,10 +170,10 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool) err
 		wants = append(wants, deploy.Want{Rel: f.Path, Remote: remote.Join(t.RemoteRoot, f.Path), Size: f.Size,
 			Content: func() ([]byte, error) { return os.ReadFile(local) }})
 	}
-	checks, err := deploy.Verify(ctx, c, wants, r.opts.Fast, func(done, total int) {
-		r.a.held.touch()
-		r.a.emit(Busy{Text: "Comparing with the server", Done: done, Total: total})
-	})
+	checks, err := deploy.Verify(ctx, c, wants, deploy.VerifyOptions{Fast: r.opts.Fast, Jobs: DefaultJobs, Dial: r.a.moreConns(c),
+		Warn:     func(m string) { r.a.emit(Info{Text: m, Now: true}) },
+		Progress: func(done, total int) { r.a.emit(Busy{Text: "Comparing with the server", Done: done, Total: total}) },
+		Between:  r.a.held.touch})
 	if err != nil {
 		return err
 	}

@@ -205,7 +205,7 @@ func TestLiveDeployVerifyRollback(t *testing.T) {
 		}
 		wants = append(wants, Want{Rel: "old.php", Remote: remote.Join(l.root, "old.php"), Absent: true})
 		for _, fast := range []bool{false, true} {
-			checks, err := Verify(ctx, l.c, wants, fast, nil)
+			checks, err := Verify(ctx, l.c, wants, VerifyOptions{Fast: fast})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -276,10 +276,10 @@ func TestLiveDriftAndVerifyMismatch(t *testing.T) {
 		}
 		// Same size, different content: only the content check notices.
 		want := []Want{{Rel: "keep.txt", Remote: remote.Join(l.root, "keep.txt"), Size: 1, Content: func() ([]byte, error) { return []byte("X"), nil }}}
-		if ch, _ := Verify(ctx, l.c, want, false, nil); ch[0].Status != VerifyDiffers {
+		if ch, _ := Verify(ctx, l.c, want, VerifyOptions{}); ch[0].Status != VerifyDiffers {
 			t.Errorf("content check = %+v", ch)
 		}
-		if ch, _ := Verify(ctx, l.c, want, true, nil); ch[0].Status != VerifyOK || !ch[0].SizeOnly {
+		if ch, _ := Verify(ctx, l.c, want, VerifyOptions{Fast: true}); ch[0].Status != VerifyOK || !ch[0].SizeOnly {
 			t.Errorf("--fast = %+v", ch)
 		}
 	})

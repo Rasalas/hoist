@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
@@ -22,7 +23,12 @@ type VerifyOptions struct {
 	Extra     bool
 	Fast      bool
 	TrustHost bool
+	// Jobs is how many connections compare at once; 0 means DefaultJobs.
+	Jobs int
 }
+
+// DefaultJobs is how many connections verify and mark compare over.
+const DefaultJobs = 4
 
 // Verify compares the server with a commit (hoist verify).
 func (a *App) Verify(ctx context.Context, o VerifyOptions) error {
@@ -32,6 +38,9 @@ func (a *App) Verify(ctx context.Context, o VerifyOptions) error {
 	}
 	if ranged && o.Extra {
 		return Usagef("--extra looks at whole directories; use it without --since")
+	}
+	if o.Jobs < 0 || o.Jobs > 32 {
+		return Usagef("--jobs must be between 1 and 32")
 	}
 	pl, err := a.newPlanned(o.Range, o.Paths)
 	if err != nil {
@@ -74,7 +83,7 @@ func (a *App) Verify(ctx context.Context, o VerifyOptions) error {
 		}
 		a.emit(Warn{Text: "could not read the deploy marker, so files uploaded uncommitted count as mismatches: " + err.Error(), Now: true})
 	}
-	if err := a.compare(ctx, c, pl, o, rep); err != nil {
+	if err := a.compare(ctx, c, pl, o, rep, "verify"); err != nil {
 		return fail(err)
 	}
 	a.emit(Idle{})
@@ -86,8 +95,9 @@ func (a *App) Verify(ctx context.Context, o VerifyOptions) error {
 	return nil
 }
 
-// compare checks the server against the wanted files and fills rep.
-func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o VerifyOptions, rep *VerifyReport) error {
+// compare checks the server against the wanted files and fills rep;
+// command picks the hints of the line that says what is compared.
+func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o VerifyOptions, rep *VerifyReport, command string) error {
 	var blobs *gitdiff.Blobs
 	if pl.repo != nil {
 		b, err := pl.repo.OpenBlobs()
@@ -111,11 +121,23 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 	if err != nil {
 		return err
 	}
-	checks, summed, err := a.releaseSums(ctx, c, pl, wants)
+	checks, summed, err := a.releaseSums(ctx, c, pl, wants, func() {
+		a.emit(Remark{Text: verifyScope(pl, rep, len(wants), "by checksum on the server", command), Gap: true})
+	})
 	if !summed && err == nil {
-		checks, err = deploy.Verify(ctx, c, wants, o.Fast, func(done, total int) {
-			a.held.touch() // hoist mark compares under the deploy lock
-			a.emit(Busy{Text: "Comparing with the server", Done: done, Total: total})
+		how := "by content"
+		if o.Fast {
+			how = "by size only"
+		}
+		a.emit(Remark{Text: verifyScope(pl, rep, len(wants), how, command), Gap: true})
+		jobs := o.Jobs
+		if jobs == 0 {
+			jobs = DefaultJobs
+		}
+		checks, err = deploy.Verify(ctx, c, wants, deploy.VerifyOptions{Fast: o.Fast, Jobs: jobs, Dial: a.moreConns(c),
+			Warn:     func(m string) { a.emit(Info{Text: m, Now: true}) },
+			Progress: func(done, total int) { a.emit(Busy{Text: "Comparing with the server", Done: done, Total: total}) },
+			Between:  a.held.touch, // hoist mark compares under the deploy lock
 		})
 	}
 	rep.Fast = rep.Fast && !summed
@@ -179,15 +201,58 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 }
 
 // releaseSums compares a release target's live files with the server's
-// sha256 tool in one command; summed is false elsewhere, or without the tool.
-func (a *App) releaseSums(ctx context.Context, c remote.Client, pl *planned, wants []deploy.Want) (checks []deploy.Check, summed bool, err error) {
+// sha256 tool in one command; summed is false elsewhere, or without the
+// tool. start runs once the tool is known to be there.
+func (a *App) releaseSums(ctx context.Context, c remote.Client, pl *planned, wants []deploy.Want, start func()) (checks []deploy.Check, summed bool, err error) {
 	t := pl.sess.Target
 	if !t.IsReleases() || pl.live == nil || pl.live.Current == "" {
 		return nil, false, nil
 	}
-	a.emit(Busy{Text: fmt.Sprintf("Comparing %d %s by checksum on the server", len(wants), plural(len(wants), "file"))})
 	a.held.touch()
-	return deploy.VerifySums(ctx, c, t.LiveRoot(), meta.ReleasePath(t.MetaRoot(), pl.live.Current), wants)
+	return deploy.VerifySums(ctx, c, t.LiveRoot(), meta.ReleasePath(t.MetaRoot(), pl.live.Current), wants, func() {
+		if start != nil {
+			start()
+		}
+		a.emit(Busy{Text: fmt.Sprintf("Comparing %d %s by checksum on the server", len(wants), plural(len(wants), "file"))})
+	})
+}
+
+// verifyScope says what verify or mark compares, and how, before it starts.
+func verifyScope(pl *planned, rep *VerifyReport, n int, how, command string) string {
+	of := "of the working tree"
+	if rep.Commit != "" {
+		of = "of " + gitdiff.Short(rep.Commit)
+	}
+	if rep.Scope == "range" {
+		of = "changed in " + rangeLabel(pl)
+	}
+	s := fmt.Sprintf("Comparing %d %s %s with the server %s", n, plural(n, "file"), of, how)
+	if command != "verify" || rep.Scope != "all" {
+		return s
+	}
+	if how == "by content" {
+		return s + " (whole tree; --since for a range, --fast for sizes only)"
+	}
+	return s + " (whole tree; --since for a range)"
+}
+
+// moreConns opens further connections like c for parallel reads; nil when
+// c was not opened by connect.
+func (a *App) moreConns(c remote.Client) func(ctx context.Context) (remote.Client, error) {
+	cn, ok := c.(*conn)
+	if !ok {
+		return nil
+	}
+	var mu sync.Mutex
+	return func(ctx context.Context) (remote.Client, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		nc, err := cn.dialer.dial(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return remote.Reconnecting(nc, remote.DialFunc(cn.dialer.dial)), nil
+	}
 }
 
 // recordedOverlay reports whether a file that differs from the commit holds

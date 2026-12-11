@@ -4,6 +4,8 @@ hoist verify   <project> | web
 | [STAGING]  web  sftp://u@deploy.example.invalid:22/www  |  .hoist/config.toml
 | ok signed in | memory
 
+Comparing 2 files of <sha> with the server by content (whole tree; --since for a range, --fast for sizes only)
+
 | 1 of 2 files do not match | 2 extra on the server
 | compared with HEAD | <sha> <date> css
 | x missing on the server  css/site.css

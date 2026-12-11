@@ -389,7 +389,7 @@ func (pl *planned) compareIncludes(ctx context.Context, c remote.Client, files [
 			wants = append(wants, deploy.Want{Rel: it.Rel, Remote: it.Remote, Size: it.Size})
 		}
 	}
-	checks, err := deploy.Verify(ctx, c, wants, true, nil)
+	checks, err := deploy.Verify(ctx, c, wants, deploy.VerifyOptions{Fast: true})
 	if err != nil {
 		return fmt.Errorf("compare include files: %w", err)
 	}

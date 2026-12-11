@@ -286,6 +286,23 @@ type connector struct {
 	keys     []string // the request of each source
 	retried  bool
 	signing  func(bool) // reports agent signatures during the first login
+
+	warnMu sync.Mutex
+	warned map[string]bool // redials and extra connections repeat warnings
+}
+
+// warnOnce passes each warning of the connection on once per run.
+func (c *connector) warnOnce(m string) {
+	c.warnMu.Lock()
+	seen := c.warned[m]
+	if c.warned == nil {
+		c.warned = map[string]bool{}
+	}
+	c.warned[m] = true
+	c.warnMu.Unlock()
+	if !seen {
+		c.warn(m)
+	}
 }
 
 // newConnector reports warnings for the target card, or at once with now
@@ -342,7 +359,7 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 			Ref: t.Password, Plain: t.PlainPassword, StoreRef: config.DefaultKeychainRef(t),
 		}),
 		HostKeys:    hk,
-		Warn:        c.warn,
+		Warn:        c.warnOnce,
 		SSHConfig:   c.sshConfig(),
 		Getenv:      c.rt.Getenv,
 		Timeout:     t.Timeout(),

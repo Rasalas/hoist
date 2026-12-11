@@ -104,7 +104,7 @@ func (a *App) Mark(ctx context.Context, o MarkOptions) error {
 		pl.live = live
 	}
 	vr := &VerifyReport{Target: t, Ref: ref, Commit: commit, Scope: "all"}
-	if err := a.compare(ctx, c, pl, VerifyOptions{}, vr); err != nil {
+	if err := a.compare(ctx, c, pl, VerifyOptions{}, vr, "mark"); err != nil {
 		return a.fail(rep, err)
 	}
 	rep.Verify = vr

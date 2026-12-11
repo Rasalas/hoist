@@ -10,6 +10,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
@@ -48,66 +50,220 @@ type Check struct {
 	SizeOnly bool `json:"size_only,omitempty"`
 }
 
-// Verify compares the server with wants. Each directory is listed once; files
-// of equal size are downloaded and hashed unless fast is set.
-func Verify(ctx context.Context, c remote.Client, wants []Want, fast bool, progress func(done, total int)) ([]Check, error) {
-	if progress == nil {
-		progress = func(int, int) {}
-	}
-	listings := map[string]map[string]remote.Entry{}
-	lookup := func(p string) (remote.Entry, bool, error) {
-		dir := path.Dir(p)
-		ents, ok := listings[dir]
-		if !ok {
-			list, err := c.List(ctx, dir)
-			if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return remote.Entry{}, false, err
-			}
-			ents = map[string]remote.Entry{}
-			for _, e := range list {
-				ents[e.Name] = e
-			}
-			listings[dir] = ents
+// VerifyOptions tune Verify.
+type VerifyOptions struct {
+	// Fast compares sizes only.
+	Fast bool
+	// Jobs is how many connections list and download at once; Dial opens
+	// the ones besides c. Without Dial, Jobs is 1.
+	Jobs int
+	Dial func(ctx context.Context) (remote.Client, error)
+	// Warn reports that fewer connections than Jobs could be opened.
+	Warn func(string)
+	// Progress counts the files decided so far; calls never overlap.
+	Progress func(done, total int)
+	// Between runs before each step on c (lock renewal), never during one.
+	Between func()
+}
+
+// Verify compares the server with wants. Each directory is listed once;
+// files of equal size are downloaded and hashed unless o.Fast is set.
+// Checks are in the order of wants.
+func Verify(ctx context.Context, c remote.Client, wants []Want, o VerifyOptions) ([]Check, error) {
+	total := len(wants)
+	var mu sync.Mutex
+	done := 0
+	decided := func(n int) {
+		mu.Lock()
+		defer mu.Unlock()
+		done += n
+		if o.Progress != nil {
+			o.Progress(done, total)
 		}
-		e, ok := ents[path.Base(p)]
-		return e, ok && !e.IsDir, nil
 	}
-	out := make([]Check, 0, len(wants))
+	decided(0)
+	p := &pool{main: c, dial: o.Dial, jobs: o.Jobs, warn: o.Warn, between: o.Between}
+	defer p.close()
+
+	byDir := map[string][]int{}
+	var dirs []string
 	for i, w := range wants {
-		if err := ctx.Err(); err != nil {
-			return out, err
+		d := path.Dir(w.Remote)
+		if _, ok := byDir[d]; !ok {
+			dirs = append(dirs, d)
 		}
-		progress(i, len(wants))
-		e, exists, err := lookup(w.Remote)
-		if err != nil {
-			return out, err
-		}
-		ch := Check{Rel: w.Rel, Remote: w.Remote, LocalSize: w.Size, RemoteSize: e.Size, Status: VerifyOK}
-		switch {
-		case w.Absent:
-			ch.LocalSize = 0
-			if exists {
-				ch.Status = VerifyUnexpected
-			}
-		case !exists:
-			ch.Status = VerifyMissing
-		case e.Size != w.Size:
-			ch.Status = VerifyDiffers
-		case fast:
-			ch.SizeOnly = true
-		default:
-			same, err := sameContent(ctx, c, w)
-			if err != nil {
-				return out, err
-			}
-			if !same {
-				ch.Status = VerifyDiffers
-			}
-		}
-		out = append(out, ch)
+		byDir[d] = append(byDir[d], i)
 	}
-	progress(len(wants), len(wants))
+	out := make([]Check, len(wants))
+	var need []int // equal sizes: compare contents
+	err := p.each(ctx, len(dirs), func(ctx context.Context, cl remote.Client, k int) error {
+		list, err := cl.List(ctx, dirs[k])
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		ents := make(map[string]remote.Entry, len(list))
+		for _, e := range list {
+			ents[e.Name] = e
+		}
+		n := 0
+		mu.Lock()
+		for _, i := range byDir[dirs[k]] {
+			w := wants[i]
+			e, exists := ents[path.Base(w.Remote)]
+			exists = exists && !e.IsDir
+			ch := Check{Rel: w.Rel, Remote: w.Remote, LocalSize: w.Size, RemoteSize: e.Size, Status: VerifyOK}
+			switch {
+			case w.Absent:
+				ch.LocalSize = 0
+				if exists {
+					ch.Status = VerifyUnexpected
+				}
+			case !exists:
+				ch.Status = VerifyMissing
+			case e.Size != w.Size:
+				ch.Status = VerifyDiffers
+			case o.Fast:
+				ch.SizeOnly = true
+			default:
+				need = append(need, i)
+				n--
+			}
+			out[i] = ch
+			n++
+		}
+		mu.Unlock()
+		decided(n)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Ints(need) // download in the order of wants
+	err = p.each(ctx, len(need), func(ctx context.Context, cl remote.Client, k int) error {
+		i := need[k]
+		same, err := sameContent(ctx, cl, wants[i])
+		if err != nil {
+			return err
+		}
+		if !same {
+			out[i].Status = VerifyDiffers
+		}
+		decided(1)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// pool runs steps over the main client and up to jobs-1 more connections,
+// opened on first use and kept until close.
+type pool struct {
+	main    remote.Client
+	dial    func(ctx context.Context) (remote.Client, error)
+	jobs    int
+	warn    func(string)
+	between func()
+
+	mu     sync.Mutex
+	opened []remote.Client
+	idle   []remote.Client
+	noMore bool // a dial failed; work with what is open
+}
+
+// acquire hands out an idle extra connection or dials one; nil when no more may be opened.
+func (p *pool) acquire(ctx context.Context) remote.Client {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if k := len(p.idle); k > 0 {
+		c := p.idle[k-1]
+		p.idle = p.idle[:k-1]
+		return c
+	}
+	if p.noMore || p.dial == nil || len(p.opened) >= p.jobs-1 || ctx.Err() != nil {
+		return nil
+	}
+	c, err := p.dial(ctx)
+	if err != nil {
+		p.noMore = true
+		if p.warn != nil && ctx.Err() == nil {
+			p.warn(fmt.Sprintf("could not open more connections (%v); continuing with %d", err, len(p.opened)+1))
+		}
+		return nil
+	}
+	p.opened = append(p.opened, c)
+	return c
+}
+
+func (p *pool) release(c remote.Client) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.idle = append(p.idle, c)
+}
+
+// each runs fn for 0..n-1 spread over the connections and returns the
+// first error; the other workers stop after their current step.
+func (p *pool) each(ctx context.Context, n int, fn func(ctx context.Context, c remote.Client, i int) error) error {
+	if n == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	var once sync.Once
+	var first error
+	work := func(c remote.Client, main bool) {
+		defer wg.Done()
+		for {
+			i := int(next.Add(1)) - 1
+			if i >= n || ctx.Err() != nil {
+				return
+			}
+			if main && p.between != nil {
+				p.between()
+			}
+			if err := fn(ctx, c, i); err != nil {
+				once.Do(func() { first = err; cancel(err) })
+				return
+			}
+		}
+	}
+	workers := max(1, min(p.jobs, n))
+	if p.dial == nil {
+		workers = 1
+	}
+	wg.Add(workers)
+	go work(p.main, true)
+	for w := 1; w < workers; w++ {
+		go func() {
+			var c remote.Client
+			if next.Load() < int64(n) {
+				c = p.acquire(ctx)
+			}
+			if c == nil {
+				wg.Done()
+				return
+			}
+			defer p.release(c)
+			work(c, false)
+		}()
+	}
+	wg.Wait()
+	if first == nil {
+		return ctx.Err()
+	}
+	return first
+}
+
+func (p *pool) close() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.opened {
+		_ = c.Close()
+	}
+	p.opened, p.idle = nil, nil
 }
 
 func sameContent(ctx context.Context, c remote.Client, w Want) (bool, error) {
@@ -168,8 +324,9 @@ func MatchesRecorded(ctx context.Context, c remote.Client, remotePath string, e 
 
 // VerifySums compares wants below base with the server's sha256 tool in one
 // command run in dir (the real folder behind base). ok is false when the
-// server has no such tool; the caller compares the usual way then.
-func VerifySums(ctx context.Context, c remote.Client, base, dir string, wants []Want) (out []Check, ok bool, err error) {
+// server has no such tool; the caller compares the usual way then. start
+// runs once the tool is known to be there.
+func VerifySums(ctx context.Context, c remote.Client, base, dir string, wants []Want, start func()) (out []Check, ok bool, err error) {
 	sc, isShell := remote.AsShell(c)
 	if !isShell {
 		return nil, false, nil
@@ -177,6 +334,14 @@ func VerifySums(ctx context.Context, c remote.Client, base, dir string, wants []
 	tools, err := probe(ctx, sc)
 	if err != nil || tools.Sum == "" {
 		return nil, false, err
+	}
+	for _, w := range wants {
+		if _, inBase := remote.Rel(base, w.Remote); !inBase && !w.Absent {
+			return nil, false, nil
+		}
+	}
+	if start != nil {
+		start()
 	}
 	sums := map[string]string{}
 	var absent []Want
@@ -202,7 +367,7 @@ func VerifySums(ctx context.Context, c remote.Client, base, dir string, wants []
 		}
 	}
 	failed := failedSums(&res)
-	gone, err := Verify(ctx, c, absent, true, nil)
+	gone, err := Verify(ctx, c, absent, VerifyOptions{Fast: true})
 	if err != nil {
 		return nil, true, err
 	}

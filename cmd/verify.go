@@ -25,7 +25,7 @@ check only the files changed in that range, including that deleted files are
 gone. Paths limit the check to those files and directories.
 
 Sizes are compared first; files of equal size are downloaded and compared by
-content unless --fast is given. --extra also lists files that exist only on
+content unless --fast is given, over --jobs connections at once. --extra also lists files that exist only on
 the server, skipping ignored directories and .hoist/.
 
 Exit code 0 means everything matches, 3 means a difference was found.`,
@@ -42,6 +42,7 @@ Exit code 0 means everything matches, 3 means a difference was found.`,
 	f.StringVar(&o.Ref, "ref", "", "commit to compare with (default HEAD)")
 	f.BoolVar(&o.Extra, "extra", false, "also list files that exist only on the server")
 	f.BoolVar(&o.Fast, "fast", false, "compare sizes only, without downloading")
+	f.IntVarP(&o.Jobs, "jobs", "j", app.DefaultJobs, "parallel connections for listing and downloading")
 	f.BoolVar(&o.json, "json", false, "print the result as JSON")
 	f.BoolVar(&o.TrustHost, "trust-host-key", false, "accept and save an unknown SFTP host key")
 	return cmd

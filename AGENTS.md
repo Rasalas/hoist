@@ -6,7 +6,7 @@ Go CLI that deploys git-changed files to web servers over FTP, FTPS or SFTP, and
 
 - Layers (ADR 022): `cmd` → `internal/app` → `internal/deploy` → `internal/meta` → `internal/remote`; `remote` does not import `config`. `internal/task` and `internal/build` sit beside `deploy` (deploy imports task).
 - `cmd/` — Cobra commands built per run by `newRootCmd(rt)`; each is a constructor (`newPushCmd(c *cli)`) whose option struct embeds the use case's options. `RunE` only parses flags, builds the run with `c.app(presenter.Options{...})` (or `c.human()`), calls the use case and returns its error; `root.go` maps it to the exit status.
-- `internal/config` — .hoist/config.toml (+ config.local.toml merged over it) and .vscode/sftp.json (JSONC, object/array, profiles).
+- `internal/config` — .hoist/config.toml (+ config.local.toml merged over it) and .vscode/sftp.json (JSONC, object/array, profiles); `vsfields.go` sorts every sftp.json field into honored, ignored on purpose and warned about (ADR 051) — a new field goes there.
 - `internal/secret` — reference → plaintext → implicit credential store → prompt (ADR 002); `Store` is the macOS Keychain (`security`), the Windows Credential Manager or the Secret Service (go-keyring, no cgo), injected as `Runtime.SecretStore` (nil in tests and the demo).
 - `internal/gitdiff`, `internal/ignore` — ranges, blobs at a commit, ignore rules.
 - `internal/app` — use cases without Cobra, Lip Gloss or package variables (ADR 026, 028): one per command (`push.go`, `rollback.go`, …) on `App` (runtime, Output, Interactor, global flags). `events.go` is the event stream they emit, `report.go` the result documents, `errors.go` the exit codes. `plan.go` resolves the base, `run.go` wraps one inspect-and-execute run (`op`), `flow.go` runs plan → confirmation → execute → result for push, rollback, restore, edit and mark, `saved.go` stores and applies `--plan`/`--apply` plans (ADR 019). `Runtime` (streams, working dir, env, terminal detection, size, dialer, clock, prompts, temp dir), `Confirm` with the `Interactor`/`Reporter` interfaces, `PlanStore` (`.hoist/plans`).
@@ -18,6 +18,7 @@ Go CLI that deploys git-changed files to web servers over FTP, FTPS or SFTP, and
 - `internal/app/lock.go` — the deploy lock a run holds (`lockRun`, renewal between steps, release on exit); `unlock.go` is `hoist unlock`.
 - `internal/app/doctor.go` — `hoist doctor` and the probe after a push: HTTP only through `Runtime.HTTP`, only below the target's `url`, never following redirects (ADR 033).
 - `internal/app/pull.go` — `hoist pull` (three-way merge into the working tree through `gitdiff.MergeFile`, `merge.go`); `pulled.go` the pulled record `.hoist/pulls/pulled.json` that push turns into `Spec.Pulled` (ADR 045).
+- `internal/app/get.go` — `hoist get` (verbatim download into the working tree, local backup and pulled record shared with pull through `localBackup`, ADR 051).
 - `internal/app/edit.go` — `hoist edit` and browse's `e` (ADR 016); `internal/editor` resolves `$VISUAL`/`$EDITOR`.
 - `internal/snapshot` — snapshot store, manifest, parallel incremental copy (`Scan`, `Take`), archives; `app/backup.go` and `app/restore.go` drive it (ADR 017). Restore runs through `op` like a push.
 - `internal/casefold` — local names for backup and snapshot copies: `files/<path>`, or `case/<sha256>` when paths differ only in case (ADR 025).

@@ -8,6 +8,10 @@ Deploying changed files from a git working tree to a web server reachable over F
 One named deploy destination: protocol, server, login and remote root.
 _Avoid_: profile, server, site (sftp.json "profiles" become targets)
 
+**Ignored field**:
+An sftp.json field for a workflow hoist replaces (`uploadOnSave`, `watcher`, `concurrency`, …): read without a warning, listed by `hoist init --from-vscode` and `hoist doctor`. A field that would change how hoist connects or what reaches the server and that hoist does not honor (`filePerm`, `algorithms`) warns on every run instead.
+_Avoid_: unsupported field
+
 **LIVE target**:
 A target that is not marked staging or dev. Changes to it are confirmed in a terminal, or run from a saved plan with `--apply`; `--yes` never confirms them.
 _Avoid_: production, prod
@@ -89,6 +93,10 @@ _Avoid_: bulk delete
 `.hoist/lock.json` on the server: which run (user, machine, pid, command) is changing the server, until when. Expires 5 minutes after its last renewal; `hoist unlock` removes it.
 _Avoid_: mutex, lease
 
+**Jump host**:
+A server the SSH login passes through on its way to the target: ProxyJump from the ssh config, or the target's `jump` tables (sftp.json `hop`), each with its own login and checked host key.
+_Avoid_: bastion, hop, proxy
+
 **Deploy marker**:
 The file on the server that records which commit was last deployed completely, by whom and when.
 _Avoid_: stamp, revision file, lock
@@ -109,8 +117,12 @@ _Avoid_: conflict, divergence
 Merging changes made on the server into the working tree with `hoist pull`: a three-way merge against the deployed commit (or the server copy an earlier pull merged), conflict markers when both sides changed the same lines. It never changes the server.
 _Avoid_: download, sync
 
+**Get**:
+Downloading server files or folders into the working tree as they are with `hoist get`, after a confirmation that names the local files it overwrites. It never changes the server.
+_Avoid_: pull, sync, fetch
+
 **Pulled record**:
-The local list (`.hoist/pulls/pulled.json`) of the server content pull merged, per target and path, with a copy of that content in `.hoist/pulls/server/`. The next push expects that content on the server instead of reporting drift; the next pull merges against the copy. An entry and its copy are dropped once a push replaced the file or found the server changed again.
+The local list (`.hoist/pulls/pulled.json`) of the server content pull merged or get downloaded, per target and path, with a copy of that content in `.hoist/pulls/server/`. The next push expects that content on the server instead of reporting drift; the next pull merges against the copy. An entry and its copy are dropped once a push replaced the file or found the server changed again.
 _Avoid_: merge state
 
 **Re-check**:

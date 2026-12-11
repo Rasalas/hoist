@@ -160,6 +160,11 @@ ignore = ["/tests", "*.md"]
 | `strategy` | `auto` | How runs reach the server. `auto` picks it from the protocol: `filephase` (the two-phase file upload) for FTP and SFTP, `releases` for `ssh`. `filephase` also works over `ssh`. |
 | `tls_verify` | `true` | Verify FTPS certificates. |
 | `tls_server_name` | `host` | Name the FTPS certificate is checked against, when it differs from `host` (connecting by IP to a shared host whose certificate names the provider). `secureOptions.servername` in sftp.json. |
+| `connect_timeout` | `20s` | How long connecting may take, as a duration (`"45s"`). `connectTimeout` (milliseconds) in sftp.json. |
+| `ssh_config` | `~/.ssh/config` | The ssh config file of an `sftp` or `ssh` target (absolute or `~/`). `HOIST_SSH_CONFIG` wins over it. |
+| `agent` | `SSH_AUTH_SOCK` | The SSH agent socket of an `sftp` or `ssh` target, instead of `SSH_AUTH_SOCK` and IdentityAgent. |
+| `interactive_auth` | `false` | Ask you the server's keyboard-interactive questions other than the password, such as a one-time code. |
+| `[[targets.X.jump]]` | — | Jump hosts logged in to before the target, first one first, each with `host`, `port`, `user`, `password` (reference), `private_key`, `passphrase`, `agent`, `interactive_auth`. They replace ProxyJump from the ssh config. |
 
 Unknown keys are an error, so typos do not pass silently.
 
@@ -194,17 +199,80 @@ cmdkey /generic:hoist:deploy@ssh.example.com /user:deploy@ssh.example.com /pass 
 
 `sftp` and `ssh` targets read `~/.ssh/config` like `ssh` does: `host` may be an alias, and HostName, User, Port, IdentityFile, IdentitiesOnly, IdentityAgent, ProxyJump (also several hops), UserKnownHostsFile and ServerAliveInterval apply. `port` and `user` in config.toml win over the file. ProxyCommand is not supported; use ProxyJump. `HOIST_SSH_CONFIG=<file>` reads another file, `HOIST_SSH_CONFIG=none` none.
 
+A jump host that needs its own password, key or agent goes into `[[targets.X.jump]]` tables instead; every hop's host key is checked like the target's. With `interactive_auth = true`, questions such as "Verification code:" are asked in the terminal while the login waits; without a terminal (CI, `--json` in a script) the login fails and names the question.
+
+```toml
+[targets.production]
+protocol = "sftp"
+host = "app.internal.example.com"
+user = "deploy"
+remote_root = "/var/www/shop"
+interactive_auth = true
+
+[[targets.production.jump]]
+host = "bastion.example.com"
+user = "jump"
+password = "keychain:hoist/jump@bastion.example.com"
+```
+
 Logins try, in this order: `private_key`, the keys in your SSH agent (`SSH_AUTH_SOCK` or IdentityAgent), your IdentityFiles (default `~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa`), then the password. The password is only resolved if the server asks for it. Encrypted IdentityFiles are used through the agent only. An agent that asks for approval (TouchID, Proton Pass) gets 90 seconds. A server with a low MaxAuthTries may disconnect ("too many authentication failures") before the right key or the password comes up; the login error then suggests `IdentitiesOnly yes` with an IdentityFile, or `IdentityAgent none`, for that host in `~/.ssh/config`.
 
 ### SFTP host keys
 
 Host keys are checked against `~/.ssh/known_hosts` and `~/.config/hoist/known_hosts`. An unknown key is shown with its SHA-256 fingerprint and saved to hoist's file once you trust it (`--trust-host-key` in scripts). A changed key always aborts and names the file and line to fix. `HOIST_KNOWN_HOSTS=<file>` replaces both files.
 
-### Using .vscode/sftp.json directly
+### Coming from the VS Code SFTP extension
 
-Supported fields from the Natizyskunk/sftp-neo extensions: a single object or an array, `name`, `context`, `protocol`, `host`, `port`, `username`, `password`, `privateKeyPath`, `passphrase` (string or `true`), `remotePath`, `secure` (`true`, `"control"`, `"implicit"`), `secureOptions.rejectUnauthorized`, `ignore`, `ignoreFile`, `useTempFile`, `profiles` and `defaultProfile`. Comments and trailing commas are fine. `uploadOnSave` is ignored.
+hoist reads the `.vscode/sftp.json` of the SFTP extensions (liximomo/vscode-sftp, Natizyskunk/vscode-sftp, sftp-neo) without changes: a single object or an array, `profiles` and `defaultProfile`, comments and trailing commas. Without `.hoist/config.toml`, every command uses it directly; `hoist init --from-vscode` writes the same targets to `.hoist/config.toml` and offers to move plaintext passwords into the credential store. The extension's Upload is `hoist push <file>`, Download is `hoist get <path>`, Sync is `hoist push`, the Remote Explorer is `hoist browse`.
 
-Target names: the slugged `name` (or `default`), `config-N` for unnamed array entries, the profile name for profiles (`<entry>-<profile>` inside arrays). `hoist status` prints the selected name.
+Target names: the slugged `name` (or `default`), `config-N` for unnamed array entries, the profile name for profiles (`<entry>-<profile>` inside arrays). sftp.json targets are always LIVE. `hoist status` prints the selected name.
+
+| Field | hoist |
+| --- | --- |
+| `name`, `context`, `protocol`, `host`, `port`, `username`, `remotePath`, `ignore`, `ignoreFile`, `useTempFile`, `profiles`, `defaultProfile` | Used as they are (`context` is `local_root`, `remotePath` is `remote_root`). |
+| `password` | Used, with a warning on every run while it is plaintext. |
+| `privateKeyPath`, `passphrase` (string or `true`), `agent`, `sshConfigPath`, `connectTimeout` | Used (sftp only, apart from `connectTimeout`). |
+| `secure` (`true`, `"control"`, `"implicit"`), `secureOptions.rejectUnauthorized`, `secureOptions.servername` | Used for FTP over TLS. |
+| `interactiveAuth` | `true`: hoist asks you the questions. An array of answers is used, with a plaintext warning; `init --from-vscode` writes `interactive_auth = true` instead. |
+| `hop` | Used as jump hosts: the top-level login is the first host, the last `hop` entry the server. A `privateKeyPath` inside `hop` names a key on the previous host, which hoist never reads (exit 2): put those hosts into `~/.ssh/config` with ProxyJump and local keys. |
+| `uploadOnSave`, `watcher`, `downloadOnOpen`, `syncOption`, `remoteExplorer`, `openSsh`, `sshCustomParams`, `concurrency`, `limitOpenFilesOnRemote`, `remoteTimeOffsetInHours`, `passive` | Ignored on purpose: hoist replaces these workflows or already behaves that way. `hoist init --from-vscode` and `hoist doctor` list them; runs do not warn. |
+| `filePerm`, `dirPerm` | Not honored, with a warning: new files and folders get the server's default mode; on SFTP a replaced file keeps its mode. |
+| `algorithms`, `remote`, other `secureOptions`, `agent: "pageant"` | Not honored, with a warning that says what happens instead. |
+| anything else | A warning names the unknown field (a typo such as `remotepath` is not read as `remotePath`). |
+
+To run hoist from VS Code, add tasks that run in the integrated terminal, where push asks before it changes the server. `.vscode/tasks.json`:
+
+```jsonc
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "hoist: status", "type": "shell", "command": "hoist status", "problemMatcher": [] },
+    {
+      "label": "hoist: push", "type": "shell", "command": "hoist push", "problemMatcher": [],
+      "presentation": { "reveal": "always", "focus": true, "panel": "dedicated" }
+    },
+    {
+      "label": "hoist: push current file", "type": "shell", "command": "hoist push \"${relativeFile}\"", "problemMatcher": [],
+      "presentation": { "reveal": "always", "focus": true, "panel": "dedicated" }
+    },
+    {
+      "label": "hoist: edit current file", "type": "shell", "command": "hoist edit \"${relativeFile}\"", "problemMatcher": [],
+      "presentation": { "reveal": "always", "focus": true, "panel": "dedicated" }
+    }
+  ]
+}
+```
+
+`hoist edit` takes a path below the remote root, so the last task fits when the workspace folder is the local root (no `context`). Keyboard shortcuts in `keybindings.json` (Preferences: Open Keyboard Shortcuts (JSON)):
+
+```jsonc
+[
+  { "key": "ctrl+alt+h p", "command": "workbench.action.tasks.runTask", "args": "hoist: push" },
+  { "key": "ctrl+alt+h s", "command": "workbench.action.tasks.runTask", "args": "hoist: status" }
+]
+```
+
+Set `uploadOnSave` to `false` (or remove it) once hoist deploys the project, so the extension and hoist do not both write to the server.
 
 ## Commands
 
@@ -214,6 +282,7 @@ Target names: the slugged `name` (or `default`), `config-N` for unnamed array en
 | `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [--no-includes] [--fast] [--allow-risky] [--allow-mass-delete] [--no-cache] [-n] [--yes] [--plan \| --apply ID] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
 | `hoist verify [--since REF \| --since-date DATE] [--ref REF] [--extra] [--fast] [--json] [paths...]` | Compare the server with the files of HEAD. |
 | `hoist pull [--theirs \| --ours] [--json] [paths...]` | Merge changes made on the server into the working tree (three-way, against the deployed commit). |
+| `hoist get <paths...> [--yes] [--overwrite] [--json]` | Download files or folders from the server into the working tree as they are. |
 | `hoist rollback [backup-id] [--list] [-n] [--yes] [--plan \| --apply ID] [--force] [--show-diff] [--json]` | Restore the server from a backup. |
 | `hoist mark [commit] [--yes] [--plan \| --apply ID] [--force] [--json]` | Write the deploy marker for a commit once every file of it matches the server. |
 | `hoist backup [paths...] [--exclude PATTERN]... [--full] [--jobs N] [--archive] [--to DIR] [--with-release] [--list] [--prune --keep N] [--json]` | Copy the server into a local snapshot. |
@@ -373,6 +442,16 @@ Backups are local. A rollback works on the machine that pushed, or in CI only if
 - hoist records the server content it merged (`.hoist/pulls/pulled.json`) and keeps a copy of it (`.hoist/pulls/server/`, readable by you only). The next push expects that content on the server instead of reporting drift and uploads your merged file, as uploaded uncommitted until you commit it. If the server changed again since the pull, the push reports drift as usual. A second pull before the push merges against the copy, not the deployed commit, so a new server change next to the first one merges cleanly. The record and the copy of a file are dropped once a push replaced it.
 - `p` in the push review does the same for one drifted file on filephase targets: a clean merge clears the drift and the push uploads the merged file (`enter` shows what came from the server); a conflict stops the push with exit 3 and leaves the markers in the file. Runs without a person never merge on their own.
 - Pull never changes the server and needs no lock.
+
+### Downloading server files
+
+`hoist get <paths...>` copies files or folders from the server into the working tree as they are, like the VS Code extension's Download; `hoist pull` is the merge. Paths are local paths, mapped to the server like a push maps them.
+
+- A folder follows the target's ignore rules; a file you name is downloaded anyway. `.git`, `.vscode`, `.hoist`, hoist's files on the server and links are left alone.
+- hoist downloads everything first, then shows which local files it creates and overwrites and asks. Files that already match are left as they are.
+- Overwriting a file whose content is in no commit (or any file outside git) needs your yes to a question that says so, or `--yes --overwrite`; `--yes` alone refuses (exit 2). The previous local files go to `.hoist/pulls/<time>-<target>/files/`.
+- When the server's version of a deployed file differs from the deployed commit, hoist records it in the pulled record (see above), so the next push expects it on the server instead of reporting drift.
+- `get` never changes the server and needs no lock. On release targets it reads the live release, and `shared/` for shared paths.
 
 ### Marking a server that was deployed another way
 

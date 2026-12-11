@@ -192,7 +192,7 @@ cmdkey /generic:hoist:deploy@ssh.example.com /user:deploy@ssh.example.com /pass 
 - `ftps`: explicit TLS (`AUTH TLS`) is required; the certificate is verified unless `tls_verify = false`.
 - `ftp`: hoist still tries explicit TLS first. If the certificate does not verify, it continues over TLS without verification and warns; the warning names the host names the certificate was issued for. Only if the server refuses TLS does it fall back to plaintext, again with a warning. The password is requested only after TLS is up.
 - `ftps-implicit`: TLS from the first byte, usually port 990.
-- Shared hosts often issue the certificate for their own name (`ftp.provider.example`), while sftp.json connects by IP or by the customer's domain. Set `tls_server_name = "ftp.provider.example"`: hoist still connects to `host` but verifies the certificate against that name, and the connection counts as verified.
+- Shared hosts often issue the certificate for their own name (`ftp.provider.example`), while sftp.json connects by IP or by the customer's domain. Set `tls_server_name = "ftp.provider.example"`: hoist still connects to `host` but verifies the certificate against that name, and the connection counts as verified. When the certificate's chain is trusted for one of its names, hoist names it in the warning and, at a terminal (not with `--json` or `--yes`), asks whether to save it in the file that defines the target (`config.local.toml` when the target's host is set there) and reconnects verified. With only an sftp.json, add `"secureOptions": {"servername": "ftp.provider.example"}` there; `hoist init --from-vscode` carries it into `tls_server_name`.
 - Listings must include dotfiles such as `.htaccess`. hoist uses MLSD when the server offers it and it shows them, otherwise `LIST -a`, otherwise plain `LIST` with a warning that dotfiles are missing. It decides once per connection (ADR 014).
 
 ### SFTP and SSH logins
@@ -280,7 +280,7 @@ Set `uploadOnSave` to `false` (or remove it) once hoist deploys the project, so 
 | --- | --- |
 | `hoist status [--since REF \| --since-date DATE \| --all] [-u] [--offline] [--porcelain] [--json] [paths...]` | List added (A), modified (M), deleted (D) and renamed (R) files after ignore rules. |
 | `hoist push [--since REF \| --since-date DATE \| --all] [-u] [--delete] [--no-includes] [--fast] [--allow-risky] [--allow-mass-delete] [--no-cache] [-n] [--yes] [--plan \| --apply ID] [--force] [--show-diff] [--clean] [--json] [paths...]` | Check the server, back up, upload. Deletes only with `--delete`. |
-| `hoist verify [--since REF \| --since-date DATE] [--ref REF] [--extra] [--fast] [--json] [paths...]` | Compare the server with the files of HEAD. |
+| `hoist verify [--since REF \| --since-date DATE] [--ref REF] [--extra] [--fast] [--jobs N] [--json] [paths...]` | Compare the server with the files of HEAD. |
 | `hoist pull [--theirs \| --ours] [--json] [paths...]` | Merge changes made on the server into the working tree (three-way, against the deployed commit). |
 | `hoist get <paths...> [--yes] [--overwrite] [--json]` | Download files or folders from the server into the working tree as they are. |
 | `hoist rollback [backup-id] [--list] [-n] [--yes] [--plan \| --apply ID] [--force] [--show-diff] [--json]` | Restore the server from a backup. |
@@ -500,11 +500,14 @@ hoist restore 20261210T093000Z-production wp-content/themes
 
 ### Verify
 
-`hoist verify` compares the server with the committed files at HEAD (`--ref` picks another commit) and lists files that are missing or differ. Sizes come from one directory listing per folder. Files of equal size are downloaded and compared by content unless `--fast`. Files deployed through `include` are compared with the working tree. A file the deploy marker records as uploaded uncommitted is expected to hold what hoist uploaded: it is listed as "uploaded uncommitted, recorded" and is not a mismatch.
+`hoist verify` compares the server with the committed files at HEAD (`--ref` picks another commit) and lists files that are missing or differ. Before it starts it says what it compares and how, e.g. `Comparing 812 files of 1a2b3c4 with the server by content (whole tree; --since for a range, --fast for sizes only)`. Sizes come from one directory listing per folder. Files of equal size are downloaded and compared by content unless `--fast`. Files deployed through `include` are compared with the working tree. A file the deploy marker records as uploaded uncommitted is expected to hold what hoist uploaded: it is listed as "uploaded uncommitted, recorded" and is not a mismatch.
 
+- Without `--since` or paths it checks every file of the commit, which takes a while on FTP: each download needs its own data connection. `--since remote` checks only what changed since the last deploy.
 - `--since REF` / `--since-date DATE` checks only the files changed in that range, including that deleted files are gone from the server.
 - Paths limit the check to those files or folders.
 - `--extra` also lists files that only exist on the server. Ignored folders (uploads, cache) and `.hoist/` are skipped.
+- `--jobs N` lists and downloads over N connections at once (default 4). If the host allows fewer, hoist continues with what it got.
+- Without a terminal (`--plain`, a pipe, a log), progress appears on stderr after two seconds, about every tenth of the files: `Comparing with the server  120 of 812`.
 
 Exit code 0 means everything matches, 3 means hoist found a difference.
 
@@ -561,12 +564,27 @@ Runs that change the server hold a lock in `.hoist/lock.json` with your user nam
 | Code | Meaning |
 | --- | --- |
 | 0 | Success, or nothing to do. |
-| 1 | Transfer, connection or auth failure, or another run holds the deploy lock. The server is unchanged or was restored. For `backup`: the snapshot is incomplete. |
+| 1 | Transfer, connection or auth failure, or another run holds the deploy lock. The server is unchanged or was restored. For `backup`: the snapshot is incomplete. See [Network failures](#network-failures). |
 | 2 | Config, git range, missing marker or missing confirmation. |
 | 3 | Drift found by push or rollback, a verify mismatch, a file that `hoist doctor` found exposed, or files `hoist pull` could not merge (conflict markers written, binary or minified). Nothing changed on the server. |
 | 4 | The server is inconsistent: a failed run could not put every file back, or an `after_switch` task failed after the files went live. See the listed files, tasks and the backup. |
 | 130 | Aborted by the user (ctrl+c, esc or n at a question). |
 | 129, 143 | Aborted because the terminal closed (SIGHUP) or hoist was told to stop (SIGTERM). On Windows, closing the console window or tab is 129. Like 130, the run stopped where nothing had changed yet; a run that already changed the server keeps 1 or 4. |
+
+### Network failures
+
+Reads (listings, sizes, downloads) that fail on the network are tried again up to three more times, after 1, 3 and 8 seconds, on a fresh session when the old one is gone: a reset or dropped connection, a timeout, a data connection the server refused or could not open (FTP `425`, passive ports), an FTP `421`/`426`/`450`/`451`, or a local address that went away (`can't assign requested address`, after a network or VPN change). Wrong passwords, missing permission, missing files and certificate problems are not retried. `ctrl+c` ends the wait at once. An FTP transfer that sees no traffic for 60 seconds counts as stalled and is retried.
+
+When it still fails, hoist says what it was doing and why it probably failed instead of printing Go's error:
+
+```
+✗ The connection to the server failed while downloading www/wp-content/themes/acme/style.css (tried 4 times)
+  This computer could not use its local network address ("can't assign requested address"); this happens right after a network change, while a VPN connects or disconnects, or when the computer runs out of local ports.
+  Nothing on the server was changed.
+  Check the network connection, VPN and firewall, then run the command again.
+```
+
+`--json` keeps the original error in `error`. A push repeats uploads to temp names the same way (they are not live yet) and never repeats a rename or delete without checking first whether it already happened. If it fails before the swap, the card says the live site is unchanged and lists temp files it could not remove (`hoist clean` removes them); if it fails during the swap, it says which files were restored, or how many are new and how many were put back, with the `hoist rollback` command.
 
 ## SSH targets
 

@@ -237,6 +237,10 @@ _Avoid_: file dialog, browser (for the picker alone)
 Comparing the server with the files of a commit without changing anything.
 _Avoid_: check, audit
 
+**Transient network error**:
+A network failure that may be gone on the next attempt: a reset or dropped connection, a timeout, a data connection that could not be opened, a local address that went away, FTP 421/425/426/450/451. Reads retry it with backoff; login, permission, missing files and certificate errors are not transient (ADR 053).
+_Avoid_: flaky error, glitch
+
 **Demo**:
 A throwaway sample project and a simulated server in one temp folder, made by `hoist demo <scenario>`, with a shell in the project. hoist in that shell connects only to the demo's server (`demo.invalid`) and runs only inside the sample project (ADR 048).
 _Avoid_: sandbox, playground, mock server

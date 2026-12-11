@@ -1,6 +1,6 @@
 # 031. Reconnect and retry during a run
 
-**Status:** Accepted
+**Status:** Accepted. Extended by [053](053-network-failures-and-verify-speed.md): reads retry every transient network error with backoff, the engine finds the reconnecting client behind the app's wrapper, and failures are explained.
 
 ## Context
 

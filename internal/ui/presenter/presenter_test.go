@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/config"
@@ -56,5 +57,38 @@ func TestPlainCollectsWarningsForTheTargetCard(t *testing.T) {
 	o.Emit(app.Warn{Text: "now", Now: true})
 	if !strings.Contains(errb.String(), "warning: now") || out.Len() != 0 {
 		t.Errorf("stdout %q stderr %q", out.String(), errb.String())
+	}
+}
+
+func TestPlainCountedProgressIsThrottledOnStderr(t *testing.T) {
+	t.Parallel()
+	var out, errb bytes.Buffer
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	rt := runtimeFor(&out, &errb)
+	rt.Now = func() time.Time { return now }
+	o, _ := New(rt, Options{})
+	step := func(done int, after time.Duration) {
+		now = now.Add(after)
+		o.Emit(app.Busy{Text: "Comparing with the server", Done: done, Total: 100})
+	}
+	step(0, 0)
+	step(5, time.Second) // still quiet
+	if errb.Len() != 0 {
+		t.Fatalf("a short run printed %q", errb.String())
+	}
+	step(6, 2*time.Second)   // first line
+	step(7, time.Second)     // same tenth
+	step(12, time.Second)    // next tenth
+	step(13, 11*time.Second) // a while without a new tenth
+	want := "Comparing with the server  6 of 100\nComparing with the server  12 of 100\nComparing with the server  13 of 100\n"
+	if errb.String() != want || out.Len() != 0 {
+		t.Errorf("stderr %q, stdout %q", errb.String(), out.String())
+	}
+	errb.Reset()
+	o.Emit(app.Idle{})
+	o.Emit(app.Busy{Text: "Comparing with the server", Done: 50, Total: 100})
+	o.Emit(app.Busy{Text: "Connecting"})
+	if errb.Len() != 0 {
+		t.Errorf("a new run or an uncounted line printed %q", errb.String())
 	}
 }

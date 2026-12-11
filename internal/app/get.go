@@ -295,7 +295,7 @@ func (g *getter) download(ctx context.Context, c remote.Client) error {
 	g.stage = dir
 	for i := range g.items {
 		it := &g.items[i]
-		g.a.emit(Busy{Text: fmt.Sprintf("Downloading  %d of %d", i+1, len(g.items)), Detail: []string{it.rel}})
+		g.a.emit(Busy{Text: "Downloading", Done: i + 1, Total: len(g.items), Detail: []string{it.rel}})
 		it.staged = filepath.Join(dir, fmt.Sprintf("%06d", i))
 		f, err := os.OpenFile(it.staged, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 		if err != nil {

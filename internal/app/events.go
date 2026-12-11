@@ -49,11 +49,14 @@ type Header struct {
 	Context []string
 }
 
-// Busy shows what is running (a spinner line on a terminal, nothing elsewhere).
+// Busy shows what is running: a spinner line on a terminal. Elsewhere only
+// counted progress shows, as an occasional line on stderr.
 type Busy struct {
 	Text     string
 	Detail   []string // appended after two spaces, joined with the separator
 	Ellipsis bool
+	// Done of Total steps ("120 of 812"); Total 0 counts nothing.
+	Done, Total int
 }
 
 // Idle ends the Busy line.

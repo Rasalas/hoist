@@ -221,7 +221,7 @@ func (a *App) recordMeta(ctx context.Context, o *op, pl *planned, rep *RunReport
 
 // checkProgress is the Busy line while Inspect backs up server files.
 func (a *App) checkProgress(done, total int) {
-	a.emit(Busy{Text: fmt.Sprintf("Backing up and checking server files  %d of %d", done, total)})
+	a.emit(Busy{Text: "Backing up and checking server files", Done: done, Total: total})
 }
 
 // pushRun connects, shows the plan and uploads. With a saved plan (apply)

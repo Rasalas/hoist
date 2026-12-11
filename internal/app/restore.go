@@ -158,7 +158,6 @@ func (a *App) Restore(ctx context.Context, o RestoreOptions) error {
 // up the server files the restore would change.
 func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool) error {
 	t := r.sess.Target
-	busy := func(text string) { r.a.emit(Busy{Text: text}) }
 	skip := excluder(append(append([]string{}, r.m.Excludes...), r.opts.Excludes...))
 	var wants []deploy.Want
 	locals := map[string]string{}
@@ -173,7 +172,7 @@ func (r *restoreRun) prepare(ctx context.Context, c remote.Client, dry bool) err
 	}
 	checks, err := deploy.Verify(ctx, c, wants, r.opts.Fast, func(done, total int) {
 		r.a.held.touch()
-		busy(fmt.Sprintf("Comparing with the server  %d of %d", done, total))
+		r.a.emit(Busy{Text: "Comparing with the server", Done: done, Total: total})
 	})
 	if err != nil {
 		return err

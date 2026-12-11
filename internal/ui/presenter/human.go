@@ -40,7 +40,24 @@ type human struct {
 	prog  *tui.Progress
 	copy  copyState
 	task  taskState
+	count countState
 }
+
+// countState throttles the lines of counted progress without a live region.
+type countState struct {
+	text  string
+	done  int
+	start time.Time
+	last  time.Time // the last line; zero before the first
+	tenth int       // done*10/total at the last line
+}
+
+// Counted progress without a live region: nothing for countQuiet, then a
+// line per tenth done or after countEvery, whichever comes first.
+const (
+	countQuiet = 2 * time.Second
+	countEvery = 10 * time.Second
+)
 
 // taskState is the running task; mu guards it for the live region's goroutine.
 type taskState struct {
@@ -75,8 +92,13 @@ func (h *human) Emit(e app.Event) {
 		fmt.Fprintln(h.out, view.Header(th, e.Command, sep(th, e.Context), h.width))
 		fmt.Fprintln(h.out)
 	case app.Busy:
+		if !h.anim {
+			h.countLine(e)
+			return
+		}
 		h.spin(busyText(th, e))
 	case app.Idle:
+		h.count = countState{}
 		h.stop()
 	case app.Warn:
 		if !e.Now {
@@ -160,6 +182,9 @@ func (h *human) Emit(e app.Event) {
 
 func busyText(th theme.Theme, b app.Busy) string {
 	t := b.Text
+	if b.Total > 0 {
+		t += fmt.Sprintf("  %d of %d", b.Done, b.Total)
+	}
 	if len(b.Detail) > 0 {
 		t += "  " + sep(th, b.Detail)
 	}
@@ -167,6 +192,25 @@ func busyText(th theme.Theme, b app.Busy) string {
 		t += " " + th.Glyphs.Ellipsis
 	}
 	return t
+}
+
+// countLine prints counted progress on stderr for logs and pipes, throttled
+// so a long run shows it is alive without flooding the log.
+func (h *human) countLine(b app.Busy) {
+	if b.Total <= 0 {
+		return
+	}
+	now, c := h.clock(), &h.count
+	if c.text != b.Text || b.Done < c.done {
+		*c = countState{text: b.Text, start: now}
+	}
+	c.done = b.Done
+	tenth := b.Done * 10 / b.Total
+	if now.Sub(c.start) < countQuiet || (!c.last.IsZero() && tenth == c.tenth && now.Sub(c.last) < countEvery) {
+		return
+	}
+	c.last, c.tenth = now, tenth
+	fmt.Fprintln(h.errw, h.th.Styles.Muted.Render(fmt.Sprintf("%s  %d of %d", b.Text, b.Done, b.Total)))
 }
 
 // spin shows a spinner line (only on an interactive terminal).

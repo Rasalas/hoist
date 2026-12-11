@@ -135,7 +135,7 @@ func (a *App) Pull(ctx context.Context, o PullOptions) error {
 		return fail(err)
 	}
 	for i, it := range items {
-		a.emit(Busy{Text: fmt.Sprintf("Pulling  %d of %d", i+1, len(items)), Detail: []string{it.Rel}})
+		a.emit(Busy{Text: "Pulling", Done: i + 1, Total: len(items), Detail: []string{it.Rel}})
 		theirs, err := readServer(ctx, c, it.Remote)
 		if errors.Is(err, fs.ErrNotExist) {
 			rep.Files = append(rep.Files, PullFile{Path: it.Rel, Status: PullMissing})
@@ -217,7 +217,7 @@ func (a *App) drifted(ctx context.Context, c remote.Client, pl *planned, pu *pul
 	checks, summed, err := a.releaseSums(ctx, c, pl, wants)
 	if !summed && err == nil {
 		checks, err = deploy.Verify(ctx, c, wants, false, func(done, total int) {
-			a.emit(Busy{Text: fmt.Sprintf("Comparing with the server  %d of %d", done, total)})
+			a.emit(Busy{Text: "Comparing with the server", Done: done, Total: total})
 		})
 	}
 	a.emit(Idle{})

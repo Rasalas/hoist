@@ -115,7 +115,7 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 	if !summed && err == nil {
 		checks, err = deploy.Verify(ctx, c, wants, o.Fast, func(done, total int) {
 			a.held.touch() // hoist mark compares under the deploy lock
-			a.emit(Busy{Text: fmt.Sprintf("Comparing with the server  %d of %d", done, total)})
+			a.emit(Busy{Text: "Comparing with the server", Done: done, Total: total})
 		})
 	}
 	rep.Fast = rep.Fast && !summed

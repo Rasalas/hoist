@@ -1087,7 +1087,7 @@ func (a *App) fileHooks(s *Session, c remote.Client, o *op, before, after, commi
 	if len(hooks[after]) == 0 {
 		after = ""
 	}
-	o.tasks = &ReleaseInfo{Before: taskRows(hooks[before]), After: taskRows(hooks[after]), Rollback: before == "" && after != ""}
+	o.tasks = &ReleaseInfo{Before: taskRows(hooks[before]), After: taskRows(hooks[after]), Rollback: after == config.HookAfterRollback}
 	tr := a.newTaskRun(hooks, releaseEnv(t, commit, branch, ""), o.backupDir)
 	tr.internal = a.internalTask(s, c)
 	run := tr.remoteTasks(c)

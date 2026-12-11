@@ -34,7 +34,7 @@ screen() { tm capture-pane -t s -p; }
 # wait_for TEXT: until the screen shows TEXT (fixed string).
 wait_for() {
   for _ in $(seq 200); do
-    screen | grep -qF -- "$1" && { sleep 0.3; return; }
+    grep -qF -- "$1" <<<"$(screen)" && { sleep 0.3; return; }
     sleep 0.1
   done
   echo "timed out waiting for: $1" >&2
@@ -44,7 +44,7 @@ wait_for() {
 
 wait_gone() {
   for _ in $(seq 200); do
-    screen | grep -qF -- "$1" || { sleep 0.3; return; }
+    grep -qF -- "$1" <<<"$(screen)" || { sleep 0.3; return; }
     sleep 0.1
   done
   echo "timed out waiting for this to go away: $1" >&2
@@ -115,6 +115,6 @@ key Enter; wait_for '› Upload'; frame plan
 key Up; wait_for 'space toggle'; frame files
 key Enter; wait_for '@@'; frame diff
 key Escape; wait_gone '@@'; key Escape; wait_for 'enter upload'; frame back
-key Enter; wait_for 'Done ·'; frame done
+key Enter; wait_for 'Done ·'; frame 'done'
 
 go run ./scripts/screenshots -clock "$clock" -in "$work/ansi" -work "$work" -out docs/images

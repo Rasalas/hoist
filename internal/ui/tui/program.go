@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync/atomic"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mattn/go-isatty"
@@ -21,7 +22,15 @@ func run(ctx context.Context, m tea.Model) (tea.Model, error) {
 	if isatty.IsTerminal(os.Stdin.Fd()) {
 		opts = append(opts, tea.WithInput(hangupInput{os.Stdin}))
 	}
-	return runWith(ctx, m, opts...)
+	if !isatty.IsTerminal(os.Stdout.Fd()) {
+		return runWith(ctx, m, opts...)
+	}
+	narrowed := new(atomic.Bool)
+	final, err := runWith(ctx, reflowModel{Model: m, narrowed: narrowed}, append(opts, tea.WithOutput(reflowOutput{os.Stdout, narrowed}))...)
+	if rm, ok := final.(reflowModel); ok {
+		final = rm.Model
+	}
+	return final, err
 }
 
 func runWith(ctx context.Context, m tea.Model, opts ...tea.ProgramOption) (tea.Model, error) {

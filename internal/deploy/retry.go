@@ -35,7 +35,7 @@ func (r *runner) putRetry(i int, it Item, dest string) error {
 		if err == nil || !remote.IsConnLost(err) || attempt >= len(delays) {
 			return err
 		}
-		rd, ok := r.c.(remote.Redialer)
+		rd, ok := remote.AsRedialer(r.c)
 		if !ok {
 			return err
 		}
@@ -57,7 +57,7 @@ func (r *runner) putRetry(i int, it Item, dest string) error {
 // reconnect redials once after a lost connection in phase 2, so the run
 // can check where it stands or restore.
 func (r *runner) reconnect() error {
-	rd, ok := r.c.(remote.Redialer)
+	rd, ok := remote.AsRedialer(r.c)
 	if !ok {
 		return errors.New("the client cannot reconnect")
 	}

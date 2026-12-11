@@ -32,6 +32,20 @@ type Redialer interface {
 	Reconnect(ctx context.Context) error
 }
 
+// AsRedialer returns c as a Redialer, looking through Wrappers.
+func AsRedialer(c Client) (Redialer, bool) {
+	for {
+		if rd, ok := c.(Redialer); ok {
+			return rd, true
+		}
+		w, ok := c.(Wrapper)
+		if !ok {
+			return nil, false
+		}
+		c = w.Unwrap()
+	}
+}
+
 // ReadRetryDelays are the waits before each new attempt of a read-only
 // call after a transient network error.
 var ReadRetryDelays = []time.Duration{time.Second, 3 * time.Second, 8 * time.Second}

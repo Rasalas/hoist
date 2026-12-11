@@ -129,6 +129,11 @@ func retryFixture(t *testing.T) (*fixture, []Item, []Item) {
 
 func runFlaky(t *testing.T, f *fixture, fl *flaky, ups, dels []Item) Outcome {
 	t.Helper()
+	return runFlakyWith(t, f, fl, ups, dels)
+}
+
+func runFlakyWith(t *testing.T, f *fixture, fl remote.Client, ups, dels []Item) Outcome {
+	t.Helper()
 	job := f.job(f.srv, ups, dels, nil)
 	job.RetryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
 	job.approved = true

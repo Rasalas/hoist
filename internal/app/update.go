@@ -105,6 +105,10 @@ func (a *App) updatable(exe, want string) error {
 			"or install a release: https://github.com/%s#install", exe, update.Repo)
 	}
 	if err := update.Writable(exe); err != nil {
+		if errors.Is(err, update.ErrNotWritable) && runtime.GOOS == "windows" {
+			return Usagef("%v, so hoist cannot replace itself there.\n"+
+				"Run it as a user who may write there, or reinstall into a folder you own: https://github.com/%s#install", err, update.Repo)
+		}
 		if errors.Is(err, update.ErrNotWritable) {
 			return Usagef("%v, so hoist cannot replace itself there.\n"+
 				"Run it as the folder's owner (for example: sudo hoist update), or reinstall into a folder you own:\n"+

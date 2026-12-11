@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/textproto"
+	"os"
 	"path"
 	"strings"
 	"sync"
@@ -45,29 +47,30 @@ func dialFTP(ctx context.Context, o Options) (Client, error) {
 
 	var (
 		conn     *ftp.ServerConn
+		ctl      *ftpControl
 		err      error
 		security string
 		plain    bool
 	)
 	switch t.Protocol {
 	case FTPSImplicit:
-		conn, err = ftpConnect(ctx, addr, o, tlsImplicit, verify)
+		conn, ctl, err = ftpConnect(ctx, addr, o, tlsImplicit, verify)
 		security = tlsLabel("implicit TLS", verify)
 	case FTPS:
-		conn, err = ftpConnect(ctx, addr, o, tlsExplicit, verify)
+		conn, ctl, err = ftpConnect(ctx, addr, o, tlsExplicit, verify)
 		security = tlsLabel("explicit TLS", verify)
 	default:
 		// Plain "ftp" in the config: try TLS anyway, then degrade with a warning.
-		conn, err = ftpConnect(ctx, addr, o, tlsExplicit, verify)
+		conn, ctl, err = ftpConnect(ctx, addr, o, tlsExplicit, verify)
 		security = tlsLabel("explicit TLS", verify)
 		if err != nil && verify && isCertError(err) {
 			o.Warn(certProblem(t, err) + "; continuing with an unverified TLS connection")
-			conn, err = ftpConnect(ctx, addr, o, tlsExplicit, false)
+			conn, ctl, err = ftpConnect(ctx, addr, o, tlsExplicit, false)
 			security = tlsLabel("explicit TLS", false)
 		}
 		if err != nil && isTLSRefused(err) {
 			o.Warn(fmt.Sprintf("%s does not support TLS; falling back to plaintext FTP. Password and files travel unencrypted.", t.Host))
-			conn, err = ftpConnect(ctx, addr, o, tlsNone, false)
+			conn, ctl, err = ftpConnect(ctx, addr, o, tlsNone, false)
 			security, plain = "FTP (plaintext)", true
 		}
 	}
@@ -77,6 +80,7 @@ func dialFTP(ctx context.Context, o Options) (Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer ctl.done()
 
 	pw := ""
 	if o.Password != nil {
@@ -85,11 +89,20 @@ func dialFTP(ctx context.Context, o Options) (Client, error) {
 			return nil, err
 		}
 	}
+	ctl.limit(o.Timeout)
 	if err := conn.Login(t.User, pw); err != nil {
 		_ = conn.Quit()
+		if cerr := ctl.reason(err); cerr != err {
+			return nil, cerr
+		}
 		return nil, &AuthError{Err: err}
 	}
 	home, _ := conn.CurrentDir()
+	ctl.limit(0)
+	if err := ctx.Err(); err != nil {
+		_ = conn.Quit()
+		return nil, err
+	}
 	return &ftpClient{conn: conn, home: home, security: security, plaintext: plain, made: map[string]bool{},
 		lister: lister{mlsd: conn.HasFeature("MLST")}, host: t.Host, warn: o.Warn}, nil
 }
@@ -107,10 +120,10 @@ func tlsLabel(kind string, verified bool) string {
 	return "FTP over " + kind + " (certificate not verified)"
 }
 
-func ftpConnect(ctx context.Context, addr string, o Options, mode tlsMode, verify bool) (*ftp.ServerConn, error) {
-	opts := []ftp.DialOption{ftp.DialWithContext(ctx), ftp.DialWithTimeout(o.Timeout)}
+func ftpConnect(ctx context.Context, addr string, o Options, mode tlsMode, verify bool) (*ftp.ServerConn, *ftpControl, error) {
+	var cfg *tls.Config
 	if mode != tlsNone {
-		cfg := &tls.Config{
+		cfg = &tls.Config{
 			ServerName:         serverName(o.Endpoint),
 			InsecureSkipVerify: !verify, //nolint:gosec // only when the user disabled verification or after a warning
 			MinVersion:         tls.VersionTLS12,
@@ -118,15 +131,18 @@ func ftpConnect(ctx context.Context, addr string, o Options, mode tlsMode, verif
 			ClientSessionCache: tls.NewLRUClientSessionCache(8),
 			RootCAs:            o.RootCAs,
 		}
-		if mode == tlsImplicit {
-			opts = append(opts, ftp.DialWithTLS(cfg))
-		} else {
-			opts = append(opts, ftp.DialWithExplicitTLS(cfg))
-		}
+	}
+	ctl := &ftpControl{ctx: ctx, timeout: o.Timeout, tls: cfg, implicit: mode == tlsImplicit}
+	opts := []ftp.DialOption{ftp.DialWithTimeout(o.Timeout), ftp.DialWithDialFunc(ctl.dial)}
+	if mode == tlsImplicit {
+		opts = append(opts, ftp.DialWithTLS(cfg))
+	} else if mode == tlsExplicit {
+		opts = append(opts, ftp.DialWithExplicitTLS(cfg))
 	}
 	conn, err := ftp.Dial(addr, opts...)
 	if err != nil {
-		return nil, err
+		ctl.done()
+		return nil, nil, ctl.reason(err)
 	}
 	if mode == tlsExplicit {
 		// The TLS handshake is lazy; force it before any credentials are sent.
@@ -134,10 +150,89 @@ func ftpConnect(ctx context.Context, addr string, o Options, mode tlsMode, verif
 		var te *textproto.Error
 		if err := conn.NoOp(); err != nil && !errors.As(err, &te) {
 			_ = conn.Quit()
-			return nil, err
+			ctl.done()
+			return nil, nil, ctl.reason(err)
 		}
 	}
+	ctl.limit(0)
+	return conn, ctl, nil
+}
+
+// ftpControl dials the control connection and closes it when ctx ends or
+// the server stays silent: reads on it (banner, AUTH TLS, login) watch
+// neither. Data connections are dialed as the library does without a dial func.
+type ftpControl struct {
+	ctx      context.Context
+	timeout  time.Duration
+	tls      *tls.Config
+	implicit bool
+
+	mu   sync.Mutex
+	conn net.Conn
+	stop func() bool
+}
+
+func (c *ftpControl) dial(network, addr string) (net.Conn, error) {
+	d := net.Dialer{Timeout: c.timeout}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.conn != nil {
+		conn, err := d.Dial(network, addr)
+		if err != nil || c.tls == nil {
+			return conn, err
+		}
+		return tls.Client(conn, c.tls), nil
+	}
+	conn, err := d.DialContext(c.ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	c.conn = conn
+	c.stop = context.AfterFunc(c.ctx, func() { _ = conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(c.timeout))
+	if c.implicit {
+		return tls.Client(conn, c.tls), nil
+	}
 	return conn, nil
+}
+
+// limit bounds the next replies to d; 0 lifts the bound.
+func (c *ftpControl) limit(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.conn == nil {
+		return
+	}
+	var t time.Time
+	if d > 0 {
+		t = time.Now().Add(d)
+	}
+	_ = c.conn.SetDeadline(t)
+}
+
+// done stops watching ctx; the connection stays open.
+func (c *ftpControl) done() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stop != nil {
+		c.stop()
+		c.stop = nil
+	}
+}
+
+// reason is ctx's error when ctx closed the connection, and names a server
+// that did not answer in time.
+func (c *ftpControl) reason(err error) error {
+	switch {
+	case c.ctx.Err() != nil:
+		return c.ctx.Err()
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return fmt.Errorf("no answer within %s: %w", c.timeout, err)
+	}
+	return err
 }
 
 func isCertError(err error) bool {

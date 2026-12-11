@@ -39,7 +39,8 @@ type cli struct {
 		config string
 		plain  bool
 	}
-	ready bool // flags are parsed
+	ready bool           // flags are parsed
+	cmd   *cobra.Command // the command that runs
 	// caught is the first signal that cancelled a run.
 	caught atomic.Pointer[os.Signal]
 	// demo is the hoist demo session HOIST_DEMO names; demoErr a broken one.
@@ -71,7 +72,7 @@ tasks around the switch.`,
 		SilenceErrors: true,
 		Version:       version.Get().Version,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			c.ready = true
+			c.ready, c.cmd = true, cmd
 			if err := c.demoGuard(cmd); err != nil {
 				return err
 			}
@@ -96,8 +97,14 @@ tasks around the switch.`,
 func (c *cli) app(o presenter.Options) *app.App {
 	o.Plain = c.flags.plain
 	out, ask := presenter.New(c.rt, o)
+	yes := false
+	if c.cmd != nil {
+		if f := c.cmd.Flags().Lookup("yes"); f != nil {
+			yes = f.Value.String() == "true"
+		}
+	}
 	return &app.App{RT: c.rt, Out: out, Ask: ask, TargetName: c.flags.target, ConfigPath: c.flags.config,
-		Interactive: presenter.AudienceOf(c.rt, o).Interactive}
+		Interactive: presenter.AudienceOf(c.rt, o).Interactive, Yes: yes}
 }
 
 // human is the presenter of commands without --json.

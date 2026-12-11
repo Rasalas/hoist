@@ -111,6 +111,9 @@ type Options struct {
 	AgentSigning func(signing bool)
 	// RootCAs overrides the system CA pool (tests).
 	RootCAs *x509.CertPool
+	// CertName is told a name the FTPS certificate is valid for, with a
+	// trusted chain, when it is not issued for the host (tls_server_name).
+	CertName func(name string)
 
 	// Agent is the SSH agent socket of the target login; it overrides
 	// SSH_AUTH_SOCK and IdentityAgent. Empty leaves them in charge.

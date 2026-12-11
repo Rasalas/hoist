@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -64,7 +65,7 @@ func dialFTP(ctx context.Context, o Options) (Client, error) {
 		conn, ctl, err = ftpConnect(ctx, addr, o, tlsExplicit, verify)
 		security = tlsLabel("explicit TLS", verify)
 		if err != nil && verify && isCertError(err) {
-			o.Warn(certProblem(t, err) + "; continuing with an unverified TLS connection")
+			o.Warn(certProblem(t, err, o) + "; continuing with an unverified TLS connection")
 			conn, ctl, err = ftpConnect(ctx, addr, o, tlsExplicit, false)
 			security = tlsLabel("explicit TLS", false)
 		}
@@ -75,7 +76,7 @@ func dialFTP(ctx context.Context, o Options) (Client, error) {
 		}
 	}
 	if err != nil && isCertError(err) {
-		return nil, fmt.Errorf("%s: %w", certProblem(t, err), err)
+		return nil, fmt.Errorf("%s: %w", certProblem(t, err, o), err)
 	}
 	if err != nil {
 		return nil, err
@@ -296,8 +297,9 @@ func serverName(t Endpoint) string {
 }
 
 // certProblem explains a failed certificate check. When the certificate is
-// issued for other names it lists them and points at tls_server_name.
-func certProblem(t Endpoint, err error) string {
+// issued for other names it lists them and, when the chain is trusted for
+// one of them, points at tls_server_name and tells o.CertName.
+func certProblem(t Endpoint, err error, o Options) string {
 	var cv *tls.CertificateVerificationError
 	if !errors.As(err, &cv) || len(cv.UnverifiedCertificates) == 0 {
 		return t.Host + ": TLS certificate not valid (" + err.Error() + ")"
@@ -319,12 +321,42 @@ func certProblem(t Endpoint, err error) string {
 	if t.TLSServerName != "" {
 		return msg
 	}
-	for _, n := range names {
-		if !strings.HasPrefix(n, "*") {
-			return msg + fmt.Sprintf(`; set tls_server_name = %q in the target to verify it against that name`, n)
+	trusted, wildcard := trustedName(cv, o.RootCAs)
+	switch {
+	case trusted != "":
+		if o.CertName != nil {
+			o.CertName(trusted)
+		}
+		return msg + fmt.Sprintf(`; set tls_server_name = %q in the target to verify it against that name`, trusted)
+	case wildcard:
+		return msg + "; set tls_server_name to a name the certificate covers to verify it"
+	}
+	return msg + "; its chain is not trusted either, so tls_server_name would not help"
+}
+
+// trustedName is the first name the certificate is issued for whose chain
+// verifies against roots (nil: the system's); wildcard reports a trusted
+// wildcard name, which names no host to suggest.
+func trustedName(cv *tls.CertificateVerificationError, roots *x509.CertPool) (name string, wildcard bool) {
+	leaf := cv.UnverifiedCertificates[0]
+	inter := x509.NewCertPool()
+	for _, c := range cv.UnverifiedCertificates[1:] {
+		inter.AddCert(c)
+	}
+	verifies := func(n string) bool {
+		_, err := leaf.Verify(x509.VerifyOptions{DNSName: n, Roots: roots, Intermediates: inter})
+		return err == nil
+	}
+	for _, n := range leaf.DNSNames {
+		if rest, ok := strings.CutPrefix(n, "*."); ok {
+			wildcard = wildcard || verifies("hoist-check."+rest)
+			continue
+		}
+		if verifies(n) {
+			return n, false
 		}
 	}
-	return msg + "; set tls_server_name to a name the certificate covers to verify it"
+	return "", wildcard
 }
 
 // isTLSRefused reports whether the server rejected AUTH TLS.

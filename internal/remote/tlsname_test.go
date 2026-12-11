@@ -144,3 +144,28 @@ func TestPlainFTPWarningNamesTheCertificate(t *testing.T) {
 		t.Errorf("the warning should explain, not quote Go's error: %s", warns[0])
 	}
 }
+
+func TestCertNameIsOfferedOnlyForATrustedChain(t *testing.T) {
+	cert, pool := selfSigned(t, "*.cdn.invalid", "ftp.provider.invalid")
+	port := fakeFTPS(t, cert)
+	dial := func(proto string, roots *x509.CertPool) (names []string, err error) {
+		tg := Endpoint{Protocol: proto, Host: "127.0.0.1", Port: port, User: "u", VerifyTLS: true}
+		c, err := Dial(context.Background(), Options{Endpoint: tg, RootCAs: roots, Timeout: 5 * time.Second,
+			Password: func() (string, error) { return "pw", nil }, Warn: func(string) {},
+			CertName: func(n string) { names = append(names, n) }})
+		if c != nil {
+			c.Close()
+		}
+		return names, err
+	}
+	for _, proto := range []string{FTP, FTPS} {
+		if names, _ := dial(proto, pool); len(names) != 1 || names[0] != "ftp.provider.invalid" {
+			t.Errorf("%s, trusted chain: offered %v", proto, names)
+		}
+	}
+	untrusted := x509.NewCertPool() // trusts nothing
+	names, err := dial(FTPS, untrusted)
+	if len(names) != 0 || err == nil || !strings.Contains(err.Error(), "not trusted either") {
+		t.Errorf("untrusted chain: offered %v, err %v", names, err)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -144,5 +145,19 @@ func TestPushRenameFailureSaysWhatIsLive(t *testing.T) {
 	}
 	if _, ok := mem.Get("/www/about.php"); ok {
 		t.Error("about.php stayed live")
+	}
+}
+
+func TestInitFromVSCodeCarriesTheTLSServerName(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, dir, ".vscode/sftp.json", `{"name": "Shop", "host": "203.0.113.7", "protocol": "ftp", "username": "u", "remotePath": "/httpdocs",
+		"secureOptions": {"servername": "ftp.provider.invalid"}}`)
+	if _, errOut, code := run(t, dir, "init", "--from-vscode"); code != 0 {
+		t.Fatalf("code %d: %s", code, errOut)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, ".hoist", "config.toml"))
+	if err != nil || !strings.Contains(string(data), `tls_server_name = "ftp.provider.invalid"`) {
+		t.Errorf("config.toml:\n%s %v", data, err)
 	}
 }

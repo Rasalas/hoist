@@ -30,6 +30,8 @@ type App struct {
 	// Interactive is true when a person answers on a styled terminal:
 	// hoist init asks its questions, hoist browse runs.
 	Interactive bool
+	// Yes is set when --yes was given: hoist asks nothing beyond what it answers.
+	Yes bool
 
 	held *lockHold // the deploy lock this run holds
 	// agentName is the PHP agent this run has on the server; doctor does not report it.
@@ -186,6 +188,9 @@ func (a *App) connect(ctx context.Context, t *config.Target, trust bool) (*conn,
 	stop := a.agentHint(d, busy)
 	client, err := d.dial(ctx)
 	stop()
+	if name := d.certName; name != "" {
+		client, err = a.offerTLSName(ctx, t, d, name, client, err)
+	}
 	if err != nil {
 		a.emit(Idle{})
 		return nil, err
@@ -297,6 +302,9 @@ type connector struct {
 
 	warnMu sync.Mutex
 	warned map[string]bool // redials and extra connections repeat warnings
+	// certName is a name the FTPS certificate is valid for, with a trusted
+	// chain, when it does not match the host.
+	certName string
 }
 
 // warnOnce passes each warning of the connection on once per run.
@@ -368,6 +376,7 @@ func (c *connector) dial(ctx context.Context) (remote.Client, error) {
 		}),
 		HostKeys:    hk,
 		Warn:        c.warnOnce,
+		CertName:    func(n string) { c.certName = n },
 		SSHConfig:   c.sshConfig(),
 		Getenv:      c.rt.Getenv,
 		Timeout:     t.Timeout(),

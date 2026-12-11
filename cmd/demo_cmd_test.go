@@ -357,3 +357,23 @@ func TestDemoClockRepeatsHistory(t *testing.T) {
 		t.Fatalf("HEAD differs with the same clock: %s, %s", a, b)
 	}
 }
+
+func TestDemoGet(t *testing.T) {
+	t.Parallel()
+	s := demoSession(t, "drift")
+	dir := s.Project()
+	want, ok := s.Server().Get("/var/www/acme-shop/templates/footer.php")
+	if !ok {
+		t.Fatal("no footer on the demo server")
+	}
+	out, errOut, code := run(t, dir, "get", "templates/footer.php", "--yes", "--overwrite")
+	if code != 0 {
+		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
+	}
+	if got := readFile(t, dir, "templates/footer.php"); got != want {
+		t.Errorf("footer %q, want the server's %q", got, want)
+	}
+	if _, errOut, code := run(t, t.TempDir(), "get", "x", "--yes"); code != exitUsage || !strings.Contains(errOut, "hoist demo") {
+		t.Errorf("outside the demo folder: %d %s", code, errOut)
+	}
+}

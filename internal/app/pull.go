@@ -251,7 +251,7 @@ type puller struct {
 	rec     map[string]PulledFile // the record before this pull
 	next    map[string]PulledFile // what this pull records
 	overlay map[string]meta.OverlayFile
-	backup  string // folder of the previous local files, created on first use
+	bk      localBackup // the previous local files
 	changed map[string]bool
 	copies  [][]byte // server content merged, kept as the next pull's base
 	theirs  bool
@@ -260,7 +260,7 @@ type puller struct {
 
 func (a *App) newPuller(pl *planned, theirs, ours bool) (*puller, error) {
 	pu := &puller{a: a, pl: pl, store: a.pulls(pl.sess.Project.Root), next: map[string]PulledFile{}, changed: map[string]bool{},
-		overlay: pl.marker.OverlayEntries(), theirs: theirs, ours: ours}
+		overlay: pl.marker.OverlayEntries(), theirs: theirs, ours: ours, bk: a.newLocalBackup(pl.sess)}
 	if m := pl.marker; m != nil && pl.repo.HasCommit(m.Commit) {
 		pu.base = m.Commit
 	}
@@ -419,43 +419,63 @@ func (pu *puller) baseOf(it deploy.Item, ours []byte, oursOK bool) (data []byte,
 }
 
 // keep copies a local file into this pull's backup folder (owner-only).
-func (pu *puller) keep(rel string, data []byte) (string, error) {
-	if pu.backup == "" {
-		if err := pu.store.ensure(); err != nil {
+func (pu *puller) keep(rel string, data []byte) (string, error) { return pu.bk.keep(rel, data) }
+
+func (pu *puller) relBackup() string { return pu.bk.relDir() }
+
+// localBackup keeps local files before a run replaces them, in
+// .hoist/pulls/<UTC time>-<target>/files/ (owner-only, ignored by git).
+type localBackup struct {
+	a      *App
+	store  PulledStore
+	root   string // the project folder
+	target string
+	dir    string // created on first use
+}
+
+func (a *App) newLocalBackup(s *Session) localBackup {
+	return localBackup{a: a, store: a.pulls(s.Project.Root), root: s.Project.Root, target: s.Target.Name}
+}
+
+// keep writes data as the previous content of rel and returns where, relative to the project.
+func (b *localBackup) keep(rel string, data []byte) (string, error) {
+	if b.dir == "" {
+		if err := b.store.ensure(); err != nil {
 			return "", err
 		}
-		name := pu.a.RT.now().UTC().Format("20060102T150405Z") + "-" + pu.pl.sess.Target.Name
-		dir := filepath.Join(pu.store.Dir, name)
+		name := b.a.RT.now().UTC().Format("20060102T150405Z") + "-" + b.target
+		dir := filepath.Join(b.store.Dir, name)
 		for i := 2; ; i++ {
 			if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
 				break
 			}
-			dir = filepath.Join(pu.store.Dir, fmt.Sprintf("%s-%d", name, i))
+			dir = filepath.Join(b.store.Dir, fmt.Sprintf("%s-%d", name, i))
 		}
-		pu.backup = dir
+		b.dir = dir
 	}
-	p := filepath.Join(pu.backup, "files", filepath.FromSlash(rel))
+	p := filepath.Join(b.dir, "files", filepath.FromSlash(rel))
 	if err := private.MkdirAll(filepath.Dir(p)); err != nil {
 		return "", err
 	}
 	if err := private.WriteFile(p, data); err != nil {
 		return "", err
 	}
-	return pu.relPath(p), nil
+	return b.relPath(p), nil
 }
 
-func (pu *puller) relPath(p string) string {
-	if r, err := filepath.Rel(pu.pl.sess.Project.Root, p); err == nil {
+func (b *localBackup) relPath(p string) string {
+	if r, err := filepath.Rel(b.root, p); err == nil {
 		return filepath.ToSlash(r)
 	}
 	return p
 }
 
-func (pu *puller) relBackup() string {
-	if pu.backup == "" {
+// relDir is the backup folder relative to the project, "" when nothing was kept.
+func (b *localBackup) relDir() string {
+	if b.dir == "" {
 		return ""
 	}
-	return pu.relPath(pu.backup)
+	return b.relPath(b.dir)
 }
 
 // save adds what this pull merged to the record and keeps the server copies.

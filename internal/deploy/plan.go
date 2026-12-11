@@ -165,6 +165,10 @@ func (m *Mapper) Excluded(abs string, isDir bool) bool {
 	return !(m.include != nil && m.include.Match(abs, isDir) && !m.targetIg.Match(abs, isDir))
 }
 
+// Builtin reports whether a path is one hoist never deploys or downloads
+// into: .git, .vscode and .hoist.
+func (m *Mapper) Builtin(abs string, isDir bool) bool { return m.builtin.Match(abs, isDir) }
+
 // Included reports whether a file is deployed only because an include
 // pattern overrides the ignore file. git has no history for such files.
 func (m *Mapper) Included(abs string) bool {

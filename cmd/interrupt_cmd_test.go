@@ -202,6 +202,7 @@ func TestInterruptWhileConnecting(t *testing.T) {
 		}},
 		{[]string{"edit", ".htaccess"}, func(t *testing.T) string { editEnv(t, appendLine("x")); return staging(t) }},
 		{[]string{"pull"}, staging},
+		{[]string{"get", "index.php", "--yes"}, staging},
 		{[]string{"-", "browse"}, func(t *testing.T) string { terminal(t); return staging(t) }},
 		{[]string{"mark", "--yes"}, staging},
 		{[]string{"unlock", "--yes"}, staging},

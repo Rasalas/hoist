@@ -48,6 +48,8 @@ func jsonDoc(doc any) any {
 		return doctorJSON(d)
 	case *app.PullReport:
 		return pullJSON(d)
+	case *app.GetReport:
+		return getJSON(d)
 	case *app.BackupList:
 		all := d.Backups
 		if all == nil {
@@ -407,6 +409,47 @@ func pullJSON(p *app.PullReport) jsonPull {
 		Files: []jsonPullFile{}, Backup: p.Backup, Error: p.Error}
 	for _, f := range p.Files {
 		out.Files = append(out.Files, jsonPullFile{Path: f.Path, Status: f.Status, Conflicts: f.Conflicts, Reason: f.Reason, Server: f.Server, Backup: f.Backup})
+	}
+	return out
+}
+
+type jsonGet struct {
+	Schema   int           `json:"schema"`
+	Command  string        `json:"command"`
+	Target   jsonTarget    `json:"target"`
+	Result   string        `json:"result"` // downloaded, nothing, error
+	ExitCode int           `json:"exit_code"`
+	Files    []jsonGetFile `json:"files"`
+	Skipped  []jsonGetSkip `json:"skipped"`
+	Ignored  int           `json:"ignored"`
+	Backup   string        `json:"backup,omitempty"` // folder of the previous local files
+	Error    string        `json:"error,omitempty"`
+}
+
+type jsonGetFile struct {
+	Path     string `json:"path"`
+	Remote   string `json:"remote"`
+	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256"`
+	Status   string `json:"status"` // created, overwritten, same, pending
+	Unsaved  bool   `json:"unsaved,omitempty"`
+	Backup   string `json:"backup,omitempty"`
+	Recorded bool   `json:"recorded,omitempty"`
+}
+
+type jsonGetSkip struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+func getJSON(g *app.GetReport) jsonGet {
+	out := jsonGet{Schema: Schema, Command: "get", Target: targetJSON(g.Target), Result: g.Result, ExitCode: g.ExitCode,
+		Files: []jsonGetFile{}, Skipped: []jsonGetSkip{}, Ignored: g.Ignored, Backup: g.Backup, Error: g.Error}
+	for _, f := range g.Files {
+		out.Files = append(out.Files, jsonGetFile{f.Path, f.Remote, f.Size, f.SHA256, f.Status, f.Unsaved, f.Backup, f.Recorded})
+	}
+	for _, s := range g.Skipped {
+		out.Skipped = append(out.Skipped, jsonGetSkip{s.Path, s.Reason})
 	}
 	return out
 }

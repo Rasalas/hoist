@@ -49,23 +49,23 @@ func explainNet(err error) (netProblem, bool) {
 	var op *net.OpError
 	var dns *net.DNSError
 	switch {
-	case errors.Is(err, syscall.EADDRNOTAVAIL) || contains(err, "assign requested address"):
+	case remote.IsSockErr(err, syscall.EADDRNOTAVAIL) || contains(err, "assign requested address"):
 		p.Cause = "this computer could not use its local network address (\"can't assign requested address\"); " +
 			"this happens right after a network change, while a VPN connects or disconnects, or when the computer runs out of local ports"
 	case errors.As(err, &te) && te.Code == 425:
 		p.Cause = "the server could not open a data connection (FTP passive mode): too many transfers at once, or a firewall in the way"
 		p.Hint = netHint + " FTP needs the server's passive data ports to be reachable; with many parallel connections, try fewer (--jobs)."
-	case errors.As(err, &op) && op.Op == "dial" && isNet && errors.Is(err, syscall.ECONNREFUSED):
+	case errors.As(err, &op) && op.Op == "dial" && isNet && remote.IsSockErr(err, syscall.ECONNREFUSED):
 		p.Cause = "the server refused the data connection (FTP passive mode)"
 		p.Hint = netHint + " FTP needs the server's passive data ports to be reachable; a firewall or VPN may block them."
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case remote.IsSockErr(err, syscall.ECONNREFUSED):
 		p.Cause = "the server refused the connection"
 		p.Hint = "Check host and port in the target, and whether a firewall or VPN blocks them."
 	case errors.As(err, &dns):
 		p.Cause = "the host name could not be resolved right now"
-	case errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) || contains(err, "no route to host") || contains(err, "network is unreachable"):
+	case remote.IsSockErr(err, syscall.ENETUNREACH) || remote.IsSockErr(err, syscall.EHOSTUNREACH) || contains(err, "no route to host") || contains(err, "network is unreachable"):
 		p.Cause = "the server is not reachable from this network"
-	case errors.Is(err, os.ErrDeadlineExceeded) || isTimeout(err):
+	case errors.Is(err, os.ErrDeadlineExceeded) || isTimeout(err) || remote.IsSockErr(err, syscall.ETIMEDOUT):
 		p.Cause = "the server stopped answering"
 	case errors.As(err, &te) && te.Code == 421:
 		p.Cause = "the server closed the session (" + te.Msg + ")"

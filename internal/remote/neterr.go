@@ -56,7 +56,7 @@ func Transient(err error) bool {
 	}
 	for _, e := range []syscall.Errno{syscall.ECONNREFUSED, syscall.ECONNABORTED, syscall.ETIMEDOUT, syscall.EADDRNOTAVAIL,
 		syscall.EADDRINUSE, syscall.ENETUNREACH, syscall.EHOSTUNREACH, syscall.ENETDOWN, syscall.ENETRESET} {
-		if errors.Is(err, e) {
+		if IsSockErr(err, e) {
 			return true
 		}
 	}

@@ -264,7 +264,7 @@ func IsConnLost(err error) bool {
 		return te.Code == 421
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
-		errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, sftp.ErrSSHFxConnectionLost) {
+		errors.Is(err, syscall.EPIPE) || IsSockErr(err, syscall.ECONNRESET) || errors.Is(err, sftp.ErrSSHFxConnectionLost) {
 		return true
 	}
 	m := strings.ToLower(err.Error())

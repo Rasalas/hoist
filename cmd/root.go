@@ -120,14 +120,23 @@ func (c *cli) notify(sig ...os.Signal) (context.Context, context.CancelFunc) {
 	if c.rt.TerminalGone != nil && slices.Contains(sig, os.Signal(syscall.SIGHUP)) {
 		gone = c.rt.TerminalGone(done)
 	}
+	exited := make(chan struct{})
 	go func() {
+		defer close(exited)
 		var s os.Signal
 		select {
 		case s = <-ch:
 		case <-gone:
 			s = syscall.SIGHUP
 		case <-done:
-			return
+			// The run may have ended because of the hangup before this saw it.
+			select {
+			case s = <-ch:
+			case <-gone:
+				s = syscall.SIGHUP
+			default:
+				return
+			}
 		}
 		s = hangupOf(runtime.GOOS, s)
 		c.caught.CompareAndSwap(nil, &s)
@@ -138,8 +147,9 @@ func (c *cli) notify(sig ...os.Signal) (context.Context, context.CancelFunc) {
 		}
 	}()
 	return ctx, func() {
-		signal.Stop(ch)
 		close(done)
+		<-exited
+		signal.Stop(ch)
 		cancel()
 	}
 }

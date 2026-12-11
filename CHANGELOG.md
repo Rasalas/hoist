@@ -2,6 +2,38 @@
 
 All notable changes to hoist. Versions follow from the commit messages (Conventional Commits).
 
+## 0.2.0 (2026-12-11)
+
+### Features
+
+- per-target connect timeout, ssh config, agent, keyboard-interactive prompts and jump hosts
+- **config:** sort every sftp.json field and honor hop, connectTimeout, sshConfigPath, agent and interactiveAuth
+- hoist get downloads files and folders into the working tree
+- meta names the PHP agent's script and its files in .hoist/ as leftovers
+- the PHP agent script and its signed request protocol (ADR 052)
+- tasks on FTP, FTPS and SFTP targets run through the PHP agent
+- counted progress shows as occasional lines on stderr without a terminal
+- verify says what it compares and checks contents over several connections
+- **remote:** reads retry transient network errors with backoff
+- network failures say what failed, the likely cause and that nothing changed
+- offer to save tls_server_name when the certificate names another host
+
+### Fixes
+
+- server names that are no local path stay inside the backup folder and out of hoist get
+- a push's plan card no longer labels after_switch tasks as after_rollback
+- **deploy:** retries find the reconnecting client behind the app's connection
+- verify's scope line fits a 100-column terminal
+- network failures on Windows are recognized by their Winsock codes
+
+### Documentation
+
+- AGENTS.md holds the agent instructions; CLAUDE.md imports it
+- ADR 051, README section for VS Code SFTP users, hoist get, jump hosts and glossary
+- ADR 052 proposes a temporary PHP agent for tasks on FTP hosts
+- ADR 052 accepted as built, tasks on FTP and SFTP hosts in the README
+- ADR 053, README on verify scope and speed, network failures and tls_server_name
+
 ## 0.1.0 (2026-12-11)
 
 ### Features

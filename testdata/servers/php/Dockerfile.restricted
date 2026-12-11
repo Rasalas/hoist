@@ -1,0 +1,10 @@
+# A shared host's locked-down PHP: no shell functions, no symlink(), no
+# set_time_limit(), a 5 s time limit, open_basedir and a restricted OPcache API.
+FROM php:8.3-apache
+COPY hoist.conf /etc/apache2/conf-enabled/hoist.conf
+COPY restricted.ini /usr/local/etc/php/conf.d/zz-restricted.ini
+RUN docker-php-ext-enable opcache \
+ && useradd -u 1000 -m -d /home/hoist -s /usr/sbin/nologin hoist \
+ && mkdir -p /home/hoist/www && chown hoist:hoist /home/hoist/www \
+ && sed -ri 's!/var/www/html!/home/hoist/www!' /etc/apache2/sites-available/000-default.conf
+ENV APACHE_RUN_USER=hoist APACHE_RUN_GROUP=hoist

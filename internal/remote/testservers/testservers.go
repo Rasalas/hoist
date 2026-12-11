@@ -7,10 +7,12 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,6 +48,45 @@ var All = []Server{
 // SSH is the OpenSSH server with a shell, tar, coreutils, rsync and stub php and composer.
 var SSH = Server{"ssh", remote.SSH, 2223}
 
+// Web is a PHP web server on the www folder that the ftps and sftp
+// containers share (one volume, one uid); see testdata/servers/php.
+type Web struct {
+	Service string
+	Port    int
+}
+
+var (
+	// PHP is PHP 7.4 under Apache with OPcache; /opt/laravel holds a Laravel 8 app.
+	PHP = Web{"php", 8074}
+	// PHPText serves the same folder with PHP turned off: .php comes back as text.
+	PHPText = Web{"php", 8075}
+	// PHPRestricted is PHP 8.3 without shell functions, symlink() and
+	// set_time_limit(), with a 5 s time limit, open_basedir and a
+	// restricted OPcache API.
+	PHPRestricted = Web{"php-restricted", 8083}
+	// Webs lists the web servers Main waits for.
+	Webs = []Web{PHP, PHPText, PHPRestricted}
+)
+
+// SharesWeb lists the servers whose www folder the web servers serve.
+var SharesWeb = []Server{All[0], All[4]}
+
+// URL is the address that serves root ("www/..." on a SharesWeb server).
+func (w Web) URL(root string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d/%s", w.Port, strings.TrimPrefix(root, "www/"))
+}
+
+// Laravel copies the image's Laravel app into root ("www/...") as user hoist.
+func (w Web) Laravel(t *testing.T, root string) {
+	t.Helper()
+	dst := "/home/hoist/" + root
+	cmd := exec.Command("docker", "compose", "-f", ComposeFile(), "exec", "-T", "-u", "hoist", w.Service,
+		"sh", "-c", `mkdir -p "$1" && cp -a /opt/laravel/. "$1"`, "sh", dst)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("copy Laravel to %s: %v\n%s", dst, err, out)
+	}
+}
+
 // ComposeFile is the absolute path of testdata/servers/compose.yml.
 func ComposeFile() string {
 	_, file, _, _ := runtime.Caller(0)
@@ -61,6 +102,12 @@ func Main(m *testing.M) {
 	}
 	for _, s := range All {
 		if err := waitBanner(fmt.Sprintf("127.0.0.1:%d", s.Port)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	for _, w := range Webs {
+		if err := waitHTTP(fmt.Sprintf("http://127.0.0.1:%d/", w.Port)); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -88,6 +135,19 @@ func waitBanner(addr string) error {
 		time.Sleep(300 * time.Millisecond)
 	}
 	return fmt.Errorf("server %s did not come up", addr)
+}
+
+func waitHTTP(url string) error {
+	c := &http.Client{Timeout: 2 * time.Second}
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		if resp, err := c.Get(url); err == nil {
+			resp.Body.Close()
+			return nil
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	return fmt.Errorf("web server %s did not come up", url)
 }
 
 // Target describes s with the given remote root.

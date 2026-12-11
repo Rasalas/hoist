@@ -132,7 +132,7 @@ func ftpConnect(ctx context.Context, addr string, o Options, mode tlsMode, verif
 			RootCAs:            o.RootCAs,
 		}
 	}
-	ctl := &ftpControl{ctx: ctx, timeout: o.Timeout, tls: cfg, implicit: mode == tlsImplicit}
+	ctl := &ftpControl{ctx: ctx, timeout: o.Timeout, idle: o.IdleTimeout, netDial: o.NetDial, tls: cfg, implicit: mode == tlsImplicit}
 	opts := []ftp.DialOption{ftp.DialWithTimeout(o.Timeout), ftp.DialWithDialFunc(ctl.dial)}
 	if mode == tlsImplicit {
 		opts = append(opts, ftp.DialWithTLS(cfg))
@@ -160,10 +160,13 @@ func ftpConnect(ctx context.Context, addr string, o Options, mode tlsMode, verif
 
 // ftpControl dials the control connection and closes it when ctx ends or
 // the server stays silent: reads on it (banner, AUTH TLS, login) watch
-// neither. Data connections are dialed as the library does without a dial func.
+// neither. Later dials are data connections. Every connection ends a call
+// that waits longer than idle without traffic.
 type ftpControl struct {
 	ctx      context.Context
 	timeout  time.Duration
+	idle     time.Duration
+	netDial  func(ctx context.Context, network, addr string) (net.Conn, error)
 	tls      *tls.Config
 	implicit bool
 
@@ -173,20 +176,26 @@ type ftpControl struct {
 }
 
 func (c *ftpControl) dial(network, addr string) (net.Conn, error) {
-	d := net.Dialer{Timeout: c.timeout}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.conn != nil {
-		conn, err := d.Dial(network, addr)
-		if err != nil || c.tls == nil {
-			return conn, err
+		ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
+		conn, err := c.netDial(ctx, network, addr)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		conn = &idleConn{Conn: conn, idle: c.idle}
+		if c.tls == nil {
+			return conn, nil
 		}
 		return tls.Client(conn, c.tls), nil
 	}
-	conn, err := d.DialContext(c.ctx, network, addr)
+	raw, err := c.netDial(c.ctx, network, addr)
 	if err != nil {
 		return nil, err
 	}
+	conn := &idleConn{Conn: raw, idle: c.idle}
 	c.conn = conn
 	c.stop = context.AfterFunc(c.ctx, func() { _ = conn.Close() })
 	_ = conn.SetDeadline(time.Now().Add(c.timeout))
@@ -194,6 +203,42 @@ func (c *ftpControl) dial(network, addr string) (net.Conn, error) {
 		return tls.Client(conn, c.tls), nil
 	}
 	return conn, nil
+}
+
+// idleConn sets a fresh deadline of idle before every read and write, so a
+// stalled server ends the call instead of hanging it; an explicit deadline
+// (SetDeadline) takes over until it is cleared.
+type idleConn struct {
+	net.Conn
+	idle time.Duration
+
+	mu    sync.Mutex
+	fixed bool
+}
+
+func (c *idleConn) SetDeadline(t time.Time) error {
+	c.mu.Lock()
+	c.fixed = !t.IsZero()
+	c.mu.Unlock()
+	return c.Conn.SetDeadline(t)
+}
+
+func (c *idleConn) arm() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.fixed && c.idle > 0 {
+		_ = c.Conn.SetDeadline(time.Now().Add(c.idle))
+	}
+}
+
+func (c *idleConn) Read(p []byte) (int, error) {
+	c.arm()
+	return c.Conn.Read(p)
+}
+
+func (c *idleConn) Write(p []byte) (int, error) {
+	c.arm()
+	return c.Conn.Write(p)
 }
 
 // limit bounds the next replies to d; 0 lifts the bound.

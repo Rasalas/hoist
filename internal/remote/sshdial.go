@@ -152,8 +152,9 @@ func (o Options) login(ctx context.Context, via *ssh.Client, h sshHost, cred cre
 
 	var conn net.Conn
 	if via == nil {
-		d := net.Dialer{Timeout: o.Timeout}
-		conn, err = d.DialContext(ctx, "tcp", addr)
+		dctx, cancel := context.WithTimeout(ctx, o.Timeout)
+		conn, err = o.NetDial(dctx, "tcp", addr)
+		cancel()
 	} else {
 		dctx, cancel := context.WithTimeout(ctx, o.Timeout)
 		conn, err = via.DialContext(dctx, "tcp", addr)

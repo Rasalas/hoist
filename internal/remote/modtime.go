@@ -31,16 +31,9 @@ func ModTime(ctx context.Context, c Client, p string) (time.Time, error) {
 	return time.Time{}, ErrNoModTime
 }
 
-func (r *reconnecting) ModTime(ctx context.Context, p string) (time.Time, error) {
-	c := r.current()
-	t, err := ModTime(ctx, c, p)
-	if err == nil || !IsConnLost(err) || ctx.Err() != nil {
-		return t, err
-	}
-	if c, err = r.reconnect(ctx, c); err != nil {
-		return time.Time{}, err
-	}
-	return ModTime(ctx, c, p)
+func (r *reconnecting) ModTime(ctx context.Context, p string) (t time.Time, err error) {
+	err = r.read(ctx, "stat", p, func(c Client) (err error) { t, err = ModTime(ctx, c, p); return err }, always)
+	return t, err
 }
 
 // ModTime uses MLST where FEAT lists it, MDTM otherwise (also without FEAT,

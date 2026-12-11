@@ -95,6 +95,12 @@ type Options struct {
 	// may be waiting for the user to approve a signature.
 	Timeout     time.Duration
 	AuthTimeout time.Duration
+	// IdleTimeout ends an FTP connection on which a call waits this long
+	// without a byte coming or going; 0 means DefaultIdleTimeout.
+	IdleTimeout time.Duration
+	// NetDial replaces the TCP dial of FTP control and data connections and
+	// of the first SSH hop (tests inject network faults with it).
+	NetDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// SSHConfig is the ssh_config file (usually ~/.ssh/config); its folder
 	// holds the default identity files. Empty uses neither.
 	SSHConfig string
@@ -134,10 +140,22 @@ type Jump struct {
 	Answers     []string
 }
 
+// DefaultIdleTimeout is how long an FTP call may wait without traffic.
+const DefaultIdleTimeout = 60 * time.Second
+
 // Dial connects and logs in.
 func Dial(ctx context.Context, o Options) (Client, error) {
 	if o.Timeout == 0 {
 		o.Timeout = 20 * time.Second
+	}
+	if o.IdleTimeout == 0 {
+		o.IdleTimeout = DefaultIdleTimeout
+	}
+	if o.NetDial == nil {
+		o.NetDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			d := net.Dialer{Timeout: o.Timeout}
+			return d.DialContext(ctx, network, addr)
+		}
 	}
 	if o.AuthTimeout == 0 {
 		o.AuthTimeout = 90 * time.Second

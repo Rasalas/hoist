@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestJoinAndRel(t *testing.T) {
@@ -85,10 +86,10 @@ func (f *flaky) Upload(context.Context, io.Reader, string) error {
 func TestReconnectingRetriesReadsOnce(t *testing.T) {
 	dials := 0
 	first := &flaky{fails: 1}
-	c := Reconnecting(first, DialFunc(func(context.Context) (Client, error) {
+	c := quick(Reconnecting(first, DialFunc(func(context.Context) (Client, error) {
 		dials++
 		return &flaky{}, nil
-	}))
+	})))
 	es, err := c.List(context.Background(), "/")
 	if err != nil || len(es) != 1 || dials != 1 {
 		t.Fatalf("List = %v, %v after %d dials", es, err, dials)
@@ -99,15 +100,21 @@ func TestReconnectingRetriesReadsOnce(t *testing.T) {
 	}
 }
 
+// quick drops the waits between read attempts.
+func quick(c Client) Client {
+	SetRetryDelays(c, []time.Duration{0, 0, 0})
+	return c
+}
+
 type ctxKey struct{}
 
 func TestReconnectingRedialsWithTheCallersContext(t *testing.T) {
 	ctx := context.WithValue(context.Background(), ctxKey{}, "caller")
 	var got any
-	c := Reconnecting(&flaky{fails: 1}, DialFunc(func(ctx context.Context) (Client, error) {
+	c := quick(Reconnecting(&flaky{fails: 1}, DialFunc(func(ctx context.Context) (Client, error) {
 		got = ctx.Value(ctxKey{})
 		return &flaky{}, nil
-	}))
+	})))
 	if _, err := c.List(ctx, "/"); err != nil || got != "caller" {
 		t.Fatalf("redial saw %v, err %v", got, err)
 	}
@@ -122,7 +129,7 @@ func TestReconnectingRedialsWithTheCallersContext(t *testing.T) {
 
 // TestReconnectingSwapIsRaceFree runs writes while reads reconnect; go test -race catches unguarded access.
 func TestReconnectingSwapIsRaceFree(t *testing.T) {
-	c := Reconnecting(&flaky{fails: 1 << 30}, DialFunc(func(context.Context) (Client, error) { return &flaky{fails: 1}, nil }))
+	c := quick(Reconnecting(&flaky{fails: 1 << 30}, DialFunc(func(context.Context) (Client, error) { return &flaky{fails: 1}, nil })))
 	ctx := context.Background()
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {

@@ -6,9 +6,11 @@ import (
 	"io"
 	"net"
 	"net/textproto"
+	"os"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/pkg/sftp"
 )
@@ -30,18 +32,35 @@ type Redialer interface {
 	Reconnect(ctx context.Context) error
 }
 
-// Reconnecting wraps c so that read-only calls (List, Stat, Download) redial once
-// when the server dropped an idle session. Writes are never retried; callers
-// that know a write is safe to repeat reconnect through Redialer.
+// ReadRetryDelays are the waits before each new attempt of a read-only
+// call after a transient network error.
+var ReadRetryDelays = []time.Duration{time.Second, 3 * time.Second, 8 * time.Second}
+
+// Reconnecting wraps c so that read-only calls (List, Stat, Download) are
+// tried again after a transient network error (see Transient), up to
+// len(ReadRetryDelays) more times with growing waits, on a fresh session
+// unless the control connection still answers. Writes are never retried;
+// callers that know a write is safe to repeat reconnect through Redialer.
+// A failure that stays is a *NetError.
 func Reconnecting(c Client, d Dialer) Client {
-	return &reconnecting{c: c, d: d}
+	return &reconnecting{c: c, d: d, delays: ReadRetryDelays}
 }
 
 // reconnecting forwards every call to the current session; mu guards the swap.
 type reconnecting struct {
-	mu sync.Mutex
-	c  Client
-	d  Dialer
+	mu     sync.Mutex
+	c      Client
+	d      Dialer
+	delays []time.Duration
+}
+
+// SetRetryDelays replaces the waits between read attempts (tests).
+func SetRetryDelays(c Client, delays []time.Duration) {
+	if r, ok := c.(*reconnecting); ok {
+		r.delays = delays
+	} else if w, ok := c.(Wrapper); ok {
+		SetRetryDelays(w.Unwrap(), delays)
+	}
 }
 
 func (r *reconnecting) current() Client {
@@ -71,64 +90,120 @@ func (r *reconnecting) Reconnect(ctx context.Context) error {
 	return err
 }
 
-func (r *reconnecting) List(ctx context.Context, dir string) (es []Entry, err error) {
-	defer func() { err = Interrupted(ctx, err) }()
+// read runs a read-only call and retries it as Reconnecting describes. again
+// reports whether the call may run once more (a download that wrote part of
+// the file cannot, unless its writer can start over).
+func (r *reconnecting) read(ctx context.Context, op, p string, call func(Client) error, again func() bool) error {
 	c := r.current()
-	es, err = c.List(ctx, dir)
-	if err == nil || !IsConnLost(err) || ctx.Err() != nil {
-		return es, err
+	err := call(c)
+	for attempt := 0; ; attempt++ {
+		if err == nil || ctx.Err() != nil {
+			return Interrupted(ctx, err)
+		}
+		if !Transient(err) {
+			return err
+		}
+		if attempt >= len(r.delays) || !again() {
+			return &NetError{Op: op, Path: p, Attempts: attempt + 1, Err: err}
+		}
+		if !sleep(ctx, r.delays[attempt]) {
+			return Interrupted(ctx, err)
+		}
+		if !dataConn(err) {
+			nc, derr := r.reconnect(ctx, c)
+			if derr != nil {
+				if ctx.Err() != nil || !Transient(derr) {
+					return Interrupted(ctx, derr)
+				}
+				err = derr
+				continue
+			}
+			c = nc
+		}
+		err = call(c)
 	}
-	if c, err = r.reconnect(ctx, c); err != nil {
-		return nil, err
+}
+
+// sleep waits d and reports false when ctx ended first.
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
 	}
-	return c.List(ctx, dir)
+}
+
+func (r *reconnecting) List(ctx context.Context, dir string) (es []Entry, err error) {
+	err = r.read(ctx, "list", dir, func(c Client) (err error) { es, err = c.List(ctx, dir); return err }, always)
+	return es, err
 }
 
 func (r *reconnecting) Stat(ctx context.Context, p string) (e Entry, err error) {
-	defer func() { err = Interrupted(ctx, err) }()
-	c := r.current()
-	e, err = c.Stat(ctx, p)
-	if err == nil || !IsConnLost(err) || ctx.Err() != nil {
-		return e, err
-	}
-	if c, err = r.reconnect(ctx, c); err != nil {
-		return Entry{}, err
-	}
-	return c.Stat(ctx, p)
+	err = r.read(ctx, "stat", p, func(c Client) (err error) { e, err = c.Stat(ctx, p); return err }, always)
+	return e, err
 }
 
-func (r *reconnecting) Download(ctx context.Context, p string, w io.Writer, limit int64) (err error) {
-	defer func() { err = Interrupted(ctx, err) }()
-	c := r.current()
+func (r *reconnecting) Download(ctx context.Context, p string, w io.Writer, limit int64) error {
 	cw := &countingWriter{w: w}
-	err = c.Download(ctx, p, cw, limit)
-	if err == nil || !IsConnLost(err) || cw.n > 0 || ctx.Err() != nil {
-		return err
+	return r.read(ctx, "download", p, func(c Client) error { return c.Download(ctx, p, cw, limit) }, func() bool {
+		if cw.n == 0 {
+			return true
+		}
+		if restart(w) {
+			cw.n = 0
+			return true
+		}
+		return false
+	})
+}
+
+func always() bool { return true }
+
+// restart empties w for a new attempt: a hash or buffer resets, a file is
+// truncated. It reports false for writers that cannot start over.
+func restart(w io.Writer) bool {
+	switch w := w.(type) {
+	case interface{ Reset() }:
+		w.Reset()
+		return true
+	case *os.File:
+		if _, err := w.Seek(0, io.SeekStart); err != nil {
+			return false
+		}
+		return w.Truncate(0) == nil
 	}
-	if c, err = r.reconnect(ctx, c); err != nil {
-		return err
+	return false
+}
+
+// write runs a write once; a transient failure becomes a *NetError.
+func write(ctx context.Context, op, p string, err error) error {
+	if err == nil || ctx.Err() != nil || !Transient(err) {
+		return Interrupted(ctx, err)
 	}
-	return c.Download(ctx, p, w, limit)
+	return &NetError{Op: op, Path: p, Attempts: 1, Err: err}
 }
 
 func (r *reconnecting) MkdirAll(ctx context.Context, dir string) error {
-	return Interrupted(ctx, r.current().MkdirAll(ctx, dir))
+	return write(ctx, "mkdir", dir, r.current().MkdirAll(ctx, dir))
 }
 
 func (r *reconnecting) Upload(ctx context.Context, rd io.Reader, p string) error {
-	return Interrupted(ctx, r.current().Upload(ctx, rd, p))
+	return write(ctx, "upload", p, r.current().Upload(ctx, rd, p))
 }
 
 func (r *reconnecting) Remove(ctx context.Context, p string) error {
-	return Interrupted(ctx, r.current().Remove(ctx, p))
+	return write(ctx, "remove", p, r.current().Remove(ctx, p))
 }
 
 func (r *reconnecting) Rename(ctx context.Context, from, to string) error {
-	return Interrupted(ctx, r.current().Rename(ctx, from, to))
+	return write(ctx, "rename", from, r.current().Rename(ctx, from, to))
 }
 
 func (r *reconnecting) RemoveDir(ctx context.Context, dir string) error {
-	return Interrupted(ctx, r.current().RemoveDir(ctx, dir))
+	return write(ctx, "rmdir", dir, r.current().RemoveDir(ctx, dir))
 }
 
 func (r *reconnecting) Security() string { return r.current().Security() }

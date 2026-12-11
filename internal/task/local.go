@@ -47,13 +47,22 @@ func RunLocal(ctx context.Context, c LocalCommand) (int, error) {
 	case err = <-done:
 	case <-ctx.Done():
 		tree.Terminate()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			tree.Kill()
-			<-done
+		// Repeat it: a child caught between fork and exec can miss the first one.
+		tick := time.NewTicker(250 * time.Millisecond)
+		defer tick.Stop()
+		kill := time.After(5 * time.Second)
+		for {
+			select {
+			case <-done:
+				return -1, ctx.Err()
+			case <-tick.C:
+				tree.Terminate()
+			case <-kill:
+				tree.Kill()
+				<-done
+				return -1, ctx.Err()
+			}
 		}
-		return -1, ctx.Err()
 	}
 	var ee *exec.ExitError
 	switch {

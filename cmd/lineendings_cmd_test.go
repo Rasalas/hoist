@@ -448,3 +448,15 @@ func TestGetTakesTheServersLineEndings(t *testing.T) {
 		t.Errorf("overwrote uncommitted work: %s", errOut)
 	}
 }
+
+// The way to convert a whole server to git's line endings.
+func TestPushAllReplacesOtherLineEndings(t *testing.T) {
+	t.Parallel()
+	dir, mem := deployedText(t)
+	mem.Put("/www/shop.php", crlf(shopNew))
+	mem.Put("/www/lib/vat.php", crlf(vat))
+	doc := pushJSONOf(t, dir, 0, "push", "--all", "--yes")
+	if fmt.Sprint(doc.LineEndings) != "[lib/vat.php shop.php]" || mustGet(t, mem, "/www/shop.php") != shopNew || mustGet(t, mem, "/www/lib/vat.php") != vat {
+		t.Errorf("%+v", doc)
+	}
+}

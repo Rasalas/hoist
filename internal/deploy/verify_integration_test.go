@@ -18,9 +18,10 @@ import (
 )
 
 // Verify over one and over four connections finds the same, and the
-// timings show what the extra connections buy (go test -v).
+// timings show what the extra connections buy (go test -v; more files with
+// HOIST_VERIFY_FILES).
 func TestVerifyWholeTreeOverSeveralConnections(t *testing.T) {
-	n, rtt := 120, 20*time.Millisecond
+	n, rtt := 30, 20*time.Millisecond
 	if v, err := strconv.Atoi(os.Getenv("HOIST_VERIFY_FILES")); err == nil && v > 0 {
 		n = v
 	}

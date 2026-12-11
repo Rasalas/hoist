@@ -28,7 +28,7 @@ type Workspace struct {
 	// Unlinked are the symlinks (slash paths) the checkout could not create:
 	// Windows without the symlink privilege.
 	Unlinked []string
-	base string // <cache>/<repo>
+	base     string // <cache>/<repo>
 }
 
 // repoKey names a repository's folder in the cache.

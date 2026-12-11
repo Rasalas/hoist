@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 )
 
@@ -46,9 +47,72 @@ func Command(file string, getenv func(string) string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
-// Split splits s into words like a POSIX shell does, honouring single and
-// double quotes and backslashes; it does not expand variables.
-func Split(s string) ([]string, error) {
+// Split splits an editor command line with the rules of this OS.
+func Split(s string) ([]string, error) { return splitFor(runtime.GOOS, s, isFile) }
+
+func isFile(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular()
+}
+
+func splitFor(goos, s string, exists func(string) bool) ([]string, error) {
+	if goos == "windows" {
+		return splitWindows(s, exists)
+	}
+	return splitPOSIX(s)
+}
+
+// splitWindows keeps backslashes and groups words in double quotes. An
+// unquoted program path with spaces is found the way CreateProcess finds it:
+// the shortest run of leading words that names an existing file.
+func splitWindows(s string, exists func(string) bool) ([]string, error) {
+	var (
+		words  []string
+		quoted []bool
+		cur    strings.Builder
+		word   bool
+		inq    bool
+		hadq   bool
+	)
+	for _, r := range s {
+		switch {
+		case r == '"':
+			inq, word, hadq = !inq, true, true
+		case !inq && (r == ' ' || r == '\t' || r == '\n'):
+			if word {
+				words, quoted = append(words, cur.String()), append(quoted, hadq)
+				cur.Reset()
+				word, hadq = false, false
+			}
+		default:
+			cur.WriteRune(r)
+			word = true
+		}
+	}
+	if inq {
+		return nil, errors.New("unterminated quote")
+	}
+	if word {
+		words, quoted = append(words, cur.String()), append(quoted, hadq)
+	}
+	if len(words) < 2 || quoted[0] || exists(words[0]) || exists(words[0]+".exe") {
+		return words, nil
+	}
+	for n := 2; n <= len(words); n++ {
+		if quoted[n-1] {
+			break
+		}
+		prog := strings.Join(words[:n], " ")
+		if exists(prog) || exists(prog+".exe") {
+			return append([]string{prog}, words[n:]...), nil
+		}
+	}
+	return words, nil
+}
+
+// splitPOSIX splits s into words like a POSIX shell does, honouring single
+// and double quotes and backslashes; it does not expand variables.
+func splitPOSIX(s string) ([]string, error) {
 	var (
 		words []string
 		cur   strings.Builder

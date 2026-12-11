@@ -192,7 +192,7 @@ func TestReleaseCommandsOnSSH(t *testing.T) {
 	}
 
 	// edit --from creates the missing shared .env, then the first push works.
-	editEnv(t, `sed -i.bak 's/APP_KEY=/APP_KEY=it/' "$1"; rm -f "$1.bak"`)
+	editEnv(t, replaceIn("APP_KEY=", "APP_KEY=it"))
 	must(0, "edit", ".env", "--from", ".env.example", "--yes")
 	rt := testRuntime(t)
 	rt.StdinTTY, rt.StdoutTTY = false, false

@@ -154,7 +154,7 @@ func TestLiveEdit(t *testing.T) {
 		other := liveClient(t, s, root)
 
 		// Happy path; the file is tracked, so hoist offers to update the working tree.
-		tmp := editEnv(t, `echo "Header set X-It 1" >> "$1"`, "n")
+		tmp := editEnv(t, appendLine("Header set X-It 1"), "n")
 		out, errOut, code := run(t, dir, "--plain", "edit", "sub dir/.htaccess", "--yes", h)
 		if code != 0 {
 			t.Fatalf("edit: %d\n%s\n%s", code, out, errOut)
@@ -191,7 +191,7 @@ func TestLiveEdit(t *testing.T) {
 			}}, nil
 		}
 		defer func() { rt.Dial = old }()
-		tmp = editEnv(t, `echo mine >> "$1"`)
+		tmp = editEnv(t, appendLine("mine"))
 		out, errOut, code = run(t, dir, "--plain", "edit", "sub dir/.htaccess", "--yes", h)
 		if code != exitDrift || !strings.Contains(out, "+# theirs") {
 			t.Fatalf("drift: %d\n%s\n%s", code, out, errOut)

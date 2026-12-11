@@ -19,17 +19,13 @@ import (
 
 // editEnv pretends to run in a terminal, uses script as the editor and keeps
 // hoist's temp folders in a directory the test can inspect.
-func editEnv(t *testing.T, script string, answers ...string) (tmp string) {
+func editEnv(t *testing.T, edit fakeEdit, answers ...string) (tmp string) {
 	t.Helper()
 	rt := testRuntime(t)
 	rt.StdinTTY, rt.StdoutTTY = true, true
 	tmp = t.TempDir()
 	rt.TempDir = tmp
-	bin := filepath.Join(t.TempDir(), "fake-editor")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	setenv(t, "VISUAL", bin)
+	setenv(t, "VISUAL", edit.visual(t))
 	rt.Line = func(q string) (string, error) {
 		if len(answers) == 0 {
 			t.Errorf("unexpected prompt %q", q)
@@ -76,7 +72,7 @@ func TestEditUploadsWithABackupThatRollbackUndoes(t *testing.T) {
 	srv := editServer()
 	delete(srv, "/www/.hoist/deployed.json")
 	mem := fakeServer(t, srv)
-	tmp := editEnv(t, `echo "Header set X-Test 1" >> "$1"`)
+	tmp := editEnv(t, appendLine("Header set X-Test 1"))
 	out, errOut, code := run(t, dir, "--plain", "edit", ".htaccess", "--yes")
 	if code != 0 {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
@@ -113,7 +109,7 @@ func TestEditWithoutChangesUploadsNothing(t *testing.T) {
 	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, editServer())
-	tmp := editEnv(t, "true")
+	tmp := editEnv(t, leaveAlone)
 	out, errOut, code := run(t, dir, "--plain", "edit", ".htaccess", "--yes")
 	if code != 0 || !strings.Contains(out, "No changes") {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
@@ -130,7 +126,7 @@ func TestEditorFailureUploadsNothingAndCleansUp(t *testing.T) {
 	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, editServer())
-	tmp := editEnv(t, `echo changed > "$1"; exit 1`)
+	tmp := editEnv(t, overwriteAndFail("changed"))
 	_, errOut, code := run(t, dir, "--plain", "edit", ".htaccess", "--yes")
 	if code != exitFailure || !strings.Contains(errOut, "nothing uploaded") {
 		t.Errorf("code %d: %s", code, errOut)
@@ -155,7 +151,7 @@ func TestEditRefusals(t *testing.T) {
 		{[]string{".htaccess", "--max-size", "4"}, "--max-size"},
 		{[]string{".htaccess", "--max-size", "lots"}, "--max-size"},
 	} {
-		tmp := editEnv(t, `echo x >> "$1"`)
+		tmp := editEnv(t, appendLine("x"))
 		_, errOut, code := run(t, dir, append([]string{"--plain", "edit", "--yes"}, c.args...)...)
 		if code != exitUsage || !strings.Contains(errOut, c.want) {
 			t.Errorf("%v: code %d: %s", c.args, code, errOut)
@@ -181,7 +177,7 @@ func TestEditStopsWhenTheServerChangedMeanwhile(t *testing.T) {
 	}}
 	testRuntime(t).Dial = func(context.Context, remote.Options) (remote.Client, error) { return f, nil }
 
-	tmp := editEnv(t, `echo mine >> "$1"`)
+	tmp := editEnv(t, appendLine("mine"))
 	out, errOut, code := run(t, dir, "--plain", "edit", ".htaccess", "--yes")
 	if code != exitDrift {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
@@ -216,7 +212,7 @@ func TestEditAgainThenUploadOnALiveTarget(t *testing.T) {
 	dir := project(t, "")
 	mem := fakeServer(t, editServer())
 	// Prompts: edit again, upload, then "write to working tree?" (index.php is tracked).
-	editEnv(t, `echo more >> "$1"`, "e", "u", "y")
+	editEnv(t, appendLine("more"), "e", "u", "y")
 	out, errOut, code := run(t, dir, "--plain", "edit", "index.php")
 	if code != 0 {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
@@ -241,7 +237,7 @@ func TestEditQuitUploadsNothing(t *testing.T) {
 	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, editServer())
-	tmp := editEnv(t, `echo x >> "$1"`, "q")
+	tmp := editEnv(t, appendLine("x"), "q")
 	_, _, code := run(t, dir, "--plain", "edit", ".htaccess")
 	if code != exitAbort || mustGet(t, mem, "/www/.htaccess") != "Deny from all\n" || len(leftovers(t, tmp)) > 0 {
 		t.Errorf("code %d", code)
@@ -254,7 +250,7 @@ func TestEditEndsLikeCtrlCWhenTheTerminalCloses(t *testing.T) {
 	t.Parallel()
 	dir := project(t, "staging")
 	mem := fakeServer(t, editServer())
-	tmp := editEnv(t, `echo x >> "$1"`)
+	tmp := editEnv(t, appendLine("x"))
 	rt := testRuntime(t)
 	rt.Line = func(string) (string, error) { return "", fmt.Errorf("%w: %v", prompt.ErrInterrupted, syscall.EIO) }
 	_, _, code := run(t, dir, "--plain", "edit", ".htaccess")

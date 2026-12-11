@@ -15,12 +15,40 @@ func TestSplit(t *testing.T) {
 		`emacs -nw --eval '(setq x "y")'`:     {"emacs", "-nw", "--eval", `(setq x "y")`},
 		`my\ editor "a\"b" ''`:                {"my editor", `a"b`, ""},
 	} {
-		got, err := Split(in)
+		got, err := splitFor("linux", in, nothingExists)
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("Split(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	if _, err := Split(`vim "open`); err == nil {
+	if _, err := splitFor("darwin", `vim "open`, nothingExists); err == nil {
+		t.Error("unterminated quote should fail")
+	}
+}
+
+func nothingExists(string) bool { return false }
+
+func TestSplitWindows(t *testing.T) {
+	exists := func(p string) bool {
+		return p == `C:\Program Files\Editor\ed.exe` || p == `C:\Program Files\Code Editor\code.exe`
+	}
+	for in, want := range map[string][]string{
+		`notepad`:            {"notepad"},
+		`code --wait`:        {"code", "--wait"},
+		`C:\Tools\ed.exe -n`: {`C:\Tools\ed.exe`, "-n"},
+		`"C:\Program Files\Editor\ed.exe" --wait`:   {`C:\Program Files\Editor\ed.exe`, "--wait"},
+		`C:\Program Files\Editor\ed.exe --wait`:     {`C:\Program Files\Editor\ed.exe`, "--wait"},
+		`C:\Program Files\Editor\ed --wait`:         {`C:\Program Files\Editor\ed`, "--wait"},
+		`C:\Program Files\Code Editor\code.exe -w`:  {`C:\Program Files\Code Editor\code.exe`, "-w"},
+		`C:\Program Files\Missing\x.exe --wait`:     {`C:\Program`, `Files\Missing\x.exe`, "--wait"},
+		`ed "C:\My Files\" 'x y'`:                   {"ed", `C:\My Files\`, "'x", "y'"},
+		`"C:\Program Files\Editor\ed.exe" "a b" ""`: {`C:\Program Files\Editor\ed.exe`, "a b", ""},
+	} {
+		got, err := splitFor("windows", in, exists)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("Windows: %q = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := splitFor("windows", `"C:\Program Files\ed.exe --wait`, exists); err == nil {
 		t.Error("unterminated quote should fail")
 	}
 }

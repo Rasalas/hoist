@@ -129,7 +129,7 @@ func hasCommand(mem *remotetest.ShellMem, cmd string) bool {
 func TestReleaseEditShared(t *testing.T) {
 	t.Parallel()
 	dir, mem, _, id := liveReleaseProject(t, "shared = [\".env\"]\n", map[string]string{"/www/shared/.env": "K=v\n"})
-	editEnv(t, `echo "DEBUG=0" >> "$1"`)
+	editEnv(t, appendLine("DEBUG=0"))
 	out, errOut, code := run(t, dir, "--plain", "edit", ".env", "--yes")
 	if code != 0 {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
@@ -156,7 +156,7 @@ func TestReleaseEditRefusesReleaseFiles(t *testing.T) {
 	t.Parallel()
 	dir, mem, _, id := liveReleaseProject(t, "shared = [\".env\"]\n", map[string]string{"/www/shared/.env": "K=v\n"})
 	for _, args := range [][]string{{"index.php"}, {"/www/releases/" + id + "/index.php"}, {"/www/current"}, {"index.php", "--from", "index.php"}} {
-		tmp := editEnv(t, `echo x >> "$1"`)
+		tmp := editEnv(t, appendLine("x"))
 		_, errOut, code := run(t, dir, append([]string{"--plain", "edit", "--yes"}, args...)...)
 		if code != exitUsage || !strings.Contains(errOut, "do not change after a push") && !strings.Contains(errOut, "release layout") {
 			t.Errorf("%v: code %d\n%s", args, code, errOut)
@@ -179,7 +179,7 @@ func TestEditFromCreatesTheMissingSharedFile(t *testing.T) {
 	if code != exitUsage || !strings.Contains(out+errOut, "hoist edit .env --from .env.example") {
 		t.Fatalf("push without .env: code %d\n%s", code, errOut)
 	}
-	editEnv(t, `sed -i.bak 's/APP_KEY=/APP_KEY=base64:x/' "$1"; rm -f "$1.bak"`)
+	editEnv(t, replaceIn("APP_KEY=", "APP_KEY=base64:x"))
 	out, errOut, code = run(t, dir, "--plain", "edit", ".env", "--from", ".env.example", "--yes")
 	if code != 0 {
 		t.Fatalf("edit --from: code %d\n%s\n%s", code, out, errOut)
@@ -200,7 +200,7 @@ func TestEditFromOnAFilePhaseTarget(t *testing.T) {
 	dir := project(t, "staging")
 	mem := fakeServer(t, editServer())
 	write(t, dir, "robots.txt.dist", "User-agent: *\n")
-	editEnv(t, `true`)
+	editEnv(t, leaveAlone)
 	out, errOut, code := run(t, dir, "--plain", "edit", "public/robots.txt", "--from", "robots.txt.dist", "--yes")
 	if code != 0 {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
@@ -209,7 +209,7 @@ func TestEditFromOnAFilePhaseTarget(t *testing.T) {
 		t.Errorf("robots.txt = %q", got)
 	}
 	// Someone creates it meanwhile: the next --from stops as drift.
-	editEnv(t, `echo more >> "$1"`)
+	editEnv(t, appendLine("more"))
 	if _, errOut, code := run(t, dir, "--plain", "edit", "public/robots.txt", "--from", "robots.txt.dist", "--yes"); code != 0 {
 		t.Fatalf("second edit --from of an existing file: %d\n%s", code, errOut)
 	}

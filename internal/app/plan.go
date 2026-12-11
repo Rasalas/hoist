@@ -467,7 +467,7 @@ func (pl *planned) baseFunc(blobs *gitdiff.Blobs) (deploy.BaseFunc, string) {
 	rec := pl.marker.OverlayEntries()
 	return func(it deploy.Item) (deploy.Expect, error) {
 		if e, ok := rec[it.Rel]; ok {
-			return deploy.ExpectOverlay(e), nil
+			return pl.overlayExpect(it, e), nil
 		}
 		return base(it)
 	}, note
@@ -498,6 +498,20 @@ func (pl *planned) commitBase(blobs *gitdiff.Blobs) (deploy.BaseFunc, string) {
 		}
 		return deploy.ExpectContent(data), nil
 	}, ""
+}
+
+// overlayExpect is the recorded upload, with its content while the working
+// tree still holds it.
+func (pl *planned) overlayExpect(it deploy.Item, e meta.OverlayFile) deploy.Expect {
+	x := deploy.ExpectOverlay(e)
+	if !x.Known {
+		return x
+	}
+	data, err := os.ReadFile(filepath.Join(pl.mapper.LocalDir, filepath.FromSlash(it.Rel)))
+	if err == nil && deploy.SumBytes(data) == e.SHA256 {
+		x.Content = data
+	}
+	return x
 }
 
 // includeExpect is what the include manifest recorded for an include file;

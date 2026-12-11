@@ -34,7 +34,7 @@ func (FilePhase) Name() string { return FilePhaseName }
 
 func (FilePhase) Prepare(ctx context.Context, c remote.Client, spec Spec, backupDir string, progress func(done, total int)) (*Inspection, error) {
 	items := append(append([]Item{}, spec.Uploads...), spec.Deletes...)
-	in, err := Inspect(ctx, c, spec.RemoteRoot, items, withPulled(spec.Base, spec.Pulled), backupDir, progress)
+	in, err := Inspect(ctx, c, spec.RemoteRoot, items, withPulled(spec), backupDir, progress)
 	if err != nil {
 		return nil, err
 	}
@@ -52,15 +52,22 @@ func (FilePhase) PlanRollback(m *Manifest, dir string) (RollbackPlan, error) {
 	return planRollback(m, dir)
 }
 
-// withPulled adds what hoist pull merged to each expectation.
-func withPulled(base BaseFunc, pulled map[string]string) BaseFunc {
-	if base == nil || len(pulled) == 0 {
-		return base
+// withPulled adds what hoist pull merged to each expectation of spec.Base.
+func withPulled(spec Spec) BaseFunc {
+	if spec.Base == nil || len(spec.Pulled) == 0 {
+		return spec.Base
 	}
 	return func(it Item) (Expect, error) {
-		e, err := base(it)
-		e.Pulled = pulled[it.Rel]
+		e, err := spec.Base(it)
+		e.setPulled(spec, it.Rel)
 		return e, err
+	}
+}
+
+func (e *Expect) setPulled(spec Spec, rel string) {
+	if e.Pulled = spec.Pulled[rel]; e.Pulled != "" && spec.PulledCopy != nil {
+		sum := e.Pulled
+		e.pulledCopy = func() ([]byte, bool) { return spec.PulledCopy(sum) }
 	}
 }
 

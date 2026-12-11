@@ -252,6 +252,9 @@ type jsonRun struct {
 	Steps           []jsonStep    `json:"steps,omitempty"`
 	// MassDelete: the run deletes more than the target's limit (ADR 047).
 	MassDelete *jsonMassDelete `json:"mass_delete,omitempty"`
+	// LineEndings are the planned paths whose server copy differs from what
+	// was expected only in line endings, which is not drift (ADR 054).
+	LineEndings []string `json:"line_endings,omitempty"`
 }
 
 type jsonMassDelete struct {
@@ -287,7 +290,7 @@ func runJSON(r *app.RunReport) jsonRun {
 		Snapshot: r.Snapshot, MarkerSet: r.MarkerWritten, Drift: []jsonDrift{}, Identical: orEmpty(r.Identical), Files: outcomeJSON(r.Files),
 		Leftovers: orEmpty(r.Leftovers), Cleaned: orEmpty(r.Cleaned), Error: r.Error, RestoreErr: r.RestoreErrors, Warnings: orEmpty(r.Warnings),
 		Written: r.Written, PlanID: r.PlanID, Commit: r.Commit, IncludesW: r.IncludesWritten, RiskyLeftOut: r.RiskyLeftOut,
-		RemovedDirs: r.RemovedDirs, Release: r.Release, PreviousRelease: r.PreviousRelease, Tasks: r.Tasks, Pruned: r.Pruned}
+		RemovedDirs: r.RemovedDirs, Release: r.Release, PreviousRelease: r.PreviousRelease, Tasks: r.Tasks, Pruned: r.Pruned, LineEndings: r.LineEndings}
 	for _, s := range r.Steps {
 		out.Steps = append(out.Steps, jsonStep{Step: s.Stage.String(), Release: s.Detail, Items: s.Items, Files: s.Files, Bytes: s.Bytes,
 			Kept: s.Kept, TookMS: s.Took.Milliseconds()})

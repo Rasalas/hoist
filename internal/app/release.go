@@ -607,8 +607,16 @@ func (a *App) pushRelease(ctx context.Context, pl *planned, po PushOptions, save
 	o.spec.Uploads = src.items
 	o.spec.PrevMarker = pl.markerRaw
 	o.spec.Commit = src.commit
-	o.spec.Pulled = pulledSums(pl.pulled)
+	o.spec.Pulled, o.spec.PulledCopy = pulledSums(pl.pulled), a.pulls(pl.sess.Project.Root).Copy
 	o.baseLabel = "live release"
+	blobs, err := pl.repo.OpenBlobs()
+	if err != nil {
+		a.emit(Idle{})
+		return a.fail(rep, Failure(err))
+	}
+	defer blobs.Close()
+	// Only for files edited in current/: was it more than their line endings?
+	o.spec.Base, _ = pl.baseFunc(blobs)
 	tr := a.newTaskRun(hooks, releaseEnv(t, src.commit, src.branch, id), o.backupDir)
 	tr.internal = a.internalTask(pl.sess, c)
 	o.agent = needsAgent(hooks[config.HookBeforeSwitch], hooks[config.HookAfterSwitch])

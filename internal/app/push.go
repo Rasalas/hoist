@@ -157,7 +157,7 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 		defer blobs.Close()
 	}
 	o.spec.Base, o.baseNote = pl.baseFunc(blobs)
-	o.spec.Pulled = pulledSums(pl.pulled)
+	o.spec.Pulled, o.spec.PulledCopy = pulledSums(pl.pulled), a.pulls(pl.sess.Project.Root).Copy
 	o.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) { return pl.pushMarker(in), false }
 	o.spec.DeleteLimit = pl.deleteLimit()
 	if pl.empty() && len(pl.overlayGone) == 0 {

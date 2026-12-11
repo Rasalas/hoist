@@ -27,12 +27,13 @@ type Expect struct {
 	Exists  bool
 	Size    int64
 	Sum     [32]byte
-	Content []byte // optional, for diffs
+	Content []byte // optional: for diffs, and to accept it with other line endings (ADR 054)
 	// Since names what the expectation stands for in drift messages; "" means the base.
 	Since string
 	// Pulled is the sha256 (hex) of server content hoist pull merged; a
 	// server file holding it is expected too (ADR 045).
-	Pulled string
+	Pulled     string
+	pulledCopy func() ([]byte, bool) // the content Pulled names
 }
 
 // ExpectContent expects exactly b.
@@ -65,6 +66,9 @@ type State struct {
 	Drift string
 	// Pulled means the server holds what hoist pull merged into the local file.
 	Pulled bool
+	// LineEndings is the style (CRLF, LF, mixed) of a server copy that differs
+	// from what was expected only in line endings, which is not drift; else "".
+	LineEndings string
 }
 
 // Inspection is the remote state of a plan, taken before anything is changed.
@@ -215,7 +219,7 @@ func inspectOne(ctx context.Context, c remote.Client, it Item, base BaseFunc, di
 	} else {
 		st.Drift = "already exists on the server with different content"
 	}
-	return st, nil
+	return st, st.acceptLineEndings(filepath.Join(dir, filepath.FromSlash(st.Saved)))
 }
 
 // savedNames picks where each item's server copy goes in the backup folder

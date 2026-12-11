@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/rasalas/hoist/internal/deploy"
@@ -57,6 +59,37 @@ func (f *flow) prepare() {
 		v.Off = !f.whole && ((!f.armed && it.CaseOf == "") || it.Overlay)
 		f.deletes = append(f.deletes, v)
 	}
+	f.rep.LineEndings = nil
+	for _, it := range append(append([]deploy.Item{}, f.o.uploads()...), f.o.deletes()...) {
+		if st := f.o.state(it); st.LineEndings != "" {
+			f.rep.LineEndings = append(f.rep.LineEndings, it.Rel)
+		}
+	}
+}
+
+// lineEndingNote says which server copies have other line endings than
+// expected; the run goes ahead (ADR 054).
+func (f *flow) lineEndingNote() []Note {
+	n := len(f.rep.LineEndings)
+	if n == 0 {
+		return nil
+	}
+	styles := map[string]bool{}
+	tail := "; the upload replaces " + plural(n, "it", "them")
+	for _, it := range append(append([]deploy.Item{}, f.o.uploads()...), f.o.deletes()...) {
+		if s := f.o.state(it).LineEndings; s != "" {
+			styles[s] = true
+			if it.Op == deploy.Delete {
+				tail = ""
+			}
+		}
+	}
+	names := strings.Join(f.rep.LineEndings[:min(n, 3)], ", ")
+	if n > 3 {
+		names += fmt.Sprintf(" and %d more", n-3)
+	}
+	return []Note{muted(fmt.Sprintf("%d server %s only in line endings (%s) and %s not count as changed: %s%s", n, plural(n, "copy differs", "copies differ"),
+		strings.Join(slices.Sorted(maps.Keys(styles)), ", "), plural(n, "does", "do"), names, tail))}
 }
 
 // riskyOff reports whether a risky upload starts deselected: on LIVE, without --allow-risky.
@@ -83,6 +116,7 @@ func (f *flow) card() Plan {
 	if f.o.agent {
 		p.Notes = append(p.Notes, agentNotes(f.o.sess.Target)...)
 	}
+	p.Notes = append(p.Notes, f.lineEndingNote()...)
 	p.Summary = p.Summary || len(f.files)+len(f.deletes) > 0
 	if !f.whole && armable(f.deletes) > 0 && p.DeleteNote == "" {
 		p.DeleteNote = "stays on the server unless deletes are armed (d, or --delete)"

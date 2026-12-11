@@ -154,3 +154,149 @@ func TestReleaseVerifyOtherLineEndings(t *testing.T) {
 		t.Errorf("--fast: %+v", doc)
 	}
 }
+
+type pushDoc struct {
+	Result      string
+	ExitCode    int `json:"exit_code"`
+	Drift       []struct{ Path, Reason string }
+	LineEndings []string `json:"line_endings"`
+}
+
+func pushJSONOf(t *testing.T, dir string, wantCode int, args ...string) pushDoc {
+	t.Helper()
+	out, errOut, code := run(t, dir, append(args, "--json")...)
+	var doc pushDoc
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != wantCode {
+		t.Fatalf("hoist %v: code %d, want %d: %v\n%s\n%s", args, code, wantCode, err, out, errOut)
+	}
+	return doc
+}
+
+// An editor uploaded the base with CRLF: nobody edited it, so the push goes
+// ahead, shows the real change only, and rollback brings the CRLF bytes back.
+func TestPushReplacesACopyWithOtherLineEndings(t *testing.T) {
+	t.Parallel()
+	dir, mem := textProject(t)
+	git(t, dir, "rm", "-q", "lib/vat.php")
+	git(t, dir, "commit", "-qm", "no vat")
+	before := mustGet(t, mem, "/www/shop.php")
+	out, errOut, code := run(t, dir, "push", "--yes", "--delete")
+	if code != 0 {
+		t.Fatalf("push: code %d\n%s\n%s", code, out, errOut)
+	}
+	if got := mustGet(t, mem, "/www/shop.php"); got != shopNew {
+		t.Errorf("server %q", got)
+	}
+	if _, ok := mem.Get("/www/lib/vat.php"); ok {
+		t.Error("vat.php was not deleted")
+	}
+	for _, want := range []string{"~ shop.php     +1  -1", "2 server copies differ only in line endings (CRLF) and do not count as changed: shop.php, lib/vat.php"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if out, errOut, code = run(t, dir, "rollback", "--yes"); code != 0 {
+		t.Fatalf("rollback: code %d\n%s\n%s", code, out, errOut)
+	}
+	if got := mustGet(t, mem, "/www/shop.php"); got != before {
+		t.Errorf("rollback left %q, want the CRLF original", got)
+	}
+	if got := mustGet(t, mem, "/www/lib/vat.php"); got != crlf(vat) {
+		t.Errorf("rollback left vat.php %q", got)
+	}
+
+	doc := pushJSONOf(t, dir, 0, "push", "--yes")
+	if doc.Result != "complete" || len(doc.Drift) != 0 || strings.Join(doc.LineEndings, " ") != "shop.php lib/vat.php" {
+		t.Errorf("%+v", doc)
+	}
+}
+
+func TestPushStopsForAnEditBehindOtherLineEndings(t *testing.T) {
+	t.Parallel()
+	dir, mem := textProject(t)
+	mem.Put("/www/shop.php", crlf(strings.Replace(shopBase, "19", "7", 1)))
+	out, _, code := run(t, dir, "push", "--yes", "--show-diff")
+	if code != exitDrift || !strings.Contains(out, "shop.php  changed on the server since the base") {
+		t.Fatalf("code %d\n%s", code, out)
+	}
+	if !strings.Contains(out, "line endings: LF before, CRLF after") || !strings.Contains(out, "-$vat = 19;") || strings.Contains(out, "-<?php") {
+		t.Errorf("the diff should show the edit, not every line:\n%s", out)
+	}
+	if got := mustGet(t, mem, "/www/shop.php"); got != crlf(strings.Replace(shopBase, "19", "7", 1)) {
+		t.Errorf("server %q", got)
+	}
+}
+
+// The server already has the new content, uploaded with CRLF: replacing it
+// loses nothing, whatever the base says; only the bytes change.
+func TestPushOverTheNewContentWithOtherLineEndings(t *testing.T) {
+	t.Parallel()
+	dir, mem := textProject(t)
+	write(t, dir, "lib/new.php", vat)
+	git(t, dir, "add", "lib/new.php")
+	git(t, dir, "commit", "-qm", "new")
+	mem.Put("/www/shop.php", crlf(shopNew))
+	mem.Put("/www/lib/new.php", crlf(vat)) // not in the base
+	out, errOut, code := run(t, dir, "push", "--yes")
+	if code != 0 || !strings.Contains(out, "shop.php (line endings only)") || mustGet(t, mem, "/www/shop.php") != shopNew || mustGet(t, mem, "/www/lib/new.php") != vat {
+		t.Errorf("code %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+// After the push hoist knows the bytes it wrote only by their checksum, so
+// a rollback still stops when they are no longer there.
+func TestRollbackStaysExact(t *testing.T) {
+	t.Parallel()
+	dir, mem := textProject(t)
+	if out, errOut, code := run(t, dir, "push", "--yes"); code != 0 {
+		t.Fatalf("push: code %d\n%s\n%s", code, out, errOut)
+	}
+	mem.Put("/www/shop.php", crlf(shopNew))
+	if out, errOut, code := run(t, dir, "rollback", "--yes"); code != exitDrift {
+		t.Errorf("code %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+func TestPushAcceptsAnUncommittedUploadWithOtherLineEndings(t *testing.T) {
+	t.Parallel()
+	dir, mem := textProject(t)
+	wip := strings.Replace(shopNew, "19", "20", 1)
+	write(t, dir, "shop.php", wip)
+	if out, errOut, code := run(t, dir, "push", "--yes", "-u"); code != 0 {
+		t.Fatalf("push -u: code %d\n%s\n%s", code, out, errOut)
+	}
+	mem.Put("/www/shop.php", crlf(wip))
+	// Without -u the committed version goes back; the working tree still proves what was uploaded.
+	if out, errOut, code := run(t, dir, "push", "--yes"); code != 0 || mustGet(t, mem, "/www/shop.php") != shopNew {
+		t.Errorf("code %d\n%s\n%s", code, out, errOut)
+	}
+}
+
+func TestReleasePushOverOtherLineEndings(t *testing.T) {
+	t.Parallel()
+	dir := sshProject(t, "")
+	git(t, dir, "config", "core.autocrlf", "false")
+	commitChange(t, dir, "shop.php", shopBase)
+	commitChange(t, dir, "lib/vat.php", vat)
+	mem, _ := releaseServer(t, nil)
+	if out, errOut, code := run(t, dir, "push", "--yes"); code != 0 {
+		t.Fatalf("first push %d\n%s\n%s", code, out, errOut)
+	}
+	live := "/www/releases/" + currentRelease(t, mem) + "/"
+	mem.Put(live+"shop.php", crlf(shopBase)) // also changed by the next release
+	mem.Put(live+"lib/vat.php", crlf(vat))   // not changed by it
+	commitChange(t, dir, "shop.php", shopNew)
+	doc := pushJSONOf(t, dir, 0, "push", "--yes")
+	if doc.Result != "complete" || strings.Join(doc.LineEndings, " ") != "lib/vat.php shop.php" {
+		t.Errorf("%+v", doc)
+	}
+	now := "/www/releases/" + currentRelease(t, mem) + "/"
+	if now == live || string(mem.Bytes(now+"shop.php")) != shopNew || string(mem.Bytes(now+"lib/vat.php")) != vat {
+		t.Errorf("release %s: %q %q", now, mem.Bytes(now+"shop.php"), mem.Bytes(now+"lib/vat.php"))
+	}
+	mem.Put(now+"lib/vat.php", "<?php\r\nreturn 7;\r\n")
+	commitChange(t, dir, "shop.php", shopBase)
+	if doc = pushJSONOf(t, dir, exitDrift, "push", "--yes"); len(doc.Drift) != 1 || doc.Drift[0].Path != "lib/vat.php" {
+		t.Errorf("a real edit in current/: %+v", doc)
+	}
+}

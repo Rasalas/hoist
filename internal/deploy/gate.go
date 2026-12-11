@@ -42,6 +42,9 @@ type Spec struct {
 	// Pulled maps paths (relative to the live root) to the sha256 of the
 	// server content hoist pull merged; the drift check accepts it (ADR 045).
 	Pulled map[string]string
+	// PulledCopy returns the kept server content with a sha256 of Pulled, to
+	// accept it with other line endings (ADR 054).
+	PulledCopy func(sum string) ([]byte, bool)
 
 	// Manifest context.
 	Commit, BaseCommit, RollsBack, Snapshot string

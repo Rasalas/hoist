@@ -103,6 +103,9 @@ type RunReport struct {
 	Steps []deploy.Step
 	// MassDelete is set when the run deletes more than the target's limit (ADR 047).
 	MassDelete *MassDeleteReport
+	// LineEndings are the planned paths whose server copy differs from what
+	// was expected only in line endings, which is not drift (ADR 054).
+	LineEndings []string
 }
 
 // MassDeleteReport describes deletes over the target's limit.

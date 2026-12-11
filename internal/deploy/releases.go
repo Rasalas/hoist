@@ -421,6 +421,12 @@ func (Releases) Prepare(ctx context.Context, c remote.Client, spec Spec, backupD
 			if p := spec.Pulled[rel]; p != "" && p == hexSum(sum) {
 				st.Drift, st.Pulled = "", true
 			}
+			if err := knownContent(st, spec, rs.Sums[rel]); err != nil {
+				return nil, err
+			}
+			if err := st.acceptLineEndings(filepath.Join(backupDir, filepath.FromSlash(saved))); err != nil {
+				return nil, err
+			}
 		} else {
 			st.Drift = "deleted on the server since release " + rs.Current + " was uploaded"
 		}
@@ -440,6 +446,22 @@ func (Releases) Prepare(ctx context.Context, c remote.Client, spec Spec, backupD
 		}
 	}
 	return in, nil
+}
+
+// knownContent gives st the content the live release was uploaded with, when
+// git still holds exactly that (sum is its recorded checksum).
+func knownContent(st *State, spec Spec, sum string) error {
+	if spec.Base != nil {
+		e, err := spec.Base(st.Item)
+		if err != nil {
+			return fmt.Errorf("%s: base: %w", st.Item.Rel, err)
+		}
+		if e.Content != nil && hexSum(e.Sum) == sum {
+			st.Base = e
+		}
+	}
+	st.Base.setPulled(spec, st.Item.Rel)
+	return nil
 }
 
 // maxDiffDownloads bounds the server copies a release plan fetches for diffs.

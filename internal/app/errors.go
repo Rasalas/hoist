@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-// Exit codes (CLAUDE.md). cmd turns them into the process exit status.
+// Exit codes (AGENTS.md). cmd turns them into the process exit status.
 const (
 	ExitOK           = 0
 	ExitFailure      = 1   // transfer, connection or auth errors; the server is unchanged or fully restored

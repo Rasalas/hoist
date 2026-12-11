@@ -245,7 +245,7 @@ func systemRuntime() *app.Runtime {
 	return rt
 }
 
-// Exit codes (CLAUDE.md); app defines them.
+// Exit codes (AGENTS.md); app defines them.
 const (
 	exitOK           = app.ExitOK
 	exitFailure      = app.ExitFailure

@@ -304,6 +304,25 @@ func Tracked(file string) bool {
 	return err == nil
 }
 
+// Executable maps each file in the index to whether git records it as
+// executable (mode 100755).
+func (r *Repo) Executable() (map[string]bool, error) {
+	out, err := git(r.Root, "ls-files", "-s", "-z")
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]bool{}
+	for _, rec := range splitZ(out) {
+		meta, path, ok := strings.Cut(rec, "\t")
+		if !ok {
+			continue
+		}
+		mode, _, _ := strings.Cut(meta, " ")
+		m[path] = mode == "100755"
+	}
+	return m, nil
+}
+
 // Untracked lists untracked files that are not ignored by git.
 func (r *Repo) Untracked() ([]string, error) {
 	out, err := git(r.Root, "ls-files", "--others", "--exclude-standard", "-z")

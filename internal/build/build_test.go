@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -51,7 +52,8 @@ func TestCheckoutOverlayAndCaches(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(w.Root, "index.php")); string(b) != "v1" {
 		t.Errorf("index.php = %q", b)
 	}
-	if fi, _ := os.Stat(filepath.Join(w.Root, "bin", "run")); fi == nil || fi.Mode().Perm()&0o100 == 0 {
+	// Windows has no exec bit; release tars take it from git there (execBits in app).
+	if fi, _ := os.Stat(filepath.Join(w.Root, "bin", "run")); runtime.GOOS != "windows" && (fi == nil || fi.Mode().Perm()&0o100 == 0) {
 		t.Errorf("bin/run lost its mode: %v", fi)
 	}
 

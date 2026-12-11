@@ -52,6 +52,9 @@ type ReleasePlan struct {
 	Build func(ctx context.Context) ([]Item, []task.Result, error)
 	// Tasks runs the tasks of a hook in dir on the server; nil runs none.
 	Tasks func(ctx context.Context, hook, dir string) []task.Result
+	// Executable decides a file's exec bit where the local file system has
+	// none (Windows); nil reads it from the file's mode.
+	Executable func(rel, local string) bool
 }
 
 // ReleaseState is what Prepare found on the server.
@@ -908,7 +911,7 @@ func (r *releaseRun) upload(dir string, files []treeFile) error {
 	pr, pw := io.Pipe()
 	var sent atomic.Int64
 	go func() {
-		pw.CloseWithError(writeTar(pw, files, func(n int64) {
+		pw.CloseWithError(writeTar(pw, files, r.rp.Executable, func(n int64) {
 			r.on(Event{Stage: StageRelease, Index: -1, Status: Running, Bytes: sent.Add(n), Detail: r.rp.ID})
 		}))
 	}()
@@ -925,7 +928,7 @@ func (r *releaseRun) upload(dir string, files []treeFile) error {
 	return nil
 }
 
-func writeTar(w io.Writer, files []treeFile, progress func(int64)) error {
+func writeTar(w io.Writer, files []treeFile, executable func(rel, local string) bool, progress func(int64)) error {
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	for _, f := range files {
@@ -933,8 +936,12 @@ func writeTar(w io.Writer, files []treeFile, progress func(int64)) error {
 		if err != nil {
 			return err
 		}
+		exec := fi.Mode().Perm()&0o111 != 0
+		if executable != nil {
+			exec = executable(f.item.Rel, f.item.Local)
+		}
 		mode := int64(0o644)
-		if fi.Mode().Perm()&0o111 != 0 {
+		if exec {
 			mode = 0o755
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: f.item.Rel, Mode: mode, Size: fi.Size(), ModTime: fi.ModTime(), Typeflag: tar.TypeReg}); err != nil {

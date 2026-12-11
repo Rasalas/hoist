@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -212,6 +215,27 @@ func dirtyDeployable(pl *planned) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// execBits gives release files the exec bit git records, since Windows
+// keeps none; files git does not track (build output) get it from a #! line,
+// as Git Bash decides.
+func execBits(pl *planned) func(rel, local string) bool {
+	modes, _ := pl.repo.Executable()
+	prefix := filepath.ToSlash(mustRel(pl.repo.Root, pl.mapper.LocalDir))
+	return func(rel, local string) bool {
+		if x, ok := modes[path.Join(prefix, rel)]; ok {
+			return x
+		}
+		f, err := os.Open(local)
+		if err != nil {
+			return false
+		}
+		defer f.Close()
+		head := make([]byte, 2)
+		n, _ := io.ReadFull(f, head)
+		return string(head[:n]) == "#!"
+	}
 }
 
 func mustRel(base, p string) string {
@@ -570,6 +594,9 @@ func (a *App) pushRelease(ctx context.Context, pl *planned, po PushOptions, save
 			CreatedAt: now, User: a.localUser(), HoistVersion: a.RT.Version, Target: t.Name}}
 	if !src.partial && len(hooks[config.HookBuild]) > 0 {
 		rp.Build = a.buildFunc(pl, src, tr, po.NoCache)
+	}
+	if runtime.GOOS == "windows" {
+		rp.Executable = execBits(pl)
 	}
 	o.spec.Release = rp
 	o.spec.DeleteLimit = releaseDeleteLimit(pl)

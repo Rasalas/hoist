@@ -1,4 +1,4 @@
-package task
+package proctree
 
 import (
 	"errors"
@@ -8,7 +8,7 @@ import (
 	"runtime"
 )
 
-// Shell finds the sh local tasks run with: sh on PATH, or on Windows the sh
+// Shell finds the sh local commands run with: sh on PATH, or on Windows the sh
 // of Git for Windows next to git.exe.
 func Shell() (string, error) { return findShell(runtime.GOOS, exec.LookPath, isFile) }
 

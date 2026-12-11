@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +49,7 @@ func noPassword(t *testing.T) SecretFunc {
 
 func TestSSHExecStreamsOutputAndExitCodes(t *testing.T) {
 	s := newTestSSH(t, nil)
+	s.needShell(t)
 	c := dialT(t, sshOptions(t, s, nil))
 	sh, ok := AsShell(c)
 	if !ok || c.Security() != "SSH" {
@@ -78,6 +80,9 @@ func TestSSHExecStreamsOutputAndExitCodes(t *testing.T) {
 }
 
 func TestSSHSymlinkReadLinkAndPosixRename(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the in-test SFTP server keeps links as Windows paths and needs the symlink privilege; hoist's servers are POSIX")
+	}
 	s := newTestSSH(t, nil)
 	c := dialT(t, sshOptions(t, s, nil))
 	sh, _ := AsShell(c)

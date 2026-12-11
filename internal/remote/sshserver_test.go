@@ -5,22 +5,28 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+
+	"github.com/rasalas/hoist/internal/proctree"
 )
 
 // testSSH is an in-process SSH server: password and public key logins,
 // exec through the local sh in Dir, SFTP on Dir, and direct-tcpip for ProxyJump.
+// Without a sh (Windows without Git for Windows) it answers echo and true itself.
 type testSSH struct {
 	Addr    string
 	Port    int
@@ -34,15 +40,19 @@ type testSSH struct {
 	// MaxAuthTries disconnects after that many failed attempts (0: x/crypto's default of 6).
 	MaxAuthTries int
 
+	sh       string // "" without a sh on this machine
 	mu       sync.Mutex
 	offered  []string // fingerprints of every public key a client offered
 	forwards []string // direct-tcpip destinations
 	logins   int
+	conns    []net.Conn
+	wg       sync.WaitGroup
 }
 
 func newTestSSH(t *testing.T, configure func(*testSSH)) *testSSH {
 	t.Helper()
 	s := &testSSH{Dir: t.TempDir(), HostKey: newSigner(t), Password: "pw"}
+	s.sh, _ = proctree.Shell()
 	if configure != nil {
 		configure(s)
 	}
@@ -71,19 +81,40 @@ func newTestSSH(t *testing.T, configure func(*testSSH)) *testSSH {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { l.Close() })
+	// Runs before Dir is removed: Windows keeps a folder that a command or an
+	// open file still uses.
+	t.Cleanup(func() {
+		l.Close()
+		s.mu.Lock()
+		for _, c := range s.conns {
+			c.Close()
+		}
+		s.mu.Unlock()
+		s.wg.Wait()
+	})
 	s.Addr = l.Addr().String()
 	s.Port = l.Addr().(*net.TCPAddr).Port
-	go func() {
+	s.wg.Go(func() {
 		for {
 			c, err := l.Accept()
 			if err != nil {
 				return
 			}
-			go s.serve(c, cfg)
+			s.mu.Lock()
+			s.conns = append(s.conns, c)
+			s.mu.Unlock()
+			s.wg.Go(func() { s.serve(c, cfg) })
 		}
-	}()
+	})
 	return s
+}
+
+// needShell skips a test that runs real shell commands on a machine without sh.
+func (s *testSSH) needShell(t *testing.T) {
+	t.Helper()
+	if s.sh == "" {
+		t.Skip("the test server runs commands with sh, and there is none here (on Windows: Git for Windows)")
+	}
 }
 
 var errDenied = &net.AddrError{Err: "denied"}
@@ -124,7 +155,7 @@ func (s *testSSH) serve(c net.Conn, cfg *ssh.ServerConfig) {
 			if err != nil {
 				continue
 			}
-			go s.session(ch, creqs)
+			s.wg.Go(func() { s.session(ch, creqs) })
 		case "direct-tcpip":
 			var d struct {
 				Host     string
@@ -167,18 +198,7 @@ func (s *testSSH) session(ch ssh.Channel, reqs <-chan *ssh.Request) {
 			var p struct{ Cmd string }
 			_ = ssh.Unmarshal(r.Payload, &p)
 			_ = r.Reply(true, nil)
-			code := 0
-			if !s.NoShell {
-				cmd := exec.Command("sh", "-c", p.Cmd)
-				cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = s.Dir, ch, ch, ch.Stderr()
-				cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
-				if err := cmd.Run(); err != nil {
-					code = 255
-					if ee, ok := err.(*exec.ExitError); ok {
-						code = ee.ExitCode()
-					}
-				}
-			}
+			code := s.exec(p.Cmd, ch, reqs)
 			var status [4]byte
 			binary.BigEndian.PutUint32(status[:], uint32(code))
 			_, _ = ch.SendRequest("exit-status", false, status[:])
@@ -239,6 +259,72 @@ func writeKey(t *testing.T, path string) ssh.Signer {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// exec runs line in Dir; the command and its children end when the client
+// signals or closes the session.
+func (s *testSSH) exec(line string, ch ssh.Channel, reqs <-chan *ssh.Request) int {
+	switch {
+	case s.NoShell:
+		go ssh.DiscardRequests(reqs)
+		return 0
+	case s.sh == "":
+		go ssh.DiscardRequests(reqs)
+		if line == "true" {
+			return 0
+		}
+		if rest, ok := strings.CutPrefix(line, "echo "); ok {
+			_, _ = io.WriteString(ch, rest+"\n")
+			return 0
+		}
+		_, _ = io.WriteString(ch.Stderr(), "no sh for "+line+"\n")
+		return 127
+	}
+	cmd := exec.Command(s.sh, "-c", line)
+	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = s.Dir, ch, ch, ch.Stderr()
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	for _, k := range []string{"SYSTEMROOT", "TEMP", "TMP"} { // Windows: what Git's sh needs
+		if v, ok := os.LookupEnv(k); ok {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+	}
+	cmd.WaitDelay = time.Second // stdin is the channel, which may never end
+	tree, err := proctree.Start(cmd, true)
+	if err != nil {
+		go ssh.DiscardRequests(reqs)
+		return 255
+	}
+	defer tree.Close()
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case r, ok := <-reqs:
+				if !ok || r.Type == "signal" {
+					tree.Kill()
+				}
+				if !ok {
+					return
+				}
+				if r.WantReply {
+					_ = r.Reply(false, nil)
+				}
+			case <-done:
+				ssh.DiscardRequests(reqs)
+				return
+			}
+		}
+	}()
+	err = cmd.Wait()
+	close(done)
+	var ee *exec.ExitError
+	switch {
+	case errors.As(err, &ee):
+		return ee.ExitCode()
+	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
+		return 255
+	}
+	return 0
 }
 
 // startAgent serves keys on a fresh unix socket and returns its path.

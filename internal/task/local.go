@@ -15,7 +15,7 @@ import (
 
 // LocalCommand is a command run on this machine.
 type LocalCommand struct {
-	Command string // run with sh -c (see Shell)
+	Command string // run with sh -c (see proctree.Shell)
 	Dir     string
 	Env     []string // the whole environment, KEY=value
 	Out     io.Writer
@@ -28,7 +28,7 @@ type RunLocalFunc func(ctx context.Context, c LocalCommand) (int, error)
 // started are ended: SIGTERM to its process group, SIGKILL 5 seconds later;
 // on Windows its job object is closed.
 func RunLocal(ctx context.Context, c LocalCommand) (int, error) {
-	sh, err := Shell()
+	sh, err := proctree.Shell()
 	if err != nil {
 		return -1, err
 	}

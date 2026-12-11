@@ -95,7 +95,7 @@ func Find(name string) (Scenario, bool) {
 // Setup creates a session for sc in a new folder below parent ("" is the
 // system temp folder). Nothing is written outside that folder.
 func Setup(ctx context.Context, rt *app.Runtime, parent string, sc Scenario, fast bool) (s *Session, err error) {
-	dir, err := os.MkdirTemp(parent, "hoist-demo-")
+	dir, err := os.MkdirTemp(parent, dirPrefix)
 	if err != nil {
 		return nil, err
 	}

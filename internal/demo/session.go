@@ -28,6 +28,7 @@ const (
 	TargetName = "demo"
 
 	sessionFile = "hoist-demo.json"
+	dirPrefix   = "hoist-demo-" // of session folders in the temp folder
 	projectDir  = "acme-shop"
 )
 
@@ -38,6 +39,8 @@ type state struct {
 	Fast     bool   `json:"fast,omitempty"`
 	// Fail is a substring of a task command that fails the first time it runs.
 	Fail string `json:"fail,omitempty"`
+	// Removing marks a folder whose demo ended; what is left goes at the next start.
+	Removing bool `json:"removing,omitempty"`
 }
 
 // Session is one demo: the folder that holds the project and the server.

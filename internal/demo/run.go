@@ -2,6 +2,7 @@ package demo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -45,6 +46,7 @@ func Run(ctx context.Context, a *app.App, o Options) error {
 	}
 	out.Emit(app.Header{Command: "demo", Context: []string{sc.Name}})
 	out.Emit(app.Busy{Text: "Setting up the sample project and the simulated server", Ellipsis: true})
+	removeStale(a.RT.TempDir)
 	s, err := Setup(ctx, a.RT, a.RT.TempDir, sc, o.Fast)
 	out.Emit(app.Idle{})
 	if err != nil {
@@ -52,8 +54,8 @@ func Run(ctx context.Context, a *app.App, o Options) error {
 	}
 	if !o.Keep {
 		defer func() {
-			if err := removeAll(s.Dir); err != nil {
-				out.Emit(app.Warn{Text: "could not remove the demo folder " + s.Dir + ": " + err.Error(), Now: true})
+			if err := s.remove(); err != nil {
+				out.Emit(app.Warn{Text: "could not remove the demo folder " + s.Dir + " (" + err.Error() + "); the next hoist demo removes what is left", Now: true})
 			}
 		}()
 	}
@@ -196,15 +198,58 @@ func (s *Session) shell(hup context.Context, rt *app.Runtime, norc bool) (*exec.
 	return c, nil
 }
 
-// removeAll retries for a second: on Windows, processes the shell's job just
-// ended may still hold files in the folder.
-func removeAll(dir string) error {
-	err := os.RemoveAll(dir)
+// remove deletes the session folder. The session file is marked first and
+// goes last, so the next start finds a folder Windows kept (a process still
+// works in it) and removes it then.
+func (s *Session) remove() error {
+	s.state.Removing = true
+	_ = s.save()
+	err := removeExcept(s.Dir, sessionFile)
+	// On Windows, processes the shell's job just ended may still hold files.
 	for i := 0; err != nil && runtime.GOOS == "windows" && i < 10; i++ {
 		time.Sleep(100 * time.Millisecond)
-		err = os.RemoveAll(dir)
+		err = removeExcept(s.Dir, sessionFile)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(s.Dir)
+}
+
+// removeExcept removes everything in dir but keep.
+func removeExcept(dir, keep string) error {
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range es {
+		if e.Name() != keep {
+			errs = append(errs, os.RemoveAll(filepath.Join(dir, e.Name())))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// removeStale removes what earlier demos in parent left while removing their
+// folder: only hoist-demo-* folders whose session file says so.
+func removeStale(parent string) {
+	if parent == "" {
+		parent = os.TempDir()
+	}
+	dirs, _ := filepath.Glob(filepath.Join(parent, dirPrefix+"*"))
+	for _, d := range dirs {
+		if fi, err := os.Lstat(d); err != nil || !fi.IsDir() {
+			continue
+		}
+		s, err := Open(d)
+		if err != nil || !s.state.Removing {
+			continue
+		}
+		if removeExcept(d, sessionFile) == nil {
+			_ = os.RemoveAll(d)
+		}
+	}
 }
 
 // installSelf puts the running hoist into bin, so the shell runs this

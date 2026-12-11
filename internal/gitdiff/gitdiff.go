@@ -451,26 +451,12 @@ func UnifiedDiff(aLabel string, a []byte, bLabel string, b []byte) (string, erro
 		}
 		a, b = eol.ToLF(a), eol.ToLF(b)
 	}
-	dir, err := private.MkdirTemp("", "hoist-diff-")
+	out, err := diffFiles(a, b, 3)
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(dir)
-	for name, data := range map[string][]byte{"a": a, "b": b} {
-		if err := private.WriteFile(filepath.Join(dir, name), data); err != nil {
-			return "", err
-		}
-	}
-	cmd := exec.Command("git", "-C", dir, "diff", "--no-index", "--no-color", "--no-ext-diff", "-U3", "a", "b")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	err = cmd.Run()
-	var ee *exec.ExitError
-	if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) {
-		return "", fmt.Errorf("git diff: %w", err)
-	}
 	var lines []string
-	for _, l := range strings.Split(out.String(), "\n") {
+	for _, l := range strings.Split(out, "\n") {
 		switch {
 		case strings.HasPrefix(l, "diff --git "), strings.HasPrefix(l, "index "):
 			continue
@@ -487,6 +473,29 @@ func UnifiedDiff(aLabel string, a []byte, bLabel string, b []byte) (string, erro
 		lines = append([]string{note}, lines...)
 	}
 	return strings.TrimRight(strings.Join(lines, "\n"), "\n"), nil
+}
+
+// diffFiles is git diff --no-index of two contents.
+func diffFiles(a, b []byte, context int) (string, error) {
+	dir, err := private.MkdirTemp("", "hoist-diff-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(dir)
+	for name, data := range map[string][]byte{"a": a, "b": b} {
+		if err := private.WriteFile(filepath.Join(dir, name), data); err != nil {
+			return "", err
+		}
+	}
+	cmd := exec.Command("git", "-C", dir, "diff", "--no-index", "--no-color", "--no-ext-diff", fmt.Sprintf("-U%d", context), "a", "b")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	err = cmd.Run()
+	var ee *exec.ExitError
+	if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) {
+		return "", fmt.Errorf("git diff: %w", err)
+	}
+	return out.String(), nil
 }
 
 // Archive writes rev as a tar stream (git archive) to w.

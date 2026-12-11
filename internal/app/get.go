@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/eol"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
@@ -62,6 +62,8 @@ type GetFile struct {
 	Unsaved  bool
 	Backup   string // the previous local file, relative to the project
 	Recorded bool   // added to the pulled record (ADR 045)
+	// LineEndings: the local file had the server's content with other line endings.
+	LineEndings bool
 }
 
 // GetSkip is a server path get left alone.
@@ -352,6 +354,9 @@ func (g *getter) compare() error {
 			} else {
 				f.Status = GetOverwritten
 				f.Unsaved = !g.committed(blobs, it.local, local)
+				if server, err := eol.OfFile(it.staged); err == nil {
+					f.LineEndings = eol.Of(local).Same(server)
+				}
 			}
 		}
 		it.file = len(g.rep.Files)
@@ -360,8 +365,8 @@ func (g *getter) compare() error {
 	return nil
 }
 
-// committed reports whether HEAD holds exactly the local content, so
-// overwriting it loses nothing git cannot bring back.
+// committed reports whether HEAD holds the local content, line endings
+// aside, so overwriting it loses nothing git cannot bring back.
 func (g *getter) committed(blobs *gitdiff.Blobs, abs string, local []byte) bool {
 	if blobs == nil {
 		return false
@@ -371,7 +376,7 @@ func (g *getter) committed(blobs *gitdiff.Blobs, abs string, local []byte) bool 
 		return false
 	}
 	head, ok, err := blobs.Get("HEAD", filepath.ToSlash(rel))
-	return err == nil && ok && bytes.Equal(head, local)
+	return err == nil && ok && eol.Same(head, local)
 }
 
 // writes are the items that change the working tree.
@@ -391,7 +396,7 @@ func (g *getter) plan(writes []*getItem) Plan {
 	p := Plan{Title: "Download from " + t.Name, Summary: true, Meta: []string{"into the working tree; the server stays as it is"}}
 	for _, it := range writes {
 		f := g.rep.Files[it.file]
-		row := File{Path: f.Path, Change: Added, Size: f.Size}
+		row := File{Path: f.Path, Change: Added, Size: f.Size, LineEndings: f.LineEndings}
 		if f.Status == GetOverwritten {
 			row.Change = Modified
 			if f.Unsaved {
@@ -407,11 +412,17 @@ func (g *getter) plan(writes []*getItem) Plan {
 // notes describe what get leaves alone.
 func (g *getter) notes() []Note {
 	var notes []Note
-	same := 0
+	same, endings := 0, 0
 	for _, f := range g.rep.Files {
 		if f.Status == GetSame {
 			same++
 		}
+		if f.LineEndings {
+			endings++
+		}
+	}
+	if endings > 0 {
+		notes = append(notes, muted(fmt.Sprintf("%d %s only in line endings; hoist get takes the server's", endings, plural(endings, "file differs", "files differ"))))
 	}
 	if same > 0 {
 		notes = append(notes, muted(fmt.Sprintf("%d %s already the same locally", same, plural(same, "file is", "files are"))))
@@ -589,21 +600,21 @@ func (g *getter) record() error {
 		if !ok || pl.mapper.Included(it.local) || (t.IsReleases() && inShared(t.Shared, pi.Rel)) {
 			continue
 		}
+		data, err := os.ReadFile(it.local)
+		if err != nil || deploy.SumBytes(data) != f.SHA256 {
+			continue
+		}
 		expect := ""
 		if r, ok := rec[it.rel]; ok {
 			expect = r.SHA256
 		} else if e, ok := overlay[it.rel]; ok {
 			expect = e.SHA256
 		} else if rel, err := filepath.Rel(pl.repo.Root, it.local); err == nil && !strings.HasPrefix(rel, "..") {
-			if data, ok, err := blobs.Get(base, filepath.ToSlash(rel)); err == nil && ok {
-				expect = deploy.SumBytes(data)
+			if b, ok, err := blobs.Get(base, filepath.ToSlash(rel)); err == nil && ok && eol.Same(b, data) {
+				continue // the push expects it as it is
 			}
 		}
 		if expect == f.SHA256 {
-			continue
-		}
-		data, err := os.ReadFile(it.local)
-		if err != nil || deploy.SumBytes(data) != f.SHA256 {
 			continue
 		}
 		if err := store.SaveCopy(data); err != nil {

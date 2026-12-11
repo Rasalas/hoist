@@ -300,3 +300,151 @@ func TestReleasePushOverOtherLineEndings(t *testing.T) {
 		t.Errorf("a real edit in current/: %+v", doc)
 	}
 }
+
+type pullDoc struct {
+	Result      string
+	Files       []pullDocFile
+	LineEndings []string `json:"line_endings"`
+}
+
+type pullDocFile struct {
+	Path, Status string
+	Conflicts    int
+	LineEndings  bool `json:"line_endings"`
+}
+
+func pullJSONOf(t *testing.T, dir string, wantCode int, args ...string) pullDoc {
+	t.Helper()
+	out, errOut, code := run(t, dir, append(append([]string{"pull"}, args...), "--json")...)
+	var doc pullDoc
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != wantCode {
+		t.Fatalf("code %d, want %d: %v\n%s\n%s", code, wantCode, err, out, errOut)
+	}
+	return doc
+}
+
+// deployedText is textProject after a push: server and marker at HEAD.
+func deployedText(t *testing.T) (string, *remotetest.Mem) {
+	t.Helper()
+	dir, mem := textProject(t)
+	if out, errOut, code := run(t, dir, "push", "--yes"); code != 0 {
+		t.Fatalf("push: code %d\n%s\n%s", code, out, errOut)
+	}
+	return dir, mem
+}
+
+func TestPullLeavesOtherLineEndingsAlone(t *testing.T) {
+	t.Parallel()
+	dir, mem := deployedText(t)
+	mem.Put("/www/shop.php", crlf(shopNew))
+	doc := pullJSONOf(t, dir, 0)
+	if doc.Result != "nothing" || len(doc.Files) != 0 || fmt.Sprint(doc.LineEndings) != "[lib/vat.php shop.php]" {
+		t.Errorf("%+v", doc)
+	}
+	out, _, code := run(t, dir, "pull")
+	if code != 0 || !strings.Contains(out, "Nothing to pull") || !strings.Contains(out, "2 server copies differ only in line endings; nothing to merge") {
+		t.Errorf("code %d\n%s", code, out)
+	}
+	// Named, also with --theirs, it stays as it is.
+	for _, args := range [][]string{{"shop.php"}, {"shop.php", "--theirs"}} {
+		doc = pullJSONOf(t, dir, 0, args...)
+		if len(doc.Files) != 1 || doc.Files[0] != (pullDocFile{Path: "shop.php", Status: "same", LineEndings: true}) {
+			t.Errorf("%v: %+v", args, doc)
+		}
+	}
+	write(t, dir, "shop.php", shopNew+"// local\n")
+	if doc = pullJSONOf(t, dir, 0, "shop.php"); doc.Files[0] != (pullDocFile{Path: "shop.php", Status: "unchanged", LineEndings: true}) {
+		t.Errorf("%+v", doc)
+	}
+	if got := readLocal(t, dir, "shop.php"); got != shopNew+"// local\n" || len(pullBackups(t, dir)) != 0 {
+		t.Errorf("local file %q, backups %v", got, pullBackups(t, dir))
+	}
+}
+
+func TestPullMergesAcrossLineEndings(t *testing.T) {
+	t.Parallel()
+	server := strings.Replace(shopNew, "$vat = 19", "$vat = 7", 1)
+	local := strings.Replace(shopNew, "array_sum", "cart_sum", 1)
+	merged := strings.Replace(server, "array_sum", "cart_sum", 1)
+	for name, style := range map[string]func(string) string{"LF": func(s string) string { return s }, "CRLF": crlf} {
+		t.Run("local "+name, func(t *testing.T) {
+			t.Parallel()
+			dir, mem := deployedText(t)
+			mem.Put("/www/shop.php", crlf(server))
+			write(t, dir, "shop.php", style(local))
+			doc := pullJSONOf(t, dir, 0)
+			if len(doc.Files) != 1 || doc.Files[0] != (pullDocFile{Path: "shop.php", Status: "merged"}) {
+				t.Fatalf("%+v", doc)
+			}
+			if got := readLocal(t, dir, "shop.php"); got != style(merged) {
+				t.Fatalf("merged %q", got)
+			}
+			// An editor re-saves the server copy with other endings: still the pulled content.
+			mem.Put("/www/shop.php", server)
+			out, errOut, code := run(t, dir, "push", "shop.php", "--yes")
+			if code != 0 || mustGet(t, mem, "/www/shop.php") != style(merged) {
+				t.Errorf("push after pull: code %d\n%s\n%s", code, out, errOut)
+			}
+		})
+	}
+}
+
+func TestPullConflictsOnlyWhereBothSidesEdited(t *testing.T) {
+	t.Parallel()
+	dir, mem := deployedText(t)
+	mem.Put("/www/shop.php", crlf(strings.Replace(shopNew, "$vat = 19", "$vat = 7", 1)))
+	write(t, dir, "shop.php", strings.Replace(shopNew, "$vat = 19", "$vat = 16", 1))
+	if doc := pullJSONOf(t, dir, exitDrift); doc.Files[0].Conflicts != 1 {
+		t.Errorf("%+v", doc)
+	}
+	got := readLocal(t, dir, "shop.php")
+	if strings.Contains(got, "\r") || !strings.Contains(got, "$vat = 16;\n") || !strings.Contains(got, "$vat = 7;\n") || strings.Count(got, "array_sum") != 1 {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestPullTheirsKeepsTheLocalLineEndings(t *testing.T) {
+	t.Parallel()
+	dir, mem := deployedText(t)
+	server := strings.Replace(shopNew, "$vat = 19", "$vat = 7", 1)
+	mem.Put("/www/shop.php", crlf(server))
+	if doc := pullJSONOf(t, dir, 0, "shop.php", "--theirs"); doc.Files[0].Status != "theirs" {
+		t.Errorf("%+v", doc)
+	}
+	if got := readLocal(t, dir, "shop.php"); got != server {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestGetTakesTheServersLineEndings(t *testing.T) {
+	t.Parallel()
+	dir, mem := deployedText(t)
+	mem.Put("/www/shop.php", crlf(shopNew))
+	out, errOut, code := run(t, dir, "get", "shop.php", "--yes", "--json")
+	var doc struct {
+		Files []struct {
+			Path, Status      string
+			Unsaved, Recorded bool
+			LineEndings       bool `json:"line_endings"`
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 0 || len(doc.Files) != 1 {
+		t.Fatalf("code %d %v\n%s\n%s", code, err, out, errOut)
+	}
+	// The push accepts the server copy as it is, so nothing needs recording.
+	if f := doc.Files[0]; f.Status != "overwritten" || !f.LineEndings || f.Unsaved || f.Recorded {
+		t.Errorf("%+v", f)
+	}
+	if got := readLocal(t, dir, "shop.php"); got != crlf(shopNew) {
+		t.Errorf("%q", got)
+	}
+	write(t, dir, "shop.php", shopNew)
+	if out, _, _ := run(t, dir, "get", "shop.php", "--yes"); !strings.Contains(out, "1 file differs only in line endings; hoist get takes the server's") {
+		t.Errorf("%s", out)
+	}
+	// Uncommitted work is not "only other line endings".
+	write(t, dir, "shop.php", shopNew+"// local\n")
+	if _, errOut, code := run(t, dir, "get", "shop.php", "--yes"); code == 0 {
+		t.Errorf("overwrote uncommitted work: %s", errOut)
+	}
+}

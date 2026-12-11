@@ -16,6 +16,7 @@ import (
 
 	"github.com/rasalas/hoist/internal/config"
 	"github.com/rasalas/hoist/internal/deploy"
+	"github.com/rasalas/hoist/internal/eol"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/private"
@@ -37,8 +38,11 @@ type PullReport struct {
 	Result   string // pulled, conflict, nothing, error
 	ExitCode int
 	Files    []PullFile
-	Backup   string // folder with the previous local files, relative to the project
-	Error    string
+	// LineEndings are files pull without paths left alone: their server copy
+	// differs from the base only in line endings (ADR 054).
+	LineEndings []string
+	Backup      string // folder with the previous local files, relative to the project
+	Error       string
 }
 
 // What pull did to a path (PullFile.Status).
@@ -63,6 +67,8 @@ type PullFile struct {
 	Reason    string // why a file was not merged
 	Server    string // sha256 of the server copy, "" when missing
 	Backup    string // the previous local file, relative to the project
+	// LineEndings: the server copy of a same or unchanged file has other line endings.
+	LineEndings bool
 }
 
 // Unresolved reports whether the file still needs a person.
@@ -125,7 +131,7 @@ func (a *App) Pull(ctx context.Context, o PullOptions) error {
 	var items []deploy.Item
 	if len(o.Paths) == 0 {
 		var missing []string
-		if items, missing, err = a.drifted(ctx, c, pl, pu); err != nil {
+		if items, missing, err = a.drifted(ctx, c, pl, pu, rep); err != nil {
 			return fail(err)
 		}
 		for _, rel := range missing {
@@ -183,8 +189,9 @@ func readServer(ctx context.Context, c remote.Client, p string) ([]byte, error) 
 }
 
 // drifted lists the tracked files whose server copy differs from the base
-// commit, compared the way verify compares; missing are files the server no longer has.
-func (a *App) drifted(ctx context.Context, c remote.Client, pl *planned, pu *puller) (items []deploy.Item, missing []string, err error) {
+// commit, compared the way verify compares; missing are files the server no
+// longer has. Files with other line endings go to rep.
+func (a *App) drifted(ctx context.Context, c remote.Client, pl *planned, pu *puller, rep *PullReport) (items []deploy.Item, missing []string, err error) {
 	t := pl.sess.Target
 	if pu.base == "" {
 		what := "no deploy marker on " + t.Name
@@ -229,6 +236,8 @@ func (a *App) drifted(ctx context.Context, c remote.Client, pl *planned, pu *pul
 		switch ch.Status {
 		case deploy.VerifyMissing:
 			missing = append(missing, ch.Rel)
+		case deploy.VerifyLineEndings:
+			rep.LineEndings = append(rep.LineEndings, ch.Rel)
 		case deploy.VerifyDiffers:
 			if ok, err := recordedOverlay(ctx, c, rec, &ch); err != nil {
 				return nil, nil, Failure(err)
@@ -328,16 +337,16 @@ func (pu *puller) one(it deploy.Item, theirs []byte) (PullFile, pulled, error) {
 		f.Status = PullDone
 		return f, pulled{}, nil
 	}
-	if oursOK && bytes.Equal(ours, theirs) {
-		f.Status = PullSame
+	if oursOK && eol.Same(ours, theirs) {
+		f.Status, f.LineEndings = PullSame, eol.Only(ours, theirs)
 		return f, pulled{}, nil
 	}
 	base, baseOK, label, err := pu.baseOf(it, ours, oursOK)
 	if err != nil {
 		return f, pulled{}, err
 	}
-	if baseOK && bytes.Equal(base, theirs) {
-		f.Status = PullUnchanged
+	if baseOK && eol.Same(base, theirs) {
+		f.Status, f.LineEndings = PullUnchanged, eol.Only(base, theirs)
 		return f, pulled{}, nil
 	}
 	next := theirs
@@ -345,7 +354,15 @@ func (pu *puller) one(it deploy.Item, theirs []byte) (PullFile, pulled, error) {
 	case pu.ours:
 		f.Status, next = PullOurs, nil
 	case pu.theirs:
+		// The server's content in the local file's line endings; hoist get takes its bytes.
 		f.Status = PullTheirs
+		like := ours
+		if !oursOK {
+			like = base
+		}
+		if next, err = gitdiff.KeepLineEndings(theirs, like); err != nil {
+			return f, pulled{}, err
+		}
 	case !oursOK && !baseOK:
 		f.Status = PullAdded
 	case !oursOK:
@@ -515,6 +532,12 @@ func writeLocal(p string, data []byte) error {
 func pullMessage(pu *puller, rep *PullReport) Message {
 	var notes []Note
 	counts := map[string]int{}
+	apart := func(f PullFile) string {
+		if f.LineEndings {
+			return "apart from line endings  " + f.Path
+		}
+		return " " + f.Path
+	}
 	for _, f := range rep.Files {
 		counts[f.Status]++
 		switch f.Status {
@@ -535,14 +558,17 @@ func pullMessage(pu *puller, rep *PullReport) Message {
 		case PullUnmergeable:
 			notes = append(notes, warnNote("not merged  "+f.Path+"  ("+f.Reason+")"))
 		case PullSame:
-			notes = append(notes, muted("already the same locally  "+f.Path))
+			notes = append(notes, muted("already the same locally "+apart(f)))
 		case PullDone:
 			notes = append(notes, muted("pulled before  "+f.Path))
 		case PullUnchanged:
-			notes = append(notes, muted("unchanged on the server  "+f.Path))
+			notes = append(notes, muted("unchanged on the server "+apart(f)))
 		case PullMissing:
 			notes = append(notes, muted("not on the server  "+f.Path, "the next push that includes it uploads it again"))
 		}
+	}
+	if n := len(rep.LineEndings); n > 0 {
+		notes = append(notes, muted(fmt.Sprintf("%d server %s only in line endings; nothing to merge", n, plural(n, "copy differs", "copies differ"))))
 	}
 	if rep.Backup != "" {
 		notes = append(notes, muted("previous local files in "+rep.Backup+"/"))
@@ -565,7 +591,7 @@ func pullMessage(pu *puller, rep *PullReport) Message {
 		if rep.Base != "" {
 			base = gitdiff.Short(rep.Base)
 		}
-		return Message{Kind: MessageOK, Title: []string{"Nothing to pull: the server matches " + base}}
+		return Message{Kind: MessageOK, Title: []string{"Nothing to pull: the server matches " + base}, Notes: notes}
 	}
 	return Message{Kind: MessageOK, Title: []string{"Nothing to pull"}, Notes: notes}
 }

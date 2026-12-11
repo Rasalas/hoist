@@ -34,9 +34,6 @@ func (a *App) Init(ctx context.Context, o InitOptions) error {
 	if _, err := os.Stat(dest); err == nil && !o.Force {
 		return Usagef("%s already exists (use --force to overwrite)", config.FileName)
 	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return err
-	}
 	if err := a.initConfig(ctx, cwd, dest, o); err != nil {
 		return err
 	}
@@ -55,7 +52,7 @@ func (a *App) initConfig(ctx context.Context, cwd, dest string, o InitOptions) e
 	}
 	ssh := strings.EqualFold(o.Protocol, config.SSH)
 	if o.Host == "" || (o.User == "" && !ssh) {
-		if err := os.WriteFile(dest, []byte(initTemplate), 0o644); err != nil {
+		if err := writeConfigFile(dest, []byte(initTemplate)); err != nil {
 			return err
 		}
 		a.emit(Pass{Text: "Wrote " + config.FileName + " — fill in host, user and remote_root."})
@@ -275,12 +272,20 @@ func (a *App) writeConfig(dest string, f *config.File) error {
 	if _, err := config.ParseTOML(data); err != nil {
 		return errors.New("generated config does not validate: " + err.Error())
 	}
-	if err := os.WriteFile(dest, data, 0o644); err != nil {
+	if err := writeConfigFile(dest, data); err != nil {
 		return err
 	}
 	n := len(f.Targets)
 	a.emit(Pass{Text: fmt.Sprintf("Wrote %s with %d %s", config.FileName, n, plural(n, "target"))})
 	return nil
+}
+
+// writeConfigFile creates .hoist only now, so a cancelled init leaves nothing behind.
+func writeConfigFile(dest string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(dest, data, 0o644)
 }
 
 // gitignoreEntries keep personal overrides, backups, snapshots, plans and the hash cache out of the repository.

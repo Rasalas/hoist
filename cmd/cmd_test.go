@@ -235,6 +235,20 @@ func TestInitTemplateIsIncompleteOnPurpose(t *testing.T) {
 	}
 }
 
+func TestCancelledInitLeavesNoHoistFolder(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	rt := testRuntime(t)
+	rt.StdinTTY, rt.StdoutTTY = true, true
+	rt.Line = func(string) (string, error) { return "", app.ErrCancelled }
+	if _, errOut, code := run(t, dir, "init"); code != exitAbort {
+		t.Fatalf("code %d: %s", code, errOut)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".hoist")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf(".hoist after a cancelled init: %v", err)
+	}
+}
+
 func TestMissingConfig(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

@@ -153,7 +153,7 @@ ignore = ["/tests", "*.md"]
 | `allow_risky` | — | gitignore-style patterns for files that are never risky. |
 | `max_deletes` | `50` | A push that deletes more files needs `m` in the review or `--allow-mass-delete`; 0 turns the check off. |
 | `max_deletes_percent` | `20` | The same for a share of the target's files (0–100, at least 10 deletes); 0 turns the check off. |
-| `url` | — | The site's public address of the web root (`remote_root`, plus `public_dir`) (`https://example.com/shop`), for `hoist doctor`. |
+| `url` | — | The site's public address of the web root (`remote_root`, plus `public_dir`) (`https://example.com/shop`), for `hoist doctor`, the OPcache reset and tasks on FTP and SFTP hosts. |
 | `public_dir` | — | The web folder inside the deployed files, e.g. `public` for Laravel. `hoist doctor` looks for risky files below it and fetches them relative to `url`; `.hoist/` then lies outside the web root and is not fetched. |
 | `ignore_file` | `.gitignore` | Ignore file relative to the project root. |
 | `use_temp_file` | `true` | Upload everything to temp names first, then rename (two-phase upload). |
@@ -510,7 +510,7 @@ Exit code 0 means everything matches, 3 means hoist found a difference.
 
 ### PHP OPcache
 
-PHP keeps compiled scripts in OPcache and checks the files for changes only every `opcache.revalidate_freq` seconds (on some hosts never, with `opcache.validate_timestamps=0`). Right after a deploy the site can therefore run old code, or a mix of old and new files. hoist says so in a muted line after any run that uploaded `.php` files. If the host does not revalidate, reset OPcache from the host's panel or with a small script; on `ssh` targets the `opcache:reset` task runs the command in `opcache_reset` after the switch. Without that command but with `url`, hoist uploads a single-use script with a random name and token to the web root, requests it once through `url` and removes it right after, also when the request fails.
+PHP keeps compiled scripts in OPcache and checks the files for changes only every `opcache.revalidate_freq` seconds (on some hosts never, with `opcache.validate_timestamps=0`). Right after a deploy the site can therefore run old code, or a mix of old and new files. hoist says so in a muted line after any run that uploaded `.php` files. If the host does not revalidate, add the `opcache:reset` task to `after_switch`. On `ssh` targets it runs the command in `opcache_reset`; without that command, and on FTP and SFTP targets, hoist resets OPcache through `url` with the temporary PHP script described in [Tasks on FTP and SFTP hosts](#tasks-on-ftp-and-sftp-hosts). A web server without OPcache is fine (a note); one that refuses the reset (`opcache.restrict_api`) fails the task.
 
 ## Safety
 
@@ -604,10 +604,10 @@ where = "local"
 | `docroot` | — | A fixed web folder (`~/public_html`) that hoist replaces once with a link to `current/<public_dir>`. Must lie outside `remote_root`. |
 | `transfer` | `auto` | `auto`, `tar` (stream a tar.gz) or `rsync` (needs key or agent logins, not `password`). |
 | `php`, `composer` | `php`, `composer` | How tasks call PHP and Composer on the server. |
-| `opcache_reset` | — | A command that resets PHP-FPM's OPcache (`php -r` does not). Without it `opcache:reset` resets OPcache through `url` with a single-use script; one of the two is required. |
+| `opcache_reset` | — | A command that resets PHP-FPM's OPcache (`php -r` does not). Without it `opcache:reset` resets OPcache through `url` with a temporary PHP script; one of the two is required. |
 | `[targets.<name>.build]` | — | `tasks` run locally with `sh -c` in a clean checkout of HEAD (on Windows the `sh` of Git for Windows); `cache` folders survive between builds; `include` patterns add gitignored build output; `env` holds literals or secret references. |
 | `[targets.<name>.tasks]` | — | Task names for `before_switch`, `after_switch` and `after_rollback`. |
-| `[tasks.<name>]` (top level) | — | `run` (shell command), `where` (`remote` or `local`; build tasks must be `local`), `timeout` (`10m`), `on_failure` (`fail`, or `warn` in after hooks only), `destructive` (changes data, e.g. a migration). |
+| `[tasks.<name>]` (top level) | — | One of `run` (shell command), `php` (a PHP file in the project, see below) or `artisan` (`"db:seed --class=CouponSeeder"`); `where` (`remote` or `local`; build tasks must be `local`), `timeout` (`10m`), `on_failure` (`fail`, or `warn` in after hooks only), `destructive` (changes data, e.g. a migration). |
 
 Built-in tasks: `composer:install` (also in `build`), `laravel:migrate` (destructive), `laravel:optimize`, `laravel:cache:clear`, `laravel:storage:link`, `laravel:queue:restart`, `opcache:reset`, `doctor` (needs `url`). Names with `:` are reserved for them. Without `after_rollback`, a rollback runs the cache tasks of `after_switch` (`laravel:optimize`, `laravel:cache:clear`, `opcache:reset`).
 
@@ -647,7 +647,38 @@ Once you no longer need it, `hoist docroot --remove-old` deletes it. After that 
 
 ### Running a task
 
-`hoist task run laravel:migrate` runs one task on the server outside a deploy: in the live release on release targets, in the remote root on filephase targets over `ssh`. It takes the deploy lock, shows a plan card (destructive tasks say so), is confirmed like a push (`--yes` on staging and dev, `--plan`/`--apply` on LIVE without a terminal), streams the output and logs it, secrets masked, to `.hoist/logs/`. A failed task exits with 4; what it changed stays.
+`hoist task run laravel:migrate` runs one task on the server outside a deploy: in the live release on release targets, in the remote root on filephase targets over `ssh` and through the temporary PHP script on FTP and SFTP targets. It takes the deploy lock, shows a plan card (destructive tasks say so), is confirmed like a push (`--yes` on staging and dev, `--plan`/`--apply` on LIVE without a terminal), streams the output and logs it, secrets masked, to `.hoist/logs/`. A failed task exits with 4; what it changed stays.
+
+## Tasks on FTP and SFTP hosts
+
+FTP, FTPS and SFTP-only accounts have no shell, but the web server runs PHP. With `url` set, such a target can run tasks around a push and with `hoist task run`: after you confirm, hoist uploads a temporary script `hoist-agent-<random>.php` into the web root, requests it through `url` and removes it when the run ends, also after a failure or ctrl+c. The plan card says so before you confirm; `--plan` uploads nothing.
+
+```toml
+[targets.staging]
+protocol = "ftps"
+host = "ftp.acme-shop.example"
+remote_root = "/acme-shop"
+public_dir = "public"
+url = "https://staging.acme-shop.example/"   # serves remote_root/public_dir
+
+[targets.staging.tasks]
+after_switch = ["laravel:migrate", "warm", "opcache:reset"]
+
+[tasks.warm]
+php = "deploy/warm.php"          # returns function (array $ctx): int
+
+[tasks.seed]
+artisan = "db:seed --class=CouponSeeder"
+destructive = true
+```
+
+- Allowed there: the `laravel:*` built-ins, `opcache:reset`, `doctor`, `php = "..."` and `artisan = "..."`. `run = "..."` and `composer:install` need a shell and stop with exit 2; run `composer install` locally and deploy `vendor/` with `include`.
+- A `php` task is a file in the project that returns a function. It gets `$ctx['root']` (the project folder on the server) and `$ctx['env']` (`HOIST_COMMIT`, `HOIST_TARGET`, …), prints its output and returns the exit code.
+- Artisan commands run inside the web server's PHP, not the CLI: hoist boots the app's console kernel with an empty request. They work where `exec` and `proc_open` are disabled, but under the web server's `max_execution_time` where `set_time_limit` is disabled. `laravel:storage:link` needs `symlink`.
+- The script accepts only signed requests from this run for the tasks you confirmed, while the run holds the deploy lock; anything else gets a bare 404. It needs PHP 7.4 or later, running as a user that can write the uploaded folders, and dies 15 minutes after its last request.
+- First hoist checks that the script runs. If `url` answers with PHP source, a redirect or an error, nothing has changed yet: fix `url` or `public_dir` (exit 1).
+- If a proxy cuts a long request (502, 504), hoist reads the task's result from a status file in `.hoist/` over its own connection. If the result never shows up, the run says the outcome is unknown and exits 4.
+- A script a killed run left behind shows up in `hoist doctor` and `hoist unlock`; `hoist clean` removes it.
 
 ## Scripts, CI and AI agents
 

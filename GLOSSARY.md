@@ -186,8 +186,12 @@ One task run on its own with `hoist task run`, outside a deploy, through the gat
 _Avoid_: one-off command, exec
 
 **Task**:
-A command a hook runs: a built-in such as `composer:install`, or one defined under `[tasks.<name>]`, locally or on the server.
+A command a hook runs: a built-in such as `composer:install`, or one defined under `[tasks.<name>]` (`run`, `php` or `artisan`), locally or on the server.
 _Avoid_: job, script, step
+
+**PHP agent**:
+The temporary script `hoist-agent-<id>.php` that a run uploads into the web root of an FTP, FTPS or SFTP target and requests through `url` to run its tasks and the OPcache reset; it accepts only signed requests for the confirmed tasks and is removed when the run ends (ADR 052).
+_Avoid_: helper script, worker, endpoint
 
 **Hook**:
 A point in a release push where tasks run: `build` (locally, before upload), `before_switch`, `after_switch` and `after_rollback`. Filephase targets over `ssh` run `before_switch` between the two phases and `after_switch` after the marker (ADR 040).

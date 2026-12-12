@@ -34,6 +34,10 @@ edit needs a terminal and has no --json or --plan mode. Without a path it
 opens the remote file picker. Directories, binary files, files above --max-size and
 files below .hoist/ are refused.
 
+A file with unresolved conflict markers is not uploaded either: e opens the
+editor again, and without the action row (--yes, plain terminals) hoist keeps
+the edited copy and exits with 2. --allow-conflict-markers uploads it anyway.
+
 --from <local file> starts the editor with that file's content instead of the
 server's, e.g. .env.example for a new .env; the server file may not exist yet.
 Without --from, files that do not exist yet are refused.
@@ -53,6 +57,7 @@ refused (exit 2).`,
 	f := cmd.Flags()
 	f.StringVar(&o.MaxSize, "max-size", app.DefaultMaxEditSize, "refuse files larger than this (e.g. 512K, 5MiB)")
 	f.BoolVarP(&o.Yes, "yes", "y", false, "skip the confirmation for staging/dev targets")
+	f.BoolVar(&o.AllowConflicts, "allow-conflict-markers", false, "upload the file although it contains unresolved conflict markers")
 	f.StringVar(&o.From, "from", "", "start the editor with this local file; creates the server file when it does not exist")
 	f.StringVar(&o.confirmHost, "confirm-host", "", "removed; confirm in the action row")
 	_ = f.MarkHidden("confirm-host")

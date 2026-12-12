@@ -355,3 +355,37 @@ func TestRollbackIsNotChecked(t *testing.T) {
 		t.Errorf("index.php = %q", got)
 	}
 }
+
+// hoist edit keeps the copy it refuses; --from takes it up again.
+func TestEditStopsAtConflictMarkers(t *testing.T) {
+	t.Parallel()
+	dir := project(t, "staging")
+	mem := fakeServer(t, editServer())
+	write(t, dir, "merged.txt", conflicted)
+	for _, answers := range [][]string{nil, {"u"}} { // --yes, and the line prompt
+		tmp := editEnv(t, leaveAlone, answers...)
+		args := []string{"--plain", "edit", ".htaccess", "--from", "merged.txt"}
+		if answers == nil {
+			args = append(args, "--yes")
+		}
+		out, errOut, code := run(t, dir, args...)
+		wantConflict(t, out, errOut, code, ".htaccess")
+		if got := mustGet(t, mem, "/www/.htaccess"); got != "Deny from all\n" {
+			t.Errorf(".htaccess = %q", got)
+		}
+		l := leftovers(t, tmp)
+		if len(l) != 1 || !strings.Contains(out, filepath.Join(l[0], ".htaccess")) {
+			t.Fatalf("kept %v\n%s", l, out)
+		}
+		if b, _ := os.ReadFile(filepath.Join(l[0], ".htaccess")); string(b) != conflicted {
+			t.Errorf("kept copy %q", b)
+		}
+	}
+	editEnv(t, leaveAlone)
+	if out, errOut, code := run(t, dir, "--plain", "edit", ".htaccess", "--from", "merged.txt", "--yes", "--allow-conflict-markers"); code != 0 {
+		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
+	}
+	if got := mustGet(t, mem, "/www/.htaccess"); got != conflicted {
+		t.Errorf(".htaccess = %q", got)
+	}
+}

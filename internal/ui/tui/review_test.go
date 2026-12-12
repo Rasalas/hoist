@@ -424,3 +424,21 @@ func TestReviewOfAResolvedFile(t *testing.T) {
 		t.Error("enter should upload")
 	}
 }
+
+// hoist edit: enter does not upload, e goes back to the editor.
+func TestReviewOfAnEditWithConflictMarkers(t *testing.T) {
+	in := ReviewInput{Target: "prod", Whole: true, Alt: "Edit again", AltKey: "e", Plan: view.Plan{Title: "Edit", Files: []view.File{{Path: "coupons.php", Sym: view.Modified, Conflict: 2}}}}
+	m := ready(in)
+	if f := ansi.Strip(m.View()); !strings.Contains(f, "e opens the editor again") {
+		t.Errorf("frame:\n%s", f)
+	}
+	send(m, "enter")
+	if m.done && m.ok && !m.alt {
+		t.Error("enter uploaded a file with conflict markers")
+	}
+	m = ready(in)
+	send(m, "e")
+	if !m.done || !m.alt {
+		t.Error("e should open the editor again")
+	}
+}

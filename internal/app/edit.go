@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/conflict"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/editor"
 	"github.com/rasalas/hoist/internal/eol"
@@ -33,6 +34,8 @@ type EditOptions struct {
 	From      string // local file the editor starts with; the server file may not exist yet
 	Yes       bool
 	TrustHost bool
+	// AllowConflicts uploads a file with unresolved conflict markers (ADR 058).
+	AllowConflicts bool
 }
 
 // editSession is one file being edited in a private temp folder.
@@ -40,6 +43,7 @@ type editSession struct {
 	a      *App
 	sess   *Session
 	client remote.Client
+	arg    string // the path as the person gave it
 	remote string // remote path
 	rel    string // below the remote root, or the absolute path outside it
 	dir    string // private temp folder
@@ -47,7 +51,9 @@ type editSession struct {
 	orig   []byte
 	exists bool   // the server had the file when editing started
 	local  string // working-tree file, when git tracks it
-	keep   bool   // leave the temp folder behind (drift)
+	keep   bool   // leave the temp folder behind (drift, conflict markers)
+	// allowConflicts: the flag or the config lets conflict markers through.
+	allowConflicts bool
 }
 
 // Edit edits one server file in the user's editor and uploads it (hoist edit).
@@ -87,6 +93,7 @@ func (a *App) Edit(ctx context.Context, o EditOptions) error {
 		return err
 	}
 	defer e.cleanup()
+	e.allowConflicts = e.allowConflicts || o.AllowConflicts
 	if err := e.runEditor(ctx); err != nil {
 		return err
 	}
@@ -161,10 +168,18 @@ func (a *App) openEdit(ctx context.Context, s *Session, c remote.Client, arg str
 	if err != nil {
 		return nil, Failure(err)
 	}
-	e := &editSession{a: a, sess: s, client: c, remote: p, rel: rel, dir: dir, file: filepath.Join(dir, path.Base(p)), orig: data, exists: exists}
+	e := &editSession{a: a, sess: s, client: c, arg: arg, remote: p, rel: rel, dir: dir, file: filepath.Join(dir, path.Base(p)), orig: data, exists: exists}
 	if err := private.WriteFile(e.file, start); err != nil {
 		e.cleanup()
 		return nil, Failure(err)
+	}
+	if len(t.AllowConflictMarkers) > 0 && !path.IsAbs(rel) {
+		m, err := deploy.NewMapper(s.Project.Root, t)
+		if err != nil {
+			e.cleanup()
+			return nil, Usage(err)
+		}
+		e.allowConflicts = m.ConflictsAllowed(strings.TrimPrefix(rel, meta.SharedDir+"/"))
 	}
 	if lrel, ok := remote.Rel(t.LiveRoot(), p); ok && !t.IsReleases() {
 		local := filepath.Join(t.LocalDir(s.Project.Root), filepath.FromSlash(lrel))
@@ -308,6 +323,7 @@ func (e *editSession) prepareOp(ctx context.Context) (*op, error) {
 	}
 	o.baseLabel = "when you started editing"
 	o.spec.PrevMarker = raw
+	o.spec.Conflicts = func(deploy.Item) bool { return !e.allowConflicts }
 	if err := o.inspect(ctx, nil); err != nil {
 		return nil, err
 	}
@@ -325,6 +341,15 @@ func (e *editSession) driftExit(diff string) error {
 		e.a.emit(Diff{Text: diff})
 	}
 	return Silent(ExitDrift)
+}
+
+// conflictExit refuses an edited file with conflict markers and keeps it.
+func (e *editSession) conflictExit(c deploy.ConflictFile) error {
+	e.keep = true
+	e.a.emit(Message{Kind: MessageFail, Title: []string{conflictTitle(1)}, Notes: append(conflictNotes(conflictFiles([]deploy.ConflictFile{c})),
+		muted("nothing was uploaded"), textNote("your edited copy is kept at "+e.file+" (readable only by you)"),
+		textNote("resolve the markers with hoist edit"+e.a.targetFlag(e.sess)+" "+e.arg+" --from "+e.file+", then delete "+e.dir), muted(allowConflictsHint))})
+	return Silent(ExitUsage)
 }
 
 // offerWorkingTree asks to copy the uploaded content into the git working tree.
@@ -370,6 +395,9 @@ func (e *editSession) review(ctx context.Context, preconfirmed bool) (string, er
 			LineEndings: e.exists && eol.Only(e.orig, content)}
 		if !e.exists {
 			file.Change = Added
+		}
+		if !e.allowConflicts {
+			file.Conflict = conflict.Line(content)
 		}
 		p := Plan{Title: "Edit", Meta: []string{e.remote}, Files: []File{file}, Diff: e.diff(content)}
 		if e.local != "" {
@@ -421,6 +449,10 @@ func (e *editSession) review(ctx context.Context, preconfirmed bool) (string, er
 	var de *deploy.DriftError
 	if errors.As(err, &de) {
 		return "", e.driftExit(o.diff(de.States[0]))
+	}
+	var ce *deploy.ConflictError
+	if errors.As(err, &ce) {
+		return "", e.conflictExit(ce.Files[0])
 	}
 	if err != nil {
 		return "", Usage(err)

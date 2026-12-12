@@ -2,6 +2,39 @@
 
 All notable changes to hoist. Versions follow from the commit messages (Conventional Commits).
 
+## 0.4.0 (2026-12-12)
+
+### Features
+
+- the long demo also shows hoist clean --ignored
+- review and plan card are one list, and open folders stay in place
+- a menu to choose one row from
+- **breaking:** hoist demo is a menu that runs the commands
+- find unresolved conflict markers in a file
+- a push stops at unresolved conflict markers
+- hoist status names files hoist pull left unresolved
+- hoist edit stops at unresolved conflict markers
+- the demo offers the ways out of a conflict
+
+### Fixes
+
+- a resized screen leaves fewer copies in the scrollback
+- the demo shell runs this hoist, also when an rc file puts another one first
+- the demo offers to undo hoist clean --ignored
+- hoist pull --theirs and --ours settle a conflict
+- each way out of a conflict is a line to copy
+- a push after hoist pull --ours says it replaces the server's change
+
+### Refactoring
+
+- folder trees that keep open folders, for the review
+
+### Documentation
+
+- the hoist demo menu (ADR 057, README, DESIGN, glossary)
+- conflict markers stop a push (ADR 058)
+- promo images with the new review
+
 ## 0.3.0 (2026-12-12)
 
 ### Features

@@ -157,6 +157,8 @@ func (s *Session) shell(hup context.Context, rt *app.Runtime, norc bool) (*exec.
 		}
 	}
 	var args []string
+	// The user's rc file may put its own folders first, with another hoist in one.
+	first := "PATH='" + strings.ReplaceAll(bin, "'", `'\''`) + "':\"$PATH\"\n"
 	switch name := filepath.Base(sh); {
 	case norc && name == "bash":
 		args = []string{"--norc", "--noprofile"}
@@ -165,7 +167,7 @@ func (s *Session) shell(hup context.Context, rt *app.Runtime, norc bool) (*exec.
 		env = append(env, "PS1=(hoist demo) $ ")
 	case name == "bash":
 		rc := filepath.Join(s.Dir, "bashrc")
-		if err := os.WriteFile(rc, []byte("[ -f ~/.bashrc ] && . ~/.bashrc\nPS1=\"(hoist demo) $PS1\"\n"), 0o600); err != nil {
+		if err := os.WriteFile(rc, []byte("[ -f ~/.bashrc ] && . ~/.bashrc\n"+first+"PS1=\"(hoist demo) $PS1\"\n"), 0o600); err != nil {
 			return nil, err
 		}
 		args = []string{"--rcfile", rc}
@@ -176,7 +178,7 @@ func (s *Session) shell(hup context.Context, rt *app.Runtime, norc bool) (*exec.
 		}
 		files := map[string]string{
 			".zshenv": "[ -f \"$HOME/.zshenv\" ] && . \"$HOME/.zshenv\"\n",
-			".zshrc":  "ZDOTDIR=\"$HOME\"\n[ -f \"$HOME/.zshrc\" ] && . \"$HOME/.zshrc\"\nPROMPT=\"(hoist demo) $PROMPT\"\n",
+			".zshrc":  "ZDOTDIR=\"$HOME\"\n[ -f \"$HOME/.zshrc\" ] && . \"$HOME/.zshrc\"\n" + first + "PROMPT=\"(hoist demo) $PROMPT\"\n",
 		}
 		for n, c := range files {
 			if err := os.WriteFile(filepath.Join(zd, n), []byte(c), 0o600); err != nil {

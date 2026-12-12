@@ -33,18 +33,23 @@ type flow struct {
 	allowRisky bool
 	// allowMassDelete confirms unusually many deletes (--allow-mass-delete, ADR 047).
 	allowMassDelete bool
-	yes             bool // confirmed by flag
-	clean           bool // --clean
-	showDiff        bool
-	plan            Plan // title, meta and notes; files are filled in
-	files           []File
-	deletes         []File
-	extra           int                               // changes that are not files (folders, the marker)
-	done            string                            // what a run of only such changes did, for the result card
-	ask             func(n, d int, size int64) string // overrides the question
-	planOpts        *PlanOptions                      // what --plan records besides the files (restore)
-	saved           func(*SavedPlan)                  // records more in a plan (releases)
-	pull            *reviewPull                       // p in the review merges a drifted upload (push)
+	// allowConflicts uploads files with unresolved conflict markers (--allow-conflict-markers, ADR 058).
+	allowConflicts bool
+	// committed reports whether a path is uploaded from a commit, not from
+	// the working tree; nil means never.
+	committed func(rel string) bool
+	yes       bool // confirmed by flag
+	clean     bool // --clean
+	showDiff  bool
+	plan      Plan // title, meta and notes; files are filled in
+	files     []File
+	deletes   []File
+	extra     int                               // changes that are not files (folders, the marker)
+	done      string                            // what a run of only such changes did, for the result card
+	ask       func(n, d int, size int64) string // overrides the question
+	planOpts  *PlanOptions                      // what --plan records besides the files (restore)
+	saved     func(*SavedPlan)                  // records more in a plan (releases)
+	pull      *reviewPull                       // p in the review merges a drifted upload (push)
 }
 
 // prepare computes the rows of the plan.
@@ -60,6 +65,7 @@ func (f *flow) prepare() {
 		v.Off = !f.whole && ((!f.armed && it.CaseOf == "") || it.ByHand())
 		f.deletes = append(f.deletes, v)
 	}
+	f.rep.Conflicts = conflictFiles(f.o.conflicts())
 	f.rep.LineEndings = nil
 	for _, it := range append(append([]deploy.Item{}, f.o.uploads()...), f.o.deletes()...) {
 		if st := f.o.state(it); st.LineEndings != "" {
@@ -255,13 +261,13 @@ func (f *flow) selection(files, deletes []bool) (ups, dels []deploy.Item) {
 // request is what the flow asks the gate for, before anyone confirmed it.
 func (f *flow) request(ups, dels []deploy.Item, clean bool) deploy.Request {
 	return deploy.Request{Uploads: ups, Deletes: dels, Armed: f.armed, Force: f.force, Clean: clean, AllowRisky: f.allowRisky,
-		AllowMassDelete: f.allowMassDelete}
+		AllowMassDelete: f.allowMassDelete, AllowConflicts: f.allowConflicts}
 }
 
 // review is what the Interactor shows to confirm the plan.
 func (f *flow) review() Review {
 	t := f.o.sess.Target
-	r := Review{Verb: f.verb, Target: t.Name, Env: EnvLabel(t), Plan: f.card(), Armed: f.armed, Force: f.force, WholeRelease: f.whole,
+	r := Review{Verb: f.verb, Target: t.Name, Env: EnvLabel(t), Plan: f.card(), Armed: f.armed, Force: f.force, AllowConflicts: f.allowConflicts, WholeRelease: f.whole,
 		Leftovers: len(f.o.prep.Leftovers()), Clean: f.clean, Ask: f.question, Extra: f.extra, Card: f.reviewCard,
 		Diff: func(del bool, i int) string {
 			if del {
@@ -337,6 +343,10 @@ func (f *flow) gateErr(err error) error {
 	var de *deploy.DriftError
 	if errors.As(err, &de) {
 		return f.reportDrift(de.States)
+	}
+	var ce *deploy.ConflictError
+	if errors.As(err, &ce) {
+		return f.reportConflicts(ce)
 	}
 	var me *deploy.MassDeleteError
 	if errors.As(err, &me) {
@@ -511,6 +521,11 @@ func (f *flow) result(ctx context.Context, out deploy.Outcome) {
 	var ch *deploy.ChangedError
 	if out.State == deploy.Unchanged && errors.As(out.Err, &ch) {
 		f.changed(ch)
+		return
+	}
+	var ce *deploy.ConflictError
+	if out.State == deploy.Unchanged && errors.As(out.Err, &ce) {
+		f.buildConflicts(ce)
 		return
 	}
 	if o.spec.Release != nil {

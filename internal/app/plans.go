@@ -84,11 +84,13 @@ type PlanOptions struct {
 	Clean        bool     `json:"clean,omitempty"`
 	AllowRisky   bool     `json:"allow_risky,omitempty"`
 	// AllowMassDelete: --allow-mass-delete (ADR 047).
-	AllowMassDelete bool     `json:"allow_mass_delete,omitempty"`
-	Excludes        []string `json:"excludes,omitempty"` // hoist restore
-	Prune           bool     `json:"prune,omitempty"`    // hoist clean on a release target
-	Task            string   `json:"task,omitempty"`     // hoist task run
-	Ignored         bool     `json:"ignored,omitempty"`  // hoist clean --ignored
+	AllowMassDelete bool `json:"allow_mass_delete,omitempty"`
+	// AllowConflicts: --allow-conflict-markers (ADR 058).
+	AllowConflicts bool     `json:"allow_conflict_markers,omitempty"`
+	Excludes       []string `json:"excludes,omitempty"` // hoist restore
+	Prune          bool     `json:"prune,omitempty"`    // hoist clean on a release target
+	Task           string   `json:"task,omitempty"`     // hoist task run
+	Ignored        bool     `json:"ignored,omitempty"`  // hoist clean --ignored
 }
 
 // PlanError is a plan that cannot be applied: unknown, expired, damaged,

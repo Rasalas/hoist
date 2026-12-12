@@ -46,6 +46,8 @@ type File struct {
 	Pulled bool // merged with the server's change by hoist pull
 	// LineEndings marks an upload that changes only line endings.
 	LineEndings bool
+	// Conflict is the line of the first unresolved conflict block, 0 without one.
+	Conflict int
 }
 
 // DefaultBudget is how many rows a plan shows before it groups by folder.
@@ -159,10 +161,12 @@ type Row struct {
 	DW    int
 	Off   bool
 	Drift string
-	Dir   bool
-	Note  string // plain text, muted after the name; NameW includes it
-	Risky string // why the file is risky, shown below the row
-	Hint  string // muted line below the row
+	// Conflict says that the file has conflict markers, shown below the row.
+	Conflict string
+	Dir      bool
+	Note     string // plain text, muted after the name; NameW includes it
+	Risky    string // why the file is risky, shown below the row
+	Hint     string // muted line below the row
 	// Short is a folder's name without its count, for a column too narrow for both.
 	Short string
 	// Indent is how many cells the review's tree moves the row to the right.
@@ -201,7 +205,7 @@ func ListRow(th theme.Theme, files []File, it Item, open bool) Row {
 		r = folderRow(th, files, n, on, it.Name(), count, glyph)
 		r.Short = it.Name()
 		if open {
-			r.Drift, r.Risky = "", "" // the rows below say it
+			r.Conflict, r.Drift, r.Risky = "", "", "" // the rows below say it
 		}
 	} else {
 		f := files[n.Index]
@@ -223,7 +227,7 @@ func Of(n, all int, what string) string {
 	return fmt.Sprintf("%d of %d %s", n, all, plural(all, what))
 }
 
-// folderRow sums the files in sum; drift and risky files count for all of n.
+// folderRow sums the files in sum; conflicts, drift and risky files count for all of n.
 func folderRow(th theme.Theme, files []File, n *Node, sum []int, name, count, glyph string) Row {
 	st, g := th.Styles, th.Glyphs
 	var add, del int
@@ -252,6 +256,9 @@ func folderRow(th theme.Theme, files []File, n *Node, sum []int, name, count, gl
 		if files[i].Drift != "" {
 			r.Drift = "files below changed on the server"
 		}
+		if files[i].Conflict > 0 {
+			r.Conflict = "unresolved conflict markers below"
+		}
 		if files[i].Risky != "" {
 			r.Risky = "risky files below"
 		}
@@ -263,6 +270,9 @@ func folderRow(th theme.Theme, files []File, n *Node, sum []int, name, count, gl
 func fileRow(th theme.Theme, f File) Row {
 	st, g := th.Styles, th.Glyphs
 	r := Row{Off: f.Off, Drift: f.Drift}
+	if f.Conflict > 0 {
+		r.Conflict = ConflictLine(f.Conflict)
+	}
 	if f.Risky != "" {
 		r.Risky = RiskyLine(f.Risky)
 	}
@@ -291,6 +301,7 @@ func fileRow(th theme.Theme, f File) Row {
 		r.Note = "(old case of " + f.CaseOf + ")"
 	case f.ByHand():
 		r.Hint = f.ByHandHint()
+	case f.Pulled && f.Conflict > 0: // not merged yet, the line below says it
 	case f.Pulled:
 		r.Note = "(" + PulledNote + ")"
 	case f.Overlay:
@@ -344,6 +355,11 @@ func (f File) ByHandHint() string {
 		return "no longer in git"
 	}
 	return "uploaded uncommitted, not in git"
+}
+
+// ConflictLine says where a file's conflict markers start.
+func ConflictLine(line int) string {
+	return fmt.Sprintf("unresolved conflict markers, line %d", line)
 }
 
 // RiskyLine explains a risky row.
@@ -486,6 +502,9 @@ func PlanCard(th theme.Theme, p Plan, width int) string {
 	emit := func(rows []Row) {
 		for _, r := range rows {
 			lines = append(lines, lay.Render(th, r, false))
+			if r.Conflict != "" {
+				lines = append(lines, Fit(th, "  "+st.Fail.Render(th.Glyphs.Warn+" "+r.Conflict), w))
+			}
 			if r.Drift != "" {
 				lines = append(lines, Fit(th, "  "+st.Fail.Render(th.Glyphs.Warn+" "+r.Drift), w))
 			}

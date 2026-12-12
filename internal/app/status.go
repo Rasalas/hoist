@@ -57,8 +57,10 @@ func (a *App) Status(ctx context.Context, o StatusOptions) error {
 		notes = append(notes, muted("a push builds a whole new release from HEAD; these are the changes since the deployed commit"))
 	}
 	notes = append(notes, taskSummary(t)...)
-	a.emit(PlanCard{Plan: offlinePlan(pl, false, false, notes)})
+	plan := offlinePlan(pl, false, false, notes)
+	a.emit(PlanCard{Plan: plan})
 	rep := pl.report("status")
+	rep.Conflicts = rowConflicts(plan)
 	if l := pl.state.Lock; l != nil && !l.Expired(a.RT.now()) {
 		rep.Lock = l
 	}

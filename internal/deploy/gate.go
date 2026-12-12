@@ -57,6 +57,9 @@ type Spec struct {
 	Mkdirs     []string // folders to create in phase 2
 	// ExtraDrift blocks the run unless forced, like a changed file.
 	ExtraDrift []State
+	// Conflicts says which uploads must not carry unresolved conflict markers
+	// (ADR 058); nil checks none, for runs that put back what the server had.
+	Conflicts func(Item) bool
 	// Includes is the server's include manifest (nil without one) and
 	// IncludesRaw its bytes. Prepare reads them unless IncludesKnown.
 	Includes      *meta.Includes
@@ -215,6 +218,10 @@ func Prepare(ctx context.Context, c remote.Client, spec Spec, progress func(done
 		}
 		sort.Strings(in.NewDirs) // parents first
 	}
+	if err := in.findConflicts(spec.Conflicts); err != nil {
+		p.Discard()
+		return nil, err
+	}
 	p.insp = in
 	for _, it := range spec.Uploads {
 		if st, _ := in.State(it.Remote); st.Same {
@@ -335,6 +342,9 @@ func (p *Prepared) AcceptPulled(it Item, sum [32]byte) error {
 		return fmt.Errorf("deploy: %s on the server is not the copy the inspection saw", it.Rel)
 	}
 	st.Drift, st.Pulled = "", true
+	if p.spec.Conflicts != nil && p.spec.Conflicts(it) {
+		return st.scan() // the merge rewrote the file
+	}
 	return nil
 }
 
@@ -403,7 +413,10 @@ type Request struct {
 	Force   bool   // drift does not block
 	// AllowRisky lets risky uploads run on LIVE; without it they are left out.
 	AllowRisky bool
-	Clean      bool // remove the leftovers found next to the items first
+	// AllowConflicts uploads files with unresolved conflict markers
+	// (--allow-conflict-markers, ADR 058); Force does not.
+	AllowConflicts bool
+	Clean          bool // remove the leftovers found next to the items first
 	// Leftovers selects which leftovers to remove with Clean; nil means all.
 	Leftovers []string
 	Confirm   ConfirmKind
@@ -468,6 +481,8 @@ type Checked struct {
 	RiskyLeftOut     []Item   // risky uploads of a LIVE run that do not run
 	// PruneDirs are the folders the deletes of include files and ignored copies leave empty, deepest first.
 	PruneDirs []string
+
+	allowConflicts bool
 }
 
 // Check applies the rules that do not depend on confirmation: every item
@@ -536,6 +551,10 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 			}
 		}
 	}
+	if bad := p.Conflicts(ch.Uploads); len(bad) > 0 && !req.AllowConflicts {
+		return Checked{}, &ConflictError{Files: bad}
+	}
+	ch.allowConflicts = req.AllowConflicts
 	if drift := p.Drift(ch.Uploads, ch.Deletes); len(drift) > 0 {
 		if !req.Force {
 			return Checked{}, &DriftError{States: drift}
@@ -735,6 +754,9 @@ func Execute(ctx context.Context, a Approval, on func(Event)) Outcome {
 		BackupDir: p.backupDir, Leftovers: ch.Leftovers, RemoveDirs: s.RemoveDirs, Mkdirs: s.Mkdirs, PruneDirs: ch.PruneDirs, approved: true,
 		Includes: s.Includes, IncludesRaw: s.IncludesRaw, Identical: p.identical, Between: s.Between, RetryDelays: s.RetryDelays,
 		LeftOut: ch.RiskyLeftOut, Release: s.Release, Hooks: s.Hooks}
+	if !ch.allowConflicts {
+		j.Conflicts = s.Conflicts
+	}
 	if a.s.metaOnly && IsWholeRelease(p.strategy) {
 		return Outcome{State: Unchanged, Err: errors.New("deploy: a release target has nothing to record without a release")}
 	}

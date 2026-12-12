@@ -152,6 +152,8 @@ type File struct {
 	Pulled bool
 	// LineEndings marks an upload that changes only line endings (ADR 054).
 	LineEndings bool
+	// Conflict is the line of the first unresolved conflict block, 0 without one (ADR 058).
+	Conflict int
 }
 
 // Plan is a plan card.

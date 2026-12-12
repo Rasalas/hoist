@@ -203,7 +203,7 @@ type inline struct{ *terminal }
 func (i *inline) Review(ctx context.Context, r app.Review) (app.Selection, bool, error) {
 	th, w := i.th, i.width()
 	in := tui.ReviewInput{Theme: th, Verb: r.Verb, Target: r.Target, Env: r.Env, Plan: viewPlan(th, r.Plan, w-1),
-		Armed: r.Armed, Force: r.Force, Leftovers: r.Leftovers, Clean: r.Clean, Ask: r.Ask, Diff: r.Diff, Extra: r.Extra,
+		Armed: r.Armed, Force: r.Force, AllowConflicts: r.AllowConflicts, Leftovers: r.Leftovers, Clean: r.Clean, Ask: r.Ask, Diff: r.Diff, Extra: r.Extra,
 		Alt: r.Alt, AltKey: r.AltKey, Whole: r.WholeRelease, MassDelete: r.MassDelete}
 	if r.Pull != nil {
 		in.Pull = func(n int) tui.PullResult {

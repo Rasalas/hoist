@@ -40,7 +40,7 @@ func (p *SavedPlan) stale(format string, a ...any) error {
 func (p *SavedPlan) apply(ctx context.Context, f *flow) error {
 	f.rep.PlanID = p.ID
 	req := deploy.Request{Armed: f.armed, Force: p.Options.Force, Clean: p.Options.Clean, AllowRisky: p.Options.AllowRisky, AllowMassDelete: p.Options.AllowMassDelete,
-		Confirm: deploy.ConfirmPlan, Plan: p.Gate()}
+		AllowConflicts: p.Options.AllowConflicts, Confirm: deploy.ConfirmPlan, Plan: p.Gate()}
 	appr, err := deploy.Authorize(f.o.prep, req)
 	var stale *deploy.PlanStaleError
 	var drift *deploy.PlanDriftError
@@ -97,6 +97,7 @@ func (f *flow) savePlan(pl *planned) error {
 	if f.o.spec.DeleteLimit != nil {
 		sp.Options.AllowMassDelete = f.allowMassDelete
 	}
+	sp.Options.AllowConflicts = f.allowConflicts
 	if f.command == "mark" {
 		sp.Commit = f.o.spec.Commit
 	}

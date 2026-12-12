@@ -44,6 +44,8 @@ type PlanReport struct {
 	// Overlay are the uploads and deletes added for paths the marker records
 	// as uploaded uncommitted (ADR 036).
 	Overlay []deploy.Item
+	// Conflicts are planned uploads with unresolved conflict markers (ADR 058).
+	Conflicts []ConflictFile
 }
 
 // StatusReport is the result of hoist status.
@@ -69,7 +71,7 @@ type SavedRef struct {
 // RunReport is the result of push, rollback, restore, mark and clean --ignored.
 type RunReport struct {
 	PlanReport
-	Result        string // complete, unchanged, restored, inconsistent, marker-failed, drift, nothing, planned, dry-run, mismatch, error
+	Result        string // complete, unchanged, restored, inconsistent, marker-failed, drift, conflict, nothing, planned, dry-run, mismatch, error
 	ExitCode      int
 	Backup        string
 	RollsBack     string

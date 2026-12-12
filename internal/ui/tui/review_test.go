@@ -383,3 +383,44 @@ func TestReviewPConflictEndsTheReview(t *testing.T) {
 		t.Error("without Pull there is no p")
 	}
 }
+
+// An unresolved file holds the button, --force or not; without it the rest goes.
+func TestReviewStopsAtConflictMarkers(t *testing.T) {
+	in := ReviewInput{Target: "prod", Force: true, Plan: view.Plan{Title: "Plan", Files: []view.File{
+		{Path: "coupons.php", Sym: view.Modified, Size: 10, Pulled: true, Conflict: 4},
+		{Path: "index.php", Sym: view.Modified, Size: 10},
+	}}}
+	m := ready(in)
+	frame := ansi.Strip(m.View())
+	if !strings.Contains(frame, "unresolved conflict markers, line 4") || strings.Contains(frame, "merged with the server") ||
+		!strings.Contains(frame, "1 selected file has unresolved conflict markers") {
+		t.Fatalf("frame:\n%s", frame)
+	}
+	send(m, "left", "enter")
+	if m.done && m.ok {
+		t.Fatal("a file with conflict markers was confirmed")
+	}
+	m = ready(in)
+	send(m, "home", "space")
+	if b := m.blocked(); b != "" {
+		t.Errorf("blocked after deselecting the file: %s", b)
+	}
+	in.AllowConflicts = true
+	m = ready(in)
+	send(m, "enter")
+	if !m.done || !m.ok {
+		t.Error("--allow-conflict-markers should let the file through")
+	}
+}
+
+// A resolved pulled file reads as merged and needs no further step.
+func TestReviewOfAResolvedFile(t *testing.T) {
+	m := ready(ReviewInput{Target: "prod", Plan: view.Plan{Title: "Plan", Files: []view.File{{Path: "coupons.php", Sym: view.Modified, Size: 10, Pulled: true}}}})
+	if f := ansi.Strip(m.View()); !strings.Contains(f, "merged with the server") {
+		t.Errorf("frame:\n%s", f)
+	}
+	send(m, "enter")
+	if !m.done || !m.ok {
+		t.Error("enter should upload")
+	}
+}

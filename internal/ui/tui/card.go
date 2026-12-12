@@ -150,6 +150,9 @@ func (m *reviewModel) below(it view.Item, del bool, files []view.File, record bo
 	pad := 4 + m.checkWidth() + 2*it.Depth
 	add := func(s string) { out = append(out, line{text: s, pad: pad, del: del, sub: true}) }
 	r := view.ListRow(m.th, files, it, m.list.isOpen(del, it.Node))
+	if r.Conflict != "" {
+		add(st.Fail.Render(g.Warn + " " + r.Conflict))
+	}
 	if r.Drift != "" {
 		add(st.Fail.Render(g.Warn + " " + r.Drift))
 	}
@@ -169,7 +172,7 @@ func (m *reviewModel) below(it view.Item, del bool, files []view.File, record bo
 		add(st.Muted.Render("merging with the server" + g.Ellipsis))
 	case m.pullErr[i] != "":
 		add(st.Warn.Render(g.Warn + " " + m.pullErr[i]))
-	case files[i].Pulled && m.in.Pull != nil && !record:
+	case files[i].Pulled && files[i].Conflict == 0 && m.in.Pull != nil && !record:
 		add(st.Muted.Render(view.PulledHint))
 	}
 	if k := (rowKey{del, i}); m.open[k] && !record {

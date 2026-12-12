@@ -407,6 +407,13 @@ var screens = []struct {
 		pl.Files[2].Drift = "changed on the server since 3f9c2a1"
 		p.model(review(p, ReviewInput{Plan: pl, Pull: func(int) PullResult { return PullResult{} }}))
 	}},
+	{"push-conflict", func(p *page) { // the merge of hoist pull still has markers (ADR 058)
+		p.header("push", "acme-shop"+p.sep()+"production")
+		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
+		pl := smallPlan(p)
+		pl.Files[2].Pulled, pl.Files[2].Conflict = true, 214
+		p.model(review(p, ReviewInput{Plan: pl}))
+	}},
 	{"push-drift-pulled", func(p *page) {
 		p.header("push", "acme-shop"+p.sep()+"production")
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))

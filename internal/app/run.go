@@ -124,6 +124,14 @@ func (o *op) state(it deploy.Item) deploy.State {
 	return o.prep.State(it)
 }
 
+// conflicts are the uploads with unresolved conflict markers (ADR 058).
+func (o *op) conflicts() []deploy.ConflictFile {
+	if o.prep == nil {
+		return nil
+	}
+	return o.prep.Conflicts(o.prep.Uploads())
+}
+
 // serverCopy reads the backed-up server version of an item (nil when absent).
 func (o *op) serverCopy(it deploy.Item) ([]byte, bool) {
 	st := o.state(it)
@@ -142,7 +150,7 @@ func (o *op) planFile(it deploy.Item) File {
 	f := File{Path: it.Rel, Size: it.Size, Include: it.Include, Risky: it.Risky, Overlay: it.Overlay, Gone: it.Gone}
 	st := o.state(it)
 	f.Pulled = it.Pulled || st.Pulled
-	f.Drift = st.Drift
+	f.Drift, f.Conflict = st.Drift, st.Conflict
 	if it.Op == deploy.Delete {
 		f.Change, f.CaseOf = Removed, it.CaseOf
 		f.Size = st.Size
@@ -263,6 +271,10 @@ func exitCode(out deploy.Outcome, cancelled bool) int {
 		var ch *deploy.ChangedError
 		if errors.As(out.Err, &ch) {
 			return ExitDrift
+		}
+		var ce *deploy.ConflictError
+		if errors.As(out.Err, &ce) {
+			return ExitUsage
 		}
 	}
 	return ExitFailure

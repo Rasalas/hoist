@@ -172,6 +172,13 @@ type jsonPlan struct {
 	// Overlay are uploads (from git) and deletes (not in git) of paths the
 	// marker records as uploaded uncommitted (ADR 036).
 	Overlay []jsonFile `json:"overlay"`
+	// Conflicts are planned uploads with unresolved conflict markers (ADR 058).
+	Conflicts []jsonConflict `json:"conflicts,omitempty"`
+}
+
+type jsonConflict struct {
+	Path string `json:"path"`
+	Line int    `json:"line"` // of the first conflict block
 }
 
 // jsonStatus is hoist status: the plan, and on release targets the live release.
@@ -198,6 +205,9 @@ func planJSON(p app.PlanReport) jsonPlan {
 		CaseClashes: p.CaseClashes, Overlay: filesJSON(p.Overlay)}
 	for _, s := range p.Skipped {
 		out.Skipped = append(out.Skipped, jsonSkip{s.Path, s.Reason})
+	}
+	for _, c := range p.Conflicts {
+		out.Conflicts = append(out.Conflicts, jsonConflict(c))
 	}
 	if l := p.Lock; l != nil {
 		out.Lock = &jsonLock{Owner: l.Owner, Operation: l.Operation, Target: l.Target, AcquiredAt: l.AcquiredAt, ExpiresAt: l.ExpiresAt}

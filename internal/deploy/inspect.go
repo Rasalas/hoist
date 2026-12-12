@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rasalas/hoist/internal/casefold"
+	"github.com/rasalas/hoist/internal/conflict"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/private"
 	"github.com/rasalas/hoist/internal/remote"
@@ -74,6 +75,9 @@ type State struct {
 	// LineEndings is the style (CRLF, LF, mixed) of a server copy that differs
 	// from what was expected only in line endings, which is not drift; else "".
 	LineEndings string
+	// Conflict is the line of the first unresolved conflict block in an
+	// upload that Spec.Conflicts checks, 0 without one (ADR 058).
+	Conflict int
 }
 
 // Inspection is the remote state of a plan, taken before anything is changed.
@@ -203,10 +207,12 @@ func inspectOne(ctx context.Context, c remote.Client, it Item, base BaseFunc, di
 		return st, fmt.Errorf("back up %s: %w", it.Remote, err)
 	}
 	if it.Op == Upload {
-		if size, sum, err := hashFile(it.Local); err == nil && size == st.Size && sum == st.Sum {
+		size, sum, line, err := hashText(it.Local)
+		if err == nil && size == st.Size && sum == st.Sum {
 			st.Same = true
 			return st, nil
 		}
+		st.Conflict = line
 	}
 	if !st.Base.Known || st.Base.matches(st.Size, st.Sum) {
 		return st, nil
@@ -275,6 +281,20 @@ func hashFile(p string) (int64, [32]byte, error) {
 	n, err := io.Copy(h, f)
 	copy(sum[:], h.Sum(nil))
 	return n, sum, err
+}
+
+// hashText is hashFile, and the line of the first conflict block in the file.
+func hashText(p string) (size int64, sum [32]byte, line int, err error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return 0, sum, 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	var s conflict.Scanner
+	size, err = io.Copy(io.MultiWriter(h, &s), f)
+	copy(sum[:], h.Sum(nil))
+	return size, sum, s.Line(), err
 }
 
 type countWriter struct {

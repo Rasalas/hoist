@@ -631,6 +631,7 @@ func (a *App) pushRelease(ctx context.Context, pl *planned, po PushOptions, save
 	}
 	o.spec.Release = rp
 	o.spec.DeleteLimit = releaseDeleteLimit(pl)
+	o.spec.Conflicts = pl.checkConflicts
 	o.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) {
 		m := &meta.Marker{Schema: meta.MarkerSchema, Commit: src.commit, Branch: src.branch, DeployedAt: a.RT.now().UTC().Truncate(time.Second),
 			User: a.localUser(), HoistVersion: a.RT.Version, Target: t.Name, Backup: in.BackupID, Release: id}
@@ -681,6 +682,7 @@ func (a *App) pushRelease(ctx context.Context, pl *planned, po PushOptions, save
 		metaLine = append(metaLine, "live release + explicit paths")
 	}
 	f := &flow{a: a, command: "push", o: o, rep: rep, verb: "Deploy", prep: "to", armed: true, force: po.Force, allowRisky: po.AllowRisky, allowMassDelete: po.AllowMassDelete,
+		allowConflicts: po.AllowConflicts, committed: func(rel string) bool { _, ok := src.overlay[rel]; return !ok },
 		yes: po.Yes && !t.IsLive(), showDiff: po.ShowDiff, whole: true,
 		plan: releasePlanCard("Release", info, metaLine)}
 	f.plan.Summary = true

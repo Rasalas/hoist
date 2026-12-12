@@ -88,6 +88,9 @@ type Target struct {
 	// AllowRisky takes files off it (ADR 033).
 	Risky      []string `toml:"risky,omitempty"`
 	AllowRisky []string `toml:"allow_risky,omitempty"`
+	// AllowConflictMarkers are gitignore-style patterns for files that contain
+	// conflict markers on purpose, such as a page about git (ADR 058).
+	AllowConflictMarkers []string `toml:"allow_conflict_markers,omitempty"`
 	// SiteURL is the public address of the web root, for hoist doctor.
 	SiteURL string `toml:"url,omitempty"`
 	// MaxDeletes and MaxDeletesPercent bound the deletes of a push before it

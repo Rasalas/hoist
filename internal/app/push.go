@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/conflict"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/eol"
 	"github.com/rasalas/hoist/internal/gitdiff"
@@ -34,8 +35,10 @@ type PushOptions struct {
 	AllowRisky bool
 	// AllowMassDelete confirms more deletes than the target's limit (ADR 047).
 	AllowMassDelete bool
-	Plan            bool
-	Apply           string
+	// AllowConflicts uploads files with unresolved conflict markers (ADR 058).
+	AllowConflicts bool
+	Plan           bool
+	Apply          string
 	// NoCache starts the build without the kept composer/npm caches.
 	NoCache bool
 	// Changed lists flags given besides --apply; --apply refuses them.
@@ -97,7 +100,9 @@ func (a *App) dryRun(pl *planned, o PushOptions) error {
 	if !pl.noIncludes && pl.rng != nil && len(pl.sess.Target.Include) > 0 {
 		notes = append(notes, muted("include files are compared with the server only when hoist connects; the dry run leaves them out"))
 	}
-	a.emit(PlanCard{Plan: offlinePlan(pl, o.Delete, o.AllowRisky, notes)})
+	plan := offlinePlan(pl, o.Delete, o.AllowRisky, notes)
+	rep.Conflicts = rowConflicts(plan)
+	a.emit(PlanCard{Plan: plan})
 	a.emit(Remark{Text: "Dry run: nothing was uploaded or deleted."})
 	a.emit(Report{Doc: rep})
 	return nil
@@ -160,6 +165,7 @@ func (a *App) pushOp(ctx context.Context, pl *planned, c remote.Client) (*op, er
 	o.spec.Pulled, o.spec.PulledCopy = pulledSums(pl.pulled), a.pulls(pl.sess.Project.Root).Copy
 	o.spec.Marker = func(in deploy.MarkerInput) ([]byte, bool) { return pl.pushMarker(in), false }
 	o.spec.DeleteLimit = pl.deleteLimit()
+	o.spec.Conflicts = pl.checkConflicts
 	if pl.empty() && len(pl.overlayGone) == 0 {
 		return o, nil
 	}
@@ -271,7 +277,8 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 		}
 	}
 	f := &flow{a: a, command: "push", o: o, rep: rep, verb: "Upload", prep: "to", armed: po.Delete, force: po.Force, allowRisky: po.AllowRisky,
-		allowMassDelete: po.AllowMassDelete, yes: po.Yes && !t.IsLive(), clean: po.Clean, showDiff: po.ShowDiff,
+		allowMassDelete: po.AllowMassDelete, allowConflicts: po.AllowConflicts, committed: func(rel string) bool { return pl.fromCommit[rel] },
+		yes: po.Yes && !t.IsLive(), clean: po.Clean, showDiff: po.ShowDiff,
 		plan: Plan{Title: "Plan", Meta: rangeMeta(pl), Notes: planNotes(pl, o)}}
 	asked := !f.yes && !po.Plan && saved == nil && a.asks()
 	f.plan.Notes = append(f.plan.Notes, pl.overlayNotes(asked, false)...)
@@ -386,6 +393,7 @@ func (a *App) applyPush(ctx context.Context, po PushOptions) error {
 	}
 	o := sp.Options
 	po.Force, po.Clean, po.Delete, po.AllowRisky, po.AllowMassDelete = o.Force, o.Clean, sp.Armed, o.AllowRisky, o.AllowMassDelete
+	po.AllowConflicts = o.AllowConflicts
 	name := a.TargetName
 	if name == "" {
 		name = sp.Target.Name
@@ -575,6 +583,9 @@ func offlinePlan(pl *planned, armed, allowRisky bool, notes []Note) Plan {
 				e, _ := base(it)
 				f.Add, f.Del, f.Lines = gitdiff.Count(e.Content, local)
 				f.LineEndings = eol.Only(e.Content, local)
+				if pl.checkConflicts(it) {
+					f.Conflict = conflict.Line(local)
+				}
 			}
 		}
 		p.Files = append(p.Files, f)
@@ -582,6 +593,9 @@ func offlinePlan(pl *planned, armed, allowRisky bool, notes []Note) Plan {
 	for _, it := range pl.overlayItems(deploy.Upload) {
 		f := File{Path: it.Rel, Size: it.Size, Change: Modified, Risky: it.Risky, Overlay: true,
 			Off: it.Risky != "" && pl.sess.Target.IsLive() && !allowRisky}
+		if it.Size <= maxCountSize && pl.checkConflicts(it) {
+			f.Conflict, _ = conflict.File(it.Local)
+		}
 		p.Files = append(p.Files, f)
 	}
 	for _, it := range append(append([]deploy.Item{}, pl.plan.Deletes...), pl.overlayItems(deploy.Delete)...) {
@@ -599,7 +613,21 @@ func offlinePlan(pl *planned, armed, allowRisky bool, notes []Note) Plan {
 		p.Empty = "Nothing to hoist: no changes in " + rangeLabel(pl) + "."
 	}
 	p.Notes = append(riskyNotes(p.Files, pl.sess.Target.IsLive(), "--allow-risky"), p.Notes...)
+	if n := len(rowConflicts(p)); n > 0 {
+		p.Notes = append([]Note{badNote(conflictTitle(n) + ": a push stops until " + plural(n, "it is", "they are") + " resolved")}, p.Notes...)
+	}
 	return p
+}
+
+// rowConflicts are the rows of a plan with unresolved conflict markers.
+func rowConflicts(p Plan) []ConflictFile {
+	var out []ConflictFile
+	for _, f := range p.Files {
+		if f.Conflict > 0 {
+			out = append(out, ConflictFile{Path: f.Path, Line: f.Conflict})
+		}
+	}
+	return out
 }
 
 // rangeLabel describes the base and range in one line.

@@ -27,6 +27,8 @@ type ReviewInput struct {
 	Plan   view.Plan
 	Armed  bool // deletes start selected
 	Force  bool // files changed on the server do not block
+	// AllowConflicts: files with conflict markers do not block (ADR 058).
+	AllowConflicts bool
 	// Leftovers is the number of temp files of an interrupted run; x removes them first.
 	Leftovers int
 	Clean     bool
@@ -231,6 +233,9 @@ func (m *reviewModel) blocked() string {
 	if n+d+m.in.Extra == 0 {
 		return nothingSelected
 	}
+	if c := m.conflicts(); c > 0 {
+		return fmt.Sprintf("%d selected %s unresolved conflict markers", c, map[bool]string{true: "file has", false: "files have"}[c == 1])
+	}
 	if m.in.Force {
 		return ""
 	}
@@ -252,6 +257,17 @@ func (m *reviewModel) blocked() string {
 		return md
 	}
 	return ""
+}
+
+// conflicts counts the selected uploads whose conflict markers hold the button.
+func (m *reviewModel) conflicts() int {
+	n := 0
+	for i, f := range m.in.Plan.Files {
+		if m.on[i] && f.Conflict > 0 && !m.in.AllowConflicts {
+			n++
+		}
+	}
+	return n
 }
 
 // massDelete is MassDelete for the selected deletes, computed once per selection.
@@ -282,6 +298,16 @@ func plural(n int, s string) string {
 func (m *reviewModel) question() (string, string) {
 	n, d, size := m.counts()
 	if b := m.blocked(); b != "" && n+d+m.in.Extra > 0 {
+		if m.conflicts() > 0 {
+			const flag = "re-run with --allow-conflict-markers"
+			switch {
+			case m.in.Alt != "":
+				return b, m.in.AltKey + " opens the editor again; or " + flag
+			case m.in.Whole:
+				return b, "resolve them and push again, or " + flag
+			}
+			return b, "resolve them and push again, deselect, or " + flag
+		}
 		if m.massBlocked() {
 			if m.in.Whole {
 				return b, "m confirms the deletes"

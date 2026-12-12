@@ -372,11 +372,11 @@ func (Releases) Prepare(ctx context.Context, c remote.Client, spec Spec, backupD
 			st.Exists = true
 			st.Sum, _ = parseSum(sum)
 			st.Base = Expect{Known: true, Exists: true, Sum: st.Sum}
-			_, local, err := hashFile(it.Local)
+			_, local, line, err := hashText(it.Local)
 			if err != nil {
 				return nil, err
 			}
-			st.Same = hexSum(local) == sum && !hot[it.Rel]
+			st.Same, st.Conflict = hexSum(local) == sum && !hot[it.Rel], line
 		}
 		in.add(st)
 	}
@@ -620,8 +620,9 @@ func (Releases) Execute(ctx context.Context, c remote.Client, job *Job, on func(
 
 // treeFile is one file of the new release.
 type treeFile struct {
-	item Item
-	sum  string
+	item     Item
+	sum      string
+	conflict int // line of the first conflict block
 }
 
 func (r *releaseRun) fail(stage Stage, err error) {
@@ -767,11 +768,11 @@ func (r *releaseRun) tree() (map[string]treeFile, error) {
 		if _, ok := sharedRel(r.rp.Shared, it.Rel); ok {
 			return nil
 		}
-		_, sum, err := hashFile(it.Local)
+		_, sum, line, err := hashText(it.Local)
 		if err != nil {
 			return err
 		}
-		tree[it.Rel] = treeFile{item: it, sum: hexSum(sum)}
+		tree[it.Rel] = treeFile{item: it, sum: hexSum(sum), conflict: line}
 		return nil
 	}
 	leftOut := map[string]bool{}
@@ -811,6 +812,12 @@ func (r *releaseRun) tree() (map[string]treeFile, error) {
 		}
 		if err := add(it); err != nil {
 			r.fail(StageRelease, err)
+			return nil, err
+		}
+	}
+	if r.rp.Build != nil && !r.rp.Partial {
+		if err := r.buildConflicts(tree); err != nil {
+			r.fail(StageBuild, err)
 			return nil, err
 		}
 	}

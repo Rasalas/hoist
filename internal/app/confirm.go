@@ -47,14 +47,16 @@ type Secrets interface {
 
 // Review is the confirmation of a plan.
 type Review struct {
-	Verb      string // primary button: "Upload", "Roll back", "Restore"
-	Target    string
-	Env       string
-	Plan      Plan
-	Armed     bool // deletes start selected
-	Force     bool
-	Leftovers int // temp files of an interrupted run next to the items
-	Clean     bool
+	Verb   string // primary button: "Upload", "Roll back", "Restore"
+	Target string
+	Env    string
+	Plan   Plan
+	Armed  bool // deletes start selected
+	Force  bool
+	// AllowConflicts: rows with conflict markers do not block (ADR 058).
+	AllowConflicts bool
+	Leftovers      int // temp files of an interrupted run next to the items
+	Clean          bool
 	// Ask phrases the question for a selection.
 	Ask func(files, deletes int, size int64) string
 	// Diff returns the unified diff of an upload (del false) or delete.

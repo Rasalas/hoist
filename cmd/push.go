@@ -56,7 +56,13 @@ keeps them selected (also in --plan).
 A push that deletes unusually many files (more than max_deletes, default 50,
 or max_deletes_percent of the target's files, default 20) needs one more
 step: m in the review, or --allow-mass-delete. --yes, --plan and --apply
-refuse such a run without the flag; --force does not replace it.`,
+refuse such a run without the flag; --force does not replace it.
+
+A file with unresolved conflict markers (<<<<<<<, =======, >>>>>>>) is never
+uploaded: the push stops (exit 2) until the file is resolved or deselected in
+the review. --allow-conflict-markers uploads it anyway (also in --plan), and
+allow_conflict_markers in the config names files that contain such markers on
+purpose, like a page about git. --force does not replace either.`,
 		Example: `  hoist push
   hoist push --dry-run
   hoist push wp-content/themes/acme/style.css
@@ -84,6 +90,7 @@ refuse such a run without the flag; --force does not replace it.`,
 	f.BoolVar(&o.NoCache, "no-cache", false, "release targets: build without the kept composer/npm caches")
 	f.BoolVar(&o.AllowRisky, "allow-risky", false, "keep risky files (dumps, .env, archives, keys) selected on LIVE targets")
 	f.BoolVar(&o.AllowMassDelete, "allow-mass-delete", false, "confirm more deletes than the target's max_deletes limits (also in --plan)")
+	f.BoolVar(&o.AllowConflicts, "allow-conflict-markers", false, "upload files that contain unresolved conflict markers (also in --plan)")
 	addPlanApplyFlags(cmd, &o.Plan, &o.Apply)
 	return cmd
 }

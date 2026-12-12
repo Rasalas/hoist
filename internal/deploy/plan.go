@@ -104,6 +104,7 @@ type Mapper struct {
 	includeDirs     []string
 	includeAnywhere bool
 	risky           riskRules
+	allowConflicts  *ignore.Matcher
 }
 
 // NewMapper builds the mapper and ignore rules for t: hoist's built-ins,
@@ -129,6 +130,8 @@ func NewMapper(projectRoot string, t *config.Target) (*Mapper, error) {
 	m := &Mapper{LocalDir: local, Target: t, all: all, builtin: ignore.New(projectRoot), targetIg: &ignore.Matcher{}, fileIg: fileIg}
 	m.targetIg.Add(local, t.Ignore...)
 	m.risky = newRiskRules(local, t.Risky, t.AllowRisky)
+	m.allowConflicts = &ignore.Matcher{}
+	m.allowConflicts.Add(local, t.AllowConflictMarkers...)
 	if len(t.Include) > 0 {
 		m.include = &ignore.Matcher{}
 		m.include.Add(local, t.Include...)

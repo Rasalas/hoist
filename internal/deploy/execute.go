@@ -75,6 +75,9 @@ type Job struct {
 	// Release is the release a release strategy builds or switches to.
 	Release *ReleasePlan
 	Hooks   *Hooks
+	// Conflicts says which files of a build must not carry unresolved
+	// conflict markers; nil checks none.
+	Conflicts func(Item) bool
 	// Includes is the include manifest before the run (nil without one) and
 	// IncludesRaw its bytes; Identical are uploads the server already had.
 	// The run updates the manifest for the files it touches (ADR 029).

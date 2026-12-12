@@ -2,6 +2,29 @@
 
 All notable changes to hoist. Versions follow from the commit messages (Conventional Commits).
 
+## 0.3.0 (2026-12-12)
+
+### Features
+
+- one definition of "the same apart from line endings"
+- verify counts other line endings as a match, not a mismatch
+- diffs and line counts ignore line endings and name them
+- a server copy with other line endings is not drift
+- pull and get see past line endings
+- list the versions a path ever had in git
+- find ignored copies on the server
+- verify --extra lists ignored files from git still on the server
+- clean --ignored removes ignored files from git on the server
+
+### Fixes
+
+- uploads over FTPS from Linux no longer end in a connection reset
+
+### Documentation
+
+- line endings (ADR 054) and files that stay in the repository
+- ignored files still on the server (ADR 055)
+
 ## 0.2.0 (2026-12-11)
 
 ### Features

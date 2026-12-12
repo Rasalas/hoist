@@ -466,7 +466,7 @@ type Checked struct {
 	Leftovers        []string // removed first; empty unless Clean
 	Forced           []State  // drift that --force overrides
 	RiskyLeftOut     []Item   // risky uploads of a LIVE run that do not run
-	// PruneDirs are the folders the include deletes leave empty, deepest first.
+	// PruneDirs are the folders the deletes of include files and ignored copies leave empty, deepest first.
 	PruneDirs []string
 }
 
@@ -514,7 +514,7 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 		dels = casePairs(dels) // deletes of case-only renames need no arming
 	}
 	if req.Confirm != ConfirmInteractive && !IsWholeRelease(p.strategy) {
-		dels = withoutOverlay(dels) // only a person deletes what hoist recorded as uploaded uncommitted
+		dels = withoutByHand(dels) // only a person deletes files uploaded uncommitted or no longer in git
 	}
 	if ch.Deletes, err = p.subset("delete", dels, p.deletes); err != nil {
 		return Checked{}, err
@@ -549,11 +549,11 @@ func (p *Prepared) Check(req Request) (Checked, error) {
 	return ch, nil
 }
 
-// withoutOverlay drops the deletes a push added from the recorded overlay.
-func withoutOverlay(items []Item) []Item {
+// withoutByHand drops the deletes only a person may select (Item.ByHand).
+func withoutByHand(items []Item) []Item {
 	var out []Item
 	for _, it := range items {
-		if !(it.Op == Delete && it.Overlay) {
+		if !it.ByHand() {
 			out = append(out, it)
 		}
 	}

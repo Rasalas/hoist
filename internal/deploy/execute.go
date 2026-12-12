@@ -67,7 +67,7 @@ type Job struct {
 	// Mkdirs are folders to create in phase 2; Inspection.NewDirs lists
 	// every missing level so a rollback removes them again.
 	Mkdirs []string
-	// PruneDirs are folders the include deletes leave empty, deepest first;
+	// PruneDirs are folders the deletes leave empty (Inspection.EmptiedDirs), deepest first;
 	// they are removed after the deletes and recorded in the manifest.
 	PruneDirs []string
 	// LeftOut are risky uploads the gate left out on LIVE.

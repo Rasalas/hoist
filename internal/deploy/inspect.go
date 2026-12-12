@@ -34,6 +34,11 @@ type Expect struct {
 	// server file holding it is expected too (ADR 045).
 	Pulled     string
 	pulledCopy func() ([]byte, bool) // the content Pulled names
+	// Earlier calls match with other content that is expected too, until one
+	// matches: every version git ever had of an ignored copy (ADR 055).
+	Earlier func(match func(content []byte) bool) error
+	// Differs replaces the drift message for other content.
+	Differs string
 }
 
 // ExpectContent expects exactly b.
@@ -210,13 +215,16 @@ func inspectOne(ctx context.Context, c remote.Client, it Item, base BaseFunc, di
 		st.Pulled = true
 		return st, nil
 	}
-	if st.Base.Exists {
+	switch {
+	case st.Base.Differs != "":
+		st.Drift = st.Base.Differs
+	case st.Base.Exists:
 		since := st.Base.Since
 		if since == "" {
 			since = "the base"
 		}
 		st.Drift = "changed on the server since " + since
-	} else {
+	default:
 		st.Drift = "already exists on the server with different content"
 	}
 	return st, st.acceptLineEndings(filepath.Join(dir, filepath.FromSlash(st.Saved)))
@@ -312,9 +320,9 @@ func InspectDirs(ctx context.Context, c remote.Client, dirs []string) (*Inspecti
 }
 
 // EmptiedDirs are the folders a run leaves empty, deepest first: below the
-// remote root, above an include delete, and listing only include deletes,
-// leftovers in gone and folders that are emptied too. A folder that an
-// upload or a new folder lands in is kept.
+// remote root, above a delete of an include file or ignored copy, and
+// listing only such deletes, leftovers in gone and folders that are emptied
+// too. A folder that an upload or a new folder lands in is kept.
 func (in *Inspection) EmptiedDirs(root string, ups, dels []Item, gone, mkdirs []string) []string {
 	root = path.Clean(root)
 	above := func(p string, each func(d string)) {
@@ -324,7 +332,12 @@ func (in *Inspection) EmptiedDirs(root string, ups, dels []Item, gone, mkdirs []
 	}
 	removed, cand, keep := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, it := range dels {
-		if it.Include {
+		if it.Ignored && keepsFolder(path.Base(it.Remote)) {
+			d := path.Dir(it.Remote)
+			keep[d] = true
+			above(d, func(d string) { keep[d] = true })
+		}
+		if it.Include || it.Ignored {
 			removed[it.Remote] = true
 			above(it.Remote, func(d string) { cand[d] = true })
 		}

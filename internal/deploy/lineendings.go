@@ -1,6 +1,10 @@
 package deploy
 
-import "github.com/rasalas/hoist/internal/eol"
+import (
+	"crypto/sha256"
+
+	"github.com/rasalas/hoist/internal/eol"
+)
 
 // acceptLineEndings clears st's drift when the server copy saved at file
 // equals, apart from line endings, the expected content, the content hoist
@@ -13,6 +17,11 @@ func (st *State) acceptLineEndings(file string) error {
 	server, err := eol.OfFile(file)
 	if err != nil {
 		return err
+	}
+	if st.Base.Earlier != nil {
+		if done, err := st.acceptEarlier(server); done || err != nil {
+			return err
+		}
 	}
 	style := server.Style()
 	if style == "" {
@@ -34,4 +43,23 @@ func (st *State) acceptLineEndings(file string) error {
 		}
 	}
 	return nil
+}
+
+// acceptEarlier clears st's drift when the server copy is any version the
+// expectation offers; an exact one wins over one with other line endings.
+func (st *State) acceptEarlier(server eol.Digest) (bool, error) {
+	exact, text := false, false
+	err := st.Base.Earlier(func(b []byte) bool {
+		exact = int64(len(b)) == st.Size && sha256.Sum256(b) == st.Sum
+		text = text || server.Style() != "" && eol.Of(b).Same(server)
+		return exact
+	})
+	if err != nil || !exact && !text {
+		return false, err
+	}
+	st.Drift = ""
+	if !exact {
+		st.LineEndings = server.Style()
+	}
+	return true, nil
 }

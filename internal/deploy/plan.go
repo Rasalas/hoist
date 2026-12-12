@@ -54,7 +54,15 @@ type Item struct {
 	// Pulled marks an upload a push adds because hoist pull merged the
 	// server's version into the working-tree file (ADR 045).
 	Pulled bool
+	// Ignored marks the delete of an ignored copy (hoist clean --ignored, ADR 055).
+	Ignored bool
+	// Gone marks an ignored copy that the current commit no longer has; like
+	// Overlay, it runs only when a person selects it.
+	Gone bool
 }
+
+// ByHand reports whether only a person may select the delete, on its own row.
+func (it Item) ByHand() bool { return it.Op == Delete && (it.Overlay || it.Gone) }
 
 // Skip is a change that will not be deployed.
 type Skip struct {
@@ -89,6 +97,7 @@ type Mapper struct {
 	all      *ignore.Matcher // built-ins, ignore file, target ignore
 	builtin  *ignore.Matcher // .git, .vscode, .hoist
 	targetIg *ignore.Matcher // the target's ignore patterns alone
+	fileIg   *ignore.Matcher // the ignore file alone
 	include  *ignore.Matcher // nil without include patterns
 	// includeDirs are literal leading directories of anchored include
 	// patterns; includeAnywhere is set by unanchored ones.
@@ -110,11 +119,14 @@ func NewMapper(projectRoot string, t *config.Target) (*Mapper, error) {
 	if !filepath.IsAbs(ignoreFile) {
 		ignoreFile = filepath.Join(projectRoot, ignoreFile)
 	}
-	if err := all.AddFile(ignoreFile); err != nil {
-		return nil, fmt.Errorf("ignore file: %w", err)
+	fileIg := &ignore.Matcher{}
+	for _, ig := range []*ignore.Matcher{all, fileIg} {
+		if err := ig.AddFile(ignoreFile); err != nil {
+			return nil, fmt.Errorf("ignore file: %w", err)
+		}
 	}
 	all.Add(local, t.Ignore...)
-	m := &Mapper{LocalDir: local, Target: t, all: all, builtin: ignore.New(projectRoot), targetIg: &ignore.Matcher{}}
+	m := &Mapper{LocalDir: local, Target: t, all: all, builtin: ignore.New(projectRoot), targetIg: &ignore.Matcher{}, fileIg: fileIg}
 	m.targetIg.Add(local, t.Ignore...)
 	m.risky = newRiskRules(local, t.Risky, t.AllowRisky)
 	if len(t.Include) > 0 {

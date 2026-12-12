@@ -30,6 +30,7 @@ const (
 	KindRestore  = "restore" // hoist restore from a snapshot
 	KindMkdir    = "mkdir"   // a folder created from the remote picker
 	KindMark     = "mark"    // hoist mark wrote the deploy marker
+	KindClean    = "clean"   // hoist clean --ignored removed ignored copies
 	KindDocroot  = "docroot" // hoist docroot replaced the web folder by a link
 	// KindDocrootRemoval: hoist docroot --remove-old deleted the folder set aside.
 	KindDocrootRemoval = "docroot-removal"

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/remote"
@@ -357,6 +358,8 @@ func TestCleanIgnoredOnReleases(t *testing.T) {
 	mustGet(t, mem.Mem, "/www/releases/"+first+"/docs/setup.md")
 
 	// The same commit makes a new release: what is ignored counts as a change.
+	// Release names count seconds, and a fast run pushes twice in one.
+	testRuntime(t).Now = func() time.Time { return time.Now().Add(time.Minute) }
 	if out, errOut, code := run(t, dir, "push", "--yes"); code != 0 || currentRelease(t, mem) == first {
 		t.Fatalf("push: %d\n%s%s", code, out, errOut)
 	}

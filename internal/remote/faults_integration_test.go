@@ -260,3 +260,26 @@ func TestFaultPermanentErrorsAreNotRetried(t *testing.T) {
 		})
 	}
 }
+
+// Closing the data connection with unread session tickets reset it on Linux,
+// and vsftpd refused most uploads of this size.
+func TestUploadsOverTLSArriveWhole(t *testing.T) {
+	for _, s := range faultServers[1:4] {
+		t.Run(s.name, func(t *testing.T) {
+			c, _, _ := faultClient(t, s)
+			body := bytes.Repeat([]byte("invoice line 0123456789\n"), 12<<10)
+			for i := range 10 {
+				p := fmt.Sprintf("www/whole-%d.txt", i)
+				if err := c.Upload(ctx, bytes.NewReader(body), p); err != nil {
+					t.Fatal(err)
+				}
+				if e, err := c.Stat(ctx, p); err != nil || e.Size != int64(len(body)) {
+					t.Fatalf("%s has %d of %d bytes: %v", p, e.Size, len(body), err)
+				}
+				if err := c.Remove(ctx, p); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}

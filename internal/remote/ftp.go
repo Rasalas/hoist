@@ -186,11 +186,10 @@ func (c *ftpControl) dial(network, addr string) (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		conn = &idleConn{Conn: conn, idle: c.idle}
 		if c.tls == nil {
-			return conn, nil
+			return &idleConn{Conn: conn, idle: c.idle}, nil
 		}
-		return tls.Client(conn, c.tls), nil
+		return tls.Client(&idleConn{Conn: &drainedConn{conn}, idle: c.idle}, c.tls), nil
 	}
 	raw, err := c.netDial(c.ctx, network, addr)
 	if err != nil {
@@ -204,6 +203,20 @@ func (c *ftpControl) dial(network, addr string) (net.Conn, error) {
 		return tls.Client(conn, c.tls), nil
 	}
 	return conn, nil
+}
+
+// drainedConn ends a TLS data connection without a TCP reset. An upload never
+// reads the server's session tickets; Linux answers a close with unread data
+// by a reset, and the server loses the end of the file (vsftpd: 426).
+type drainedConn struct{ net.Conn }
+
+func (c *drainedConn) Close() error {
+	if hc, ok := c.Conn.(interface{ CloseWrite() error }); ok && hc.CloseWrite() == nil {
+		// Bounded, so giving up a download does not fetch the rest.
+		_ = c.Conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, _ = io.CopyN(io.Discard, c.Conn, 64<<10)
+	}
+	return c.Conn.Close()
 }
 
 // idleConn sets a fresh deadline of idle before every read and write, so a

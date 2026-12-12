@@ -78,8 +78,7 @@ echo "capturing drift" >&2
 demo drift 92 40
 run 'hoist push'
 wait_for 'p on a row merges'
-key Up; wait_for 'space toggle'
-key Down Down; sleep 0.3
+key Up; wait_for 'p pull' # the last row
 key p; wait_for "merged with the server's change"
 key Enter; wait_for '@@'
 snap drift-merged
@@ -112,7 +111,7 @@ for word in h o i s t ' ' p u s h; do
   frame type
 done
 key Enter; wait_for '› Upload'; frame plan
-key Up; wait_for 'space toggle'; frame files
+key Home; wait_for 'space deselect'; frame files
 key Enter; wait_for '@@'; frame diff
 key Escape; wait_gone '@@'; key Escape; wait_for 'enter upload'; frame back
 key Enter; wait_for 'Done ·'; frame 'done'

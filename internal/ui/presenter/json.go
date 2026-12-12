@@ -128,6 +128,10 @@ type jsonFile struct {
 	Overlay bool `json:"overlay,omitempty"`
 	// Pulled marks an upload the pulled record added (ADR 045).
 	Pulled bool `json:"pulled,omitempty"`
+	// Ignored marks an ignored copy (hoist clean --ignored, ADR 055), Gone
+	// one that the current commit no longer has.
+	Ignored bool `json:"ignored,omitempty"`
+	Gone    bool `json:"gone,omitempty"`
 }
 
 // jsonIncludeCheck says how a range push compared include files (ADR 029).
@@ -207,7 +211,7 @@ func planJSON(p app.PlanReport) jsonPlan {
 func filesJSON(items []deploy.Item) []jsonFile {
 	out := []jsonFile{}
 	for _, it := range items {
-		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size, Include: it.Include, CaseOf: it.CaseOf, Risky: it.Risky, Overlay: it.Overlay, Pulled: it.Pulled}
+		f := jsonFile{Path: it.Rel, Kind: it.Kind.String(), Size: it.Size, Include: it.Include, CaseOf: it.CaseOf, Risky: it.Risky, Overlay: it.Overlay, Pulled: it.Pulled, Ignored: it.Ignored, Gone: it.Gone}
 		if it.Kind == gitdiff.Renamed {
 			f.OldPath = it.OldRel
 		}
@@ -370,12 +374,18 @@ type jsonVerify struct {
 	Overlay []deploy.Check `json:"overlay"`
 	// LineEndings are files that differ only in line endings; they count as matching (ADR 054).
 	LineEndings []deploy.Check `json:"line_endings"`
-	Error       string         `json:"error,omitempty"`
+	// Ignored are files from git that the target ignores and the server still
+	// has (--extra); they do not change the result (ADR 055).
+	Ignored []deploy.Check `json:"ignored"`
+	Error   string         `json:"error,omitempty"`
 }
 
 func verifyJSON(v *app.VerifyReport) jsonVerify {
 	out := jsonVerify{Schema: Schema, Command: "verify", Target: targetJSON(v.Target), Ref: v.Ref, Commit: v.Commit, Scope: v.Scope, Base: baseJSON(v.Base),
-		Fast: v.Fast, Checked: v.Checked, Result: v.Result, ExitCode: v.ExitCode, Problems: v.Problems, Extra: v.Extra, ExtraDone: v.ExtraDone, Error: v.Error, Overlay: v.Overlay, LineEndings: v.LineEndings}
+		Fast: v.Fast, Checked: v.Checked, Result: v.Result, ExitCode: v.ExitCode, Problems: v.Problems, Extra: v.Extra, ExtraDone: v.ExtraDone, Error: v.Error, Overlay: v.Overlay, LineEndings: v.LineEndings, Ignored: v.Ignored}
+	if out.Ignored == nil {
+		out.Ignored = []deploy.Check{}
+	}
 	if out.LineEndings == nil {
 		out.LineEndings = []deploy.Check{}
 	}

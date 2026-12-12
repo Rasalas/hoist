@@ -45,7 +45,8 @@ $ hoist verify --extra --json
   ],
   "extra_checked": true,
   "overlay": [],
-  "line_endings": []
+  "line_endings": [],
+  "ignored": []
 }
 --- stderr
 exit 3

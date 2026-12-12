@@ -66,7 +66,7 @@ type SavedRef struct {
 	Path      string // relative to the project root, slash-separated
 }
 
-// RunReport is the result of push, rollback, restore and mark.
+// RunReport is the result of push, rollback, restore, mark and clean --ignored.
 type RunReport struct {
 	PlanReport
 	Result        string // complete, unchanged, restored, inconsistent, marker-failed, drift, nothing, planned, dry-run, mismatch, error
@@ -133,8 +133,11 @@ type VerifyReport struct {
 	Overlay []deploy.Check
 	// LineEndings are files that differ only in line endings (ADR 054); they are not mismatches.
 	LineEndings []deploy.Check
-	ExtraDone   bool
-	Error       string
+	// Ignored are files from git the target ignores and the server still has
+	// (--extra, ADR 055); they are not mismatches.
+	Ignored   []deploy.Check
+	ExtraDone bool
+	Error     string
 }
 
 // BackupList is hoist rollback --list.

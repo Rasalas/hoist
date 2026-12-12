@@ -41,7 +41,8 @@ $ hoist verify --json
       "local_eol": "LF",
       "remote_eol": "CRLF"
     }
-  ]
+  ],
+  "ignored": []
 }
 --- stderr
 --- exit 0

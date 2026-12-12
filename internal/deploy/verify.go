@@ -40,6 +40,8 @@ const (
 	VerifyOverlay = "overlay"
 	// VerifyLineEndings: text that differs only in line endings (ADR 054).
 	VerifyLineEndings = "line-endings"
+	// VerifyIgnored: from git, ignored by the target and still on the server (ADR 055).
+	VerifyIgnored = "ignored"
 )
 
 // Check is the verdict for one file.
@@ -57,6 +59,8 @@ type Check struct {
 	// MaybeLineEndings is set when line endings alone could explain the size
 	// of a VerifyDiffers file whose content was not compared (Fast).
 	MaybeLineEndings bool `json:"maybe_line_endings,omitempty"`
+	// Gone is set when the current commit no longer has a VerifyIgnored file.
+	Gone bool `json:"gone,omitempty"`
 }
 
 // VerifyOptions tune Verify.

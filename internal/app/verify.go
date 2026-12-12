@@ -195,6 +195,9 @@ func (a *App) compare(ctx context.Context, c remote.Client, pl *planned, o Verif
 				rep.Extra = append(rep.Extra, ch)
 			}
 		}
+		if err := a.verifyIgnored(ctx, c, pl, o.Paths, rep); err != nil {
+			return Failure(err)
+		}
 		rep.ExtraDone = true
 	}
 	rep.Result, rep.ExitCode = "match", ExitOK
@@ -443,6 +446,7 @@ func verifyMessage(pl *planned, rep *VerifyReport, more ...Note) Message {
 	if shown > 200 {
 		notes = append(notes, muted(fmt.Sprintf("and %d more (--json lists all)", shown-200)))
 	}
+	notes = append(notes, ignoredNotes(rep)...)
 	notes = append(notes, lineEndingNotes(rep, maybe)...)
 	notes = append(notes, more...)
 	if rep.Result == "match" {
@@ -463,6 +467,9 @@ func verifyMessage(pl *planned, rep *VerifyReport, more ...Note) Message {
 		if rep.ExtraDone {
 			msg += "; no extra files on the server"
 		}
+		if k := len(rep.Ignored); k > 0 {
+			msg += "; " + ignoredCount(k)
+		}
 		if k := len(rep.Overlay); k > 0 {
 			msg += fmt.Sprintf("; %d uploaded uncommitted as recorded", k)
 		}
@@ -473,6 +480,9 @@ func verifyMessage(pl *planned, rep *VerifyReport, more ...Note) Message {
 		fmt.Sprintf("%d extra on the server", len(rep.Extra))}
 	if k := len(rep.LineEndings); k > 0 {
 		title = append(title, fmt.Sprintf("%d with other line endings", k))
+	}
+	if k := len(rep.Ignored); k > 0 {
+		title = append(title, ignoredCount(k))
 	}
 	return Message{Kind: MessageFail, Notes: notes, Title: title}
 }

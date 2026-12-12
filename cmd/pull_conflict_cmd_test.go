@@ -190,6 +190,22 @@ func TestPullOneSideLeavesMergedFilesAlone(t *testing.T) {
 	}
 }
 
+// After --ours the push replaces the server's change and does not call it merged.
+func TestPushAfterOursNamesTheReplacedChange(t *testing.T) {
+	t.Parallel()
+	dir, mem := pullConflicted(t)
+	if out, _, code := run(t, dir, "pull", "--ours"); code != 0 || !strings.Contains(out, "Put back your version of 1 file") {
+		t.Fatalf("code %d\n%s", code, out)
+	}
+	out, errOut, code := run(t, dir, "push", "--yes")
+	if code != 0 || !strings.Contains(out, "(replaces the server's change)") || strings.Contains(out, "merged with the server") {
+		t.Fatalf("push: code %d\n%s\n%s", code, out, errOut)
+	}
+	if got := mustGet(t, mem, "/www/index.php"); got != pullOurs {
+		t.Errorf("server = %q", got)
+	}
+}
+
 // Without the kept copy --ours cannot know the earlier version.
 func TestPullOursWithoutTheKeptCopy(t *testing.T) {
 	t.Parallel()

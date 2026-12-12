@@ -455,7 +455,7 @@ func (pu *puller) one(it deploy.Item, theirs []byte) (PullFile, pulled, error) {
 		}
 		pu.changed[it.Rel] = true
 	}
-	rec := PulledFile{SHA256: sum, Size: int64(len(theirs)), PulledAt: pu.a.RT.now().UTC().Truncate(1e9), Base: pu.base}
+	rec := PulledFile{SHA256: sum, Size: int64(len(theirs)), PulledAt: pu.a.RT.now().UTC().Truncate(1e9), Base: pu.base, Kept: f.Status == PullOurs}
 	if f.Status == PullConflict {
 		f.Line = conflict.Line(next)
 		rec.Marked, rec.Ours = deploy.SumBytes(next), f.Backup
@@ -674,6 +674,9 @@ func pullMessage(pu *puller, rep *PullReport) Message {
 	case len(pu.next) > 0:
 		notes = append(notes, textNote("hoist push uploads these files; it expects the server's version now instead of reporting drift"))
 		title := fmt.Sprintf("Pulled %d %s from the server", len(pu.next), plural(len(pu.next), "file"))
+		if pu.ours {
+			title = fmt.Sprintf("Put back your version of %d %s", written, plural(written, "file"))
+		}
 		if written == 0 {
 			title = fmt.Sprintf("Recorded %d %s", len(pu.next), plural(len(pu.next), "file"))
 		}
@@ -783,6 +786,7 @@ func (rp *reviewPull) row(i int) PullRow {
 		rp.diffs[i] = d
 	}
 	rp.merged = append(rp.merged, it.Rel)
+	delete(rp.o.kept, it.Rel)
 	rp.rows[i] = rp.o.planFile(it)
 	return PullRow{File: rp.rows[i]}
 }

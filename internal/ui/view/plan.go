@@ -44,6 +44,7 @@ type File struct {
 	// too is selected only on its own row.
 	Gone   bool
 	Pulled bool // merged with the server's change by hoist pull
+	Kept   bool // with Pulled: hoist pull --ours kept the local version instead
 	// LineEndings marks an upload that changes only line endings.
 	LineEndings bool
 	// Conflict is the line of the first unresolved conflict block, 0 without one.
@@ -302,6 +303,8 @@ func fileRow(th theme.Theme, f File) Row {
 	case f.ByHand():
 		r.Hint = f.ByHandHint()
 	case f.Pulled && f.Conflict > 0: // not merged yet, the line below says it
+	case f.Pulled && f.Kept:
+		r.Note = "(" + KeptNote + ")"
 	case f.Pulled:
 		r.Note = "(" + PulledNote + ")"
 	case f.Overlay:
@@ -341,6 +344,9 @@ func num(th theme.Theme, n int, sign string, off bool) string {
 
 // PulledNote marks a row hoist pull merged with the server's change.
 const PulledNote = "merged with the server"
+
+// KeptNote marks a row whose local version hoist pull --ours kept.
+const KeptNote = "replaces the server's change"
 
 // PulledHint is the line below a row p merged in the review.
 const PulledHint = "merged with the server's change; enter shows what came from the server"

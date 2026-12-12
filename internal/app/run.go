@@ -23,11 +23,12 @@ type op struct {
 	client    remote.Client
 	spec      deploy.Spec
 	prep      *deploy.Prepared
-	baseLabel string       // e.g. "base a1b2c3d" for diff headers
-	baseNote  string       // why drift is not checked, if it is not
-	marked    bool         // the run wrote or removed the deploy marker
-	tasks     *ReleaseInfo // the tasks of a file-phase run, for the plan card
-	agent     bool         // a task runs through the temporary PHP agent (ADR 052)
+	baseLabel string          // e.g. "base a1b2c3d" for diff headers
+	baseNote  string          // why drift is not checked, if it is not
+	marked    bool            // the run wrote or removed the deploy marker
+	tasks     *ReleaseInfo    // the tasks of a file-phase run, for the plan card
+	kept      map[string]bool // uploads that replace the server's change (hoist pull --ours)
+	agent     bool            // a task runs through the temporary PHP agent (ADR 052)
 }
 
 // newOp starts a run; the deploy lock, if held, renews between its steps.
@@ -150,6 +151,7 @@ func (o *op) planFile(it deploy.Item) File {
 	f := File{Path: it.Rel, Size: it.Size, Include: it.Include, Risky: it.Risky, Overlay: it.Overlay, Gone: it.Gone}
 	st := o.state(it)
 	f.Pulled = it.Pulled || st.Pulled
+	f.Kept = f.Pulled && o.kept[it.Rel]
 	f.Drift, f.Conflict = st.Drift, st.Conflict
 	if it.Op == deploy.Delete {
 		f.Change, f.CaseOf = Removed, it.CaseOf

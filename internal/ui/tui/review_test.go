@@ -415,8 +415,10 @@ func TestReviewStopsAtConflictMarkers(t *testing.T) {
 
 // A resolved pulled file reads as merged and needs no further step.
 func TestReviewOfAResolvedFile(t *testing.T) {
-	m := ready(ReviewInput{Target: "prod", Plan: view.Plan{Title: "Plan", Files: []view.File{{Path: "coupons.php", Sym: view.Modified, Size: 10, Pulled: true}}}})
-	if f := ansi.Strip(m.View()); !strings.Contains(f, "merged with the server") {
+	m := ready(ReviewInput{Target: "prod", Plan: view.Plan{Title: "Plan", Files: []view.File{{Path: "coupons.php", Sym: view.Modified, Size: 10, Pulled: true}}},
+		Pull: func(int) PullResult { return PullResult{} }})
+	// Only p in the review has a diff of what came from the server.
+	if f := ansi.Strip(m.View()); !strings.Contains(f, "(merged with the server)") || strings.Contains(f, view.PulledHint) {
 		t.Errorf("frame:\n%s", f)
 	}
 	send(m, "enter")

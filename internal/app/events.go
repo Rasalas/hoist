@@ -150,6 +150,8 @@ type File struct {
 	Gone bool
 	// Pulled marks a file hoist pull merged with the server's change (ADR 045).
 	Pulled bool
+	// Kept marks one where hoist pull --ours kept the local version instead.
+	Kept bool
 	// LineEndings marks an upload that changes only line endings (ADR 054).
 	LineEndings bool
 	// Conflict is the line of the first unresolved conflict block, 0 without one (ADR 058).

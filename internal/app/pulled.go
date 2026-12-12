@@ -35,6 +35,8 @@ type PulledFile struct {
 	// --ours puts back (ADR 058).
 	Marked string `json:"marked,omitempty"`
 	Ours   string `json:"ours,omitempty"`
+	// Kept: --ours kept the local version, which replaces the server's change.
+	Kept bool `json:"kept,omitempty"`
 }
 
 type pulledDoc struct {
@@ -181,6 +183,17 @@ func pulledSums(rec map[string]PulledFile) map[string]string {
 	out := map[string]string{}
 	for p, f := range rec {
 		out[p] = f.SHA256
+	}
+	return out
+}
+
+// keptPaths are the recorded paths whose local version --ours kept.
+func keptPaths(rec map[string]PulledFile) map[string]bool {
+	out := map[string]bool{}
+	for p, f := range rec {
+		if f.Kept {
+			out[p] = true
+		}
 	}
 	return out
 }

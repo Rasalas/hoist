@@ -214,8 +214,9 @@ way, with exit 129 and 143.
   merged note below: nothing is merged yet.
 - **Merged with the server**: an upload that `hoist pull` (or `p` in the
   review) merged with the server's change shows `(merged with the server)` in
-  muted text after the path; in the review a muted line below it reads
+  muted text after the path; below a row that `p` merged, a muted line reads
   `merged with the server's change; enter shows what came from the server`.
+  After `hoist pull --ours` the row shows `(replaces the server's change)`.
 - **Up to 20 rows** (the budget): every file with its full path, uploads, then
   deletes. No folder rows.
 - **More rows in the review: a tree.** Folders first, then files. An open

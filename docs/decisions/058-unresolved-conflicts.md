@@ -32,6 +32,7 @@ The way out did not work either. The conflict card advised `--theirs` or `--ours
 - "Theirs" is what the server has now. "Ours" is the local file from before the pull that wrote the markers, not the file with the markers.
 - Both work with and without paths. A file pull merged or a person resolved stays as it is; `hoist get` is the command that takes the server's version over it.
 - The replaced file is backed up as always. When its checksum is not `marked`, someone worked on it after the conflict, and pull says where that version is.
+- After `--ours` the row of the next push says `(replaces the server's change)`, not "merged with the server" (`kept` in the record).
 - When the backup of "ours" is gone, or the markers come from a `git merge`, pull says so and changes nothing.
 - A plain `hoist pull` on such a file reports `still has conflict markers` (exit 3) and writes nothing. Merging again would nest the markers.
 

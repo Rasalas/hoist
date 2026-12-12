@@ -135,6 +135,7 @@ type reviewModel struct {
 	// pulling marks uploads p is merging; pullErr what it could not merge.
 	pulling  map[int]bool
 	pullErr  map[int]string
+	merged   map[int]bool // rows p merged here; their diff is what came from the server
 	conflict bool
 	// massOK: m confirmed the deletes; mass caches MassDelete for massSel.
 	massOK  bool
@@ -148,7 +149,7 @@ func newReview(in ReviewInput, width, height int) *reviewModel {
 	}
 	in.Plan.Files = slices.Clone(in.Plan.Files) // p replaces rows
 	m := &reviewModel{in: in, th: in.Theme, width: width, height: height, clean: in.Clean,
-		diffs: map[rowKey]string{}, open: map[rowKey]bool{}, pulling: map[int]bool{}, pullErr: map[int]string{}}
+		diffs: map[rowKey]string{}, open: map[rowKey]bool{}, pulling: map[int]bool{}, pullErr: map[int]string{}, merged: map[int]bool{}}
 	m.on = make([]bool, len(in.Plan.Files))
 	for i, f := range in.Plan.Files {
 		m.on[i] = !f.Off
@@ -751,7 +752,7 @@ func (m *reviewModel) pulled(msg pullMsg) tea.Cmd {
 	case msg.res.Err != "":
 		m.pullErr[msg.i] = msg.res.Err
 	default:
-		m.in.Plan.Files[msg.i] = msg.res.File
+		m.in.Plan.Files[msg.i], m.merged[msg.i] = msg.res.File, true
 		key := rowKey{false, msg.i}
 		delete(m.diffs, key)
 		if m.open[key] && m.in.Diff != nil {

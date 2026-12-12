@@ -608,6 +608,7 @@ func (a *App) pushRelease(ctx context.Context, pl *planned, po PushOptions, save
 	o.spec.PrevMarker = pl.markerRaw
 	o.spec.Commit = src.commit
 	o.spec.Pulled, o.spec.PulledCopy = pulledSums(pl.pulled), a.pulls(pl.sess.Project.Root).Copy
+	o.kept = keptPaths(pl.pulled)
 	o.baseLabel = "live release"
 	blobs, err := pl.repo.OpenBlobs()
 	if err != nil {

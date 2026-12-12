@@ -1,0 +1,13 @@
+  What next?
+
+  See what git and the server say now  hoist status
+> Undo it                              hoist rollback
+  Compare every file on the server     hoist verify
+  Look around on the server            hoist browse
+
+  Open a shell here
+  Back to the list
+  Leave
+
+  puts the files back from the backup hoist made
+  enter run | ^v choose | esc back to the list

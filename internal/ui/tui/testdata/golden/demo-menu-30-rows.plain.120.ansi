@@ -1,0 +1,29 @@
+hoist demo   sample project, simulated server; nothing reaches the network
+
+  Deploy
+  > Push a few changes                    hoist push
+    Push 270 files in folders             hoist push
+    Remove ignored files from the server  hoist clean --ignored
+  Look and undo
+    See what is not deployed yet          hoist status
+    Undo the last push                    hoist rollback
+    Look around on the server             hoist browse
+  Someone else changed the server
+    Keep a fix made on the server         hoist push
+    Both changed the same line            hoist pull
+    Clear up after an uncommitted upload  hoist push
+    Compare every file on the server      hoist verify --extra
+  Guard rails
+    Keep a database dump off the site     hoist push
+    Delete 84 files at once               hoist push --delete
+    Push while a colleague is deploying   hoist push
+  Releases over SSH
+    Deploy a Laravel release              hoist push
+    A migration fails before the switch   hoist push
+    A task fails after the switch         hoist push
+  Setup
+    Find files anyone can download        hoist doctor
+    Connect a project to its server       hoist init
+  Open a shell in the sample project
+  up goes into the files, enter shows a diff, d arms the delete
+  enter start | ^v choose | esc leave

@@ -99,6 +99,10 @@ type Remark struct {
 	Gap  bool
 }
 
+// CommandLine shows a command that hoist demo runs for the person, and what
+// to look for.
+type CommandLine struct{ Text, About string }
+
 // Target describes the server a command works on.
 type Target struct {
 	Live   bool
@@ -257,6 +261,7 @@ func (Header) event()       {}
 func (Busy) event()         {}
 func (Idle) event()         {}
 func (Warn) event()         {}
+func (CommandLine) event()  {}
 func (Info) event()         {}
 func (Pass) event()         {}
 func (Fail) event()         {}

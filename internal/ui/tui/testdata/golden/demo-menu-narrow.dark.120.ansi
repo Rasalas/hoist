@@ -1,0 +1,23 @@
+[48;2;56;189;248m [0m[1;38;2;8;47;73;48;2;56;189;248mhoist[0m[48;2;56;189;248m [0m [1;38;2;230;233;239mdemo[0m   [38;2;139;147;167msample project, simulated server;…[0m
+  [38;2;139;147;167mDeploy[0m
+    [38;2;230;233;239mPush a few changes[0m
+  [48;2;20;26;36m[1;38;2;56;189;248m›[0m[48;2;20;26;36m [1;38;2;230;233;239mPush 270 files in folders[0m[48;2;20;26;36m             [0m
+    [38;2;230;233;239mRemove ignored files from the server[0m
+  [38;2;139;147;167mLook and undo[0m
+    [38;2;230;233;239mSee what is not deployed yet[0m
+    [38;2;230;233;239mUndo the last push[0m
+    [38;2;230;233;239mLook around on the server[0m
+  [38;2;139;147;167mSomeone else changed the server[0m
+    [38;2;230;233;239mKeep a fix made on the server[0m
+    [38;2;230;233;239mBoth changed the same line[0m
+    [38;2;230;233;239mClear up after an uncommitted upload[0m
+    [38;2;230;233;239mCompare every file on the server[0m
+  [38;2;139;147;167mGuard rails[0m
+    [38;2;230;233;239mKeep a database dump off the site[0m
+    [38;2;230;233;239mDelete 84 files at once[0m
+    [38;2;230;233;239mPush while a colleague is deploying[0m
+  [38;2;139;147;167mReleases over SSH[0m
+    [38;2;230;233;239mDeploy a Laravel release[0m
+  [38;2;91;97;115m1–19 of 25 lines[0m
+  [38;2;230;233;239mhoist push[0m[38;2;139;147;167m · up goes into the list, enter open…[0m
+  [1;38;2;139;147;167menter[0m[3;38;2;139;147;167m start[0m[3;38;2;139;147;167m · [0m[1;38;2;139;147;167m↑↓[0m[3;38;2;139;147;167m choose[0m[3;38;2;139;147;167m · [0m[1;38;2;139;147;167mesc[0m[3;38;2;139;147;167m leave[0m

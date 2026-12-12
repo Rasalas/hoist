@@ -1,0 +1,23 @@
+[7m [0m[1;7mhoist[0m[7m [0m [1mdemo[0m   [2msample project, simulated server;…[0m
+  [2mDeploy[0m
+    Push a few changes
+  [1m›[0m [1mPush 270 files in folders[0m
+    Remove ignored files from the server
+  [2mLook and undo[0m
+    See what is not deployed yet
+    Undo the last push
+    Look around on the server
+  [2mSomeone else changed the server[0m
+    Keep a fix made on the server
+    Both changed the same line
+    Clear up after an uncommitted upload
+    Compare every file on the server
+  [2mGuard rails[0m
+    Keep a database dump off the site
+    Delete 84 files at once
+    Push while a colleague is deploying
+  [2mReleases over SSH[0m
+    Deploy a Laravel release
+  [2m1–19 of 25 lines[0m
+  hoist push[2m · up goes into the list, enter open…[0m
+  [1;2menter[0m[3;2m start[0m[3;2m · [0m[1;2m↑↓[0m[3;2m choose[0m[3;2m · [0m[1;2mesc[0m[3;2m leave[0m

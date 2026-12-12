@@ -127,6 +127,15 @@ func (h *human) Emit(e app.Event) {
 		if e.Gap {
 			fmt.Fprintln(h.out)
 		}
+	case app.CommandLine:
+		h.stop()
+		fmt.Fprintln(h.out, th.Styles.Muted.Render("$")+" "+th.Styles.Command.Render(e.Text))
+		if e.About != "" {
+			for _, l := range view.Parts(th, []view.Part{view.Muted(e.About)}, max(0, h.width-3)) {
+				fmt.Fprintln(h.out, "  "+l)
+			}
+		}
+		fmt.Fprintln(h.out)
 	case app.TargetCard:
 		t := e.Target
 		h.print(view.TargetCard(th, view.Target{Live: t.Live, Env: t.Env, Name: t.Name, URL: t.URL, Source: t.Source,

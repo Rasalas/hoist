@@ -1,0 +1,13 @@
+  [1mWhat next?[0m
+
+  See what git and the server say now  [2mhoist status[0m
+[1m›[0m [1mUndo it[0m                              [2mhoist rollback[0m
+  Compare every file on the server     [2mhoist verify[0m
+  Look around on the server            [2mhoist browse[0m
+
+  Open a shell here
+  Back to the list
+  Leave
+
+  [2mputs the files back from the backup hoist made[0m
+  [1;2menter[0m[3;2m run[0m[3;2m · [0m[1;2m↑↓[0m[3;2m choose[0m[3;2m · [0m[1;2mesc[0m[3;2m back to the list[0m

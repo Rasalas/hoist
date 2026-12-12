@@ -1,0 +1,19 @@
+hoist demo   sample project, simulated server; nothing reaches the network
+    See what is not deployed yet          hoist status
+    Undo the last push                    hoist rollback
+    Look around on the server             hoist browse
+  Someone else changed the server
+    Keep a fix made on the server         hoist push
+    Both changed the same line            hoist pull
+    Clear up after an uncommitted upload  hoist push
+    Compare every file on the server      hoist verify --extra
+  Guard rails
+    Keep a database dump off the site     hoist push
+    Delete 84 files at once               hoist push --delete
+    Push while a colleague is deploying   hoist push
+  Releases over SSH
+    Deploy a Laravel release              hoist push
+  > A migration fails before the switch   hoist push
+  6-20 of 25 lines
+
+  enter start | ^v choose | esc leave

@@ -1,0 +1,36 @@
+[48;2;3;105;161m [0m[1;38;2;255;255;255;48;2;3;105;161mhoist[0m[48;2;3;105;161m [0m [1;38;2;24;24;27mdemo[0m   [38;2;81;81;91msample project, simulated server; nothing reaches the network[0m
+
+  [38;2;81;81;91mDeploy[0m
+    [38;2;24;24;27mPush a few changes[0m                    [38;2;81;81;91mhoist push[0m
+    [38;2;24;24;27mPush 270 files in folders[0m             [38;2;81;81;91mhoist push[0m
+  [48;2;233;238;243m[1;38;2;3;105;161m›[0m[48;2;233;238;243m [1;38;2;24;24;27mRemove ignored files from the server[0m[48;2;233;238;243m  [38;2;81;81;91mhoist clean --ignored[0m[48;2;233;238;243m[0m
+
+  [38;2;81;81;91mLook and undo[0m
+    [38;2;24;24;27mSee what is not deployed yet[0m          [38;2;81;81;91mhoist status[0m
+    [38;2;24;24;27mUndo the last push[0m                    [38;2;81;81;91mhoist rollback[0m
+    [38;2;24;24;27mLook around on the server[0m             [38;2;81;81;91mhoist browse[0m
+
+  [38;2;81;81;91mSomeone else changed the server[0m
+    [38;2;24;24;27mKeep a fix made on the server[0m         [38;2;81;81;91mhoist push[0m
+    [38;2;24;24;27mBoth changed the same line[0m            [38;2;81;81;91mhoist pull[0m
+    [38;2;24;24;27mClear up after an uncommitted upload[0m  [38;2;81;81;91mhoist push[0m
+    [38;2;24;24;27mCompare every file on the server[0m      [38;2;81;81;91mhoist verify --extra[0m
+
+  [38;2;81;81;91mGuard rails[0m
+    [38;2;24;24;27mKeep a database dump off the site[0m     [38;2;81;81;91mhoist push[0m
+    [38;2;24;24;27mDelete 84 files at once[0m               [38;2;81;81;91mhoist push --delete[0m
+    [38;2;24;24;27mPush while a colleague is deploying[0m   [38;2;81;81;91mhoist push[0m
+
+  [38;2;81;81;91mReleases over SSH[0m
+    [38;2;24;24;27mDeploy a Laravel release[0m              [38;2;81;81;91mhoist push[0m
+    [38;2;24;24;27mA migration fails before the switch[0m   [38;2;81;81;91mhoist push[0m
+    [38;2;24;24;27mA task fails after the switch[0m         [38;2;81;81;91mhoist push[0m
+
+  [38;2;81;81;91mSetup[0m
+    [38;2;24;24;27mFind files anyone can download[0m        [38;2;81;81;91mhoist doctor[0m
+    [38;2;24;24;27mConnect a project to its server[0m       [38;2;81;81;91mhoist init[0m
+
+  [38;2;24;24;27mOpen a shell in the sample project[0m
+
+  [38;2;81;81;91mdocs/, docker/ and scripts/ went up before they were ignored[0m
+  [1;38;2;81;81;91menter[0m[3;38;2;81;81;91m start[0m[3;38;2;81;81;91m · [0m[1;38;2;81;81;91m↑↓[0m[3;38;2;81;81;91m choose[0m[3;38;2;81;81;91m · [0m[1;38;2;81;81;91mesc[0m[3;38;2;81;81;91m leave[0m

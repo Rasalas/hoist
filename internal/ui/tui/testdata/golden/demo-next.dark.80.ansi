@@ -1,0 +1,13 @@
+  [1;38;2;230;233;239mWhat next?[0m
+
+  [38;2;230;233;239mSee what git and the server say now[0m  [38;2;139;147;167mhoist status[0m
+[48;2;20;26;36m[1;38;2;56;189;248m›[0m[48;2;20;26;36m [1;38;2;230;233;239mUndo it[0m[48;2;20;26;36m                              [38;2;139;147;167mhoist rollback[0m[48;2;20;26;36m[0m
+  [38;2;230;233;239mCompare every file on the server[0m     [38;2;139;147;167mhoist verify[0m
+  [38;2;230;233;239mLook around on the server[0m            [38;2;139;147;167mhoist browse[0m
+
+  [38;2;230;233;239mOpen a shell here[0m
+  [38;2;230;233;239mBack to the list[0m
+  [38;2;230;233;239mLeave[0m
+
+  [38;2;139;147;167mputs the files back from the backup hoist made[0m
+  [1;38;2;139;147;167menter[0m[3;38;2;139;147;167m run[0m[3;38;2;139;147;167m · [0m[1;38;2;139;147;167m↑↓[0m[3;38;2;139;147;167m choose[0m[3;38;2;139;147;167m · [0m[1;38;2;139;147;167mesc[0m[3;38;2;139;147;167m back to the list[0m

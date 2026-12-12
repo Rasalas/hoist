@@ -151,6 +151,20 @@ func (t *terminal) Browse(ctx context.Context, b app.Browse) error {
 	return cancel(err)
 }
 
+// Choose runs the menu, which leaves nothing on the screen.
+func (t *terminal) Choose(ctx context.Context, m app.Menu) (int, error) {
+	defer t.pause()()
+	in := tui.MenuInput{Theme: t.th, Title: m.Title, Start: m.Start, Enter: m.Enter, Leave: m.Leave}
+	if m.Header != nil {
+		in.Command, in.Context = m.Header.Command, sep(t.th, m.Header.Context)
+	}
+	for _, r := range m.Rows {
+		in.Rows = append(in.Rows, tui.MenuRow(r))
+	}
+	i, err := tui.RunMenu(ctx, in, t.width(), t.height())
+	return i, cancel(err)
+}
+
 func (t *terminal) Secrets() app.Secrets {
 	if t.rt.Secrets == nil {
 		return nil

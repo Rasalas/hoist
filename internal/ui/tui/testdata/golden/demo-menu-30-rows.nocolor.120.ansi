@@ -1,0 +1,29 @@
+[7m [0m[1;7mhoist[0m[7m [0m [1mdemo[0m   [2msample project, simulated server; nothing reaches the network[0m
+
+  [2mDeploy[0m
+  [1m›[0m [1mPush a few changes[0m                    [2mhoist push[0m
+    Push 270 files in folders             [2mhoist push[0m
+    Remove ignored files from the server  [2mhoist clean --ignored[0m
+  [2mLook and undo[0m
+    See what is not deployed yet          [2mhoist status[0m
+    Undo the last push                    [2mhoist rollback[0m
+    Look around on the server             [2mhoist browse[0m
+  [2mSomeone else changed the server[0m
+    Keep a fix made on the server         [2mhoist push[0m
+    Both changed the same line            [2mhoist pull[0m
+    Clear up after an uncommitted upload  [2mhoist push[0m
+    Compare every file on the server      [2mhoist verify --extra[0m
+  [2mGuard rails[0m
+    Keep a database dump off the site     [2mhoist push[0m
+    Delete 84 files at once               [2mhoist push --delete[0m
+    Push while a colleague is deploying   [2mhoist push[0m
+  [2mReleases over SSH[0m
+    Deploy a Laravel release              [2mhoist push[0m
+    A migration fails before the switch   [2mhoist push[0m
+    A task fails after the switch         [2mhoist push[0m
+  [2mSetup[0m
+    Find files anyone can download        [2mhoist doctor[0m
+    Connect a project to its server       [2mhoist init[0m
+  Open a shell in the sample project
+  [2mup goes into the files, enter shows a diff, d arms the delete[0m
+  [1;2menter[0m[3;2m start[0m[3;2m · [0m[1;2m↑↓[0m[3;2m choose[0m[3;2m · [0m[1;2mesc[0m[3;2m leave[0m

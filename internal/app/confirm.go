@@ -33,6 +33,8 @@ type Interactor interface {
 	Pick(ctx context.Context, p Pick) (string, error)
 	// Browse runs the remote navigator until the person leaves it.
 	Browse(ctx context.Context, b Browse) error
+	// Choose shows a menu and returns the chosen row, -1 for esc.
+	Choose(ctx context.Context, m Menu) (int, error)
 	// Secrets asks for passwords and host keys while connecting; nil when nobody can.
 	Secrets() Secrets
 }
@@ -120,6 +122,25 @@ type Browse struct {
 	Edit      func(remotePath string) (string, error)
 }
 
+// Menu is a list to choose one row from (hoist demo).
+type Menu struct {
+	Header *Header // drawn with the menu and gone with it
+	Title  string
+	Rows   []MenuRow
+	Start  int // the row under the cursor at first
+	// Enter and Leave say what those keys do: "start", "leave".
+	Enter, Leave string
+}
+
+// MenuRow is one choice.
+type MenuRow struct {
+	Group   string // heading above the first row that has it
+	Gap     bool   // the row starts a block of its own
+	Text    string
+	Command string // the command behind it
+	About   string // shown while the cursor is on the row
+}
+
 // Nobody is the Interactor of a run without a terminal.
 type Nobody struct{}
 
@@ -130,6 +151,7 @@ func (Nobody) YesNo(string, bool) (bool, error)            { return false, ErrNo
 func (Nobody) Ask(context.Context, string) (string, error) { return "", ErrNoPerson }
 func (Nobody) Pick(context.Context, Pick) (string, error)  { return "", ErrNoPerson }
 func (Nobody) Browse(context.Context, Browse) error        { return ErrNoPerson }
+func (Nobody) Choose(context.Context, Menu) (int, error)   { return -1, ErrNoPerson }
 func (Nobody) Secrets() Secrets                            { return nil }
 
 // Reporter shows what the checks before a yes/no confirmation found.

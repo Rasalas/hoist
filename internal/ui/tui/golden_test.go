@@ -644,6 +644,11 @@ var screens = []struct {
 			Download: func(remote.Entry, string) (string, error) { return "", nil }, Edit: func(string) (string, error) { return "", nil }}
 		p.model(picker(p, in, "G", "space"))
 	}},
+	{"demo-menu", func(p *page) { p.model(menuAt(p, demoMenu(), p.w, 40, "down", "down")) }},
+	{"demo-menu-30-rows", func(p *page) { p.model(menuAt(p, demoMenu(), p.w, 30)) }},
+	{"demo-menu-20-rows", func(p *page) { p.model(menuAt(p, demoMenu(), p.w, 20, "pgdown")) }},
+	{"demo-menu-narrow", func(p *page) { p.model(menuAt(p, demoMenu(), 50, 24, "down")) }},
+	{"demo-next", func(p *page) { p.model(menuAt(p, demoNext(), p.w, 30, "down")) }},
 	{"browse-release", func(p *page) {
 		p.header("browse", "acme-shop"+p.sep()+"production")
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
@@ -651,6 +656,12 @@ var screens = []struct {
 			Download: func(remote.Entry, string) (string, error) { return "", nil }, Edit: func(string) (string, error) { return "", nil }}
 		p.model(picker(p, in))
 	}},
+}
+
+// menuAt is a menu in a terminal of w by h cells.
+func menuAt(p *page, in MenuInput, w, h int, keys ...string) *menuModel {
+	in.Theme = p.th
+	return menu(in, w, h, keys...)
 }
 
 func TestGoldenScreens(t *testing.T) {

@@ -288,6 +288,7 @@ Set `uploadOnSave` to `false` (or remove it) once hoist deploys the project, so 
 | `hoist backup [paths...] [--exclude PATTERN]... [--full] [--jobs N] [--archive] [--to DIR] [--with-release] [--list] [--prune --keep N] [--json]` | Copy the server into a local snapshot. |
 | `hoist restore [snapshot-id] [paths...] [--delete] [--exclude PATTERN]... [--fast] [-n] [--yes] [--plan \| --apply ID] [--from DIR] [--json]` | Put the server back to a snapshot. |
 | `hoist clean [remote-dir] [-n] [--yes] [--prune] [--plan \| --apply ID]` | Remove temp files that interrupted runs left on the server; `--prune` old releases. |
+| `hoist clean --ignored [paths...] [-n] [--yes] [--plan \| --apply ID] [--force] [--show-diff] [--allow-mass-delete] [--json]` | Remove files from git that the target's `ignore` patterns exclude and an earlier push left on the server, with a backup. |
 | `hoist unlock [--yes]` | Show who holds the deploy lock and remove it. |
 | `hoist doctor [--json]` | Check over HTTP(S) that the site does not serve `.hoist/` or risky files on the server. Needs `url`. |
 | `hoist ls [remote-path]` | List a remote directory (paths are relative to the remote root unless they start with `/`). |
@@ -370,7 +371,7 @@ hoist mark v2.3.0
   ignore = ["/docs/", "/docker/", "/compose.yml", "/README.md", "/AGENTS.md"]
   ```
 
-  Name folders and files rather than a blanket `*.md`: that also hides Markdown the application reads at runtime, and neither `push` nor `verify` would tell you it is missing. **Ignoring a path does not remove copies that are already on the server.** `push` (also with `--all` and `--delete`), `verify` and `verify --extra` all leave ignored paths out, so the copies stay and `verify` does not report them. To remove them, start from a clean working tree: take the pattern out, delete the files locally without committing, run `hoist push -u --delete`, then put the files and the pattern back. On release targets the next push builds a release without them.
+  Name folders and files rather than a blanket `*.md`: that also hides Markdown the application reads at runtime, and neither `push` nor `verify` would tell you it is missing. **Ignoring a path does not remove copies that are already on the server.** No `push` deletes them, also not with `--all` or `--delete`. See [Ignored files still on the server](#ignored-files-still-on-the-server).
 - **Include patterns** (`include = ["/vendor/", "/dist/", "/config.production.php"]`) deploy files the ignore file excludes, such as Composer dependencies or built assets. They apply to explicit paths, `--all` and `verify`. A range only contains files git tracks, so after a rebuild a plain `push` would leave a stale `dist/` on the server:
   - Every range push compares include files with the **include manifest** hoist keeps on the server (`.hoist/includes.json`: the SHA-256, size and server time of every include file it uploaded, and a hash per folder). Local hashes are cached in `.hoist/cache/`, so unchanged files are not read again. Folders whose hash matches the manifest are skipped without listing them; changed and new files are uploaded.
   - A file the manifest records is trusted only if its folder's listing (taken when something else in the folder changed) still shows the recorded size and time; otherwise its content is compared. If the server copy differs from what hoist uploaded, the push stops with drift (exit 3) like any other file.
@@ -516,11 +517,36 @@ hoist restore 20261210T093000Z-production wp-content/themes
 - `--since REF` / `--since-date DATE` checks only the files changed in that range, including that deleted files are gone from the server.
 - Paths limit the check to those files or folders.
 - Text files that differ only in their line endings (CRLF on the server, LF in git, or the other way round) match. hoist counts them apart and names the first five: `All 597 files match; 74 of them with other line endings`. With `--json` they are in `line_endings`, not in `problems`. `--fast` downloads nothing, so it can only say "different size, maybe only line endings" and exits 3.
-- `--extra` also lists files that only exist on the server. Ignored folders (uploads, cache) and `.hoist/` are skipped.
+- `--extra` also lists files that only exist on the server. Ignored folders (uploads, cache) and `.hoist/` are skipped. Files from git that the target ignores but the server still has are listed too, as a note: they change neither the result nor the exit code (see [Ignored files still on the server](#ignored-files-still-on-the-server)).
 - `--jobs N` lists and downloads over N connections at once (default 4). If the host allows fewer, hoist continues with what it got.
 - Without a terminal (`--plain`, a pipe, a log), progress appears on stderr after two seconds, about every tenth of the files: `Comparing with the server  120 of 812`.
 
 Exit code 0 means everything matches, 3 means hoist found a difference.
+
+### Ignored files still on the server
+
+Say the internal documentation and the Docker setup went live with earlier pushes, and the target ignores them now:
+
+```toml
+ignore = ["/docs/", "/docker/", "/Dockerfile"]
+```
+
+```bash
+hoist verify --extra                    # lists what is still there, changes nothing
+hoist clean --ignored                   # plan, review, backup, then the deletes
+hoist clean --ignored docs              # only below docs/ on the server
+hoist clean --ignored --plan            # LIVE without a terminal: save the plan,
+hoist clean --apply 3f9c2a1b            # then run exactly that plan
+hoist rollback                          # put the files back
+```
+
+- Only files that git tracks and that the target's own `ignore` patterns exclude are removed. A `.env`, an upload in `docs/` or a log file stays, because git does not know it. Files that only `.gitignore` excludes and files an `include` pattern names stay too.
+- Each copy is compared with every version git ever had of the file. If none matches, somebody may have edited it on the server: the run stops with exit 3, `--show-diff` shows the edit, `--force` removes the file anyway. To leave it there, deselect it in the review or name the other paths.
+- Files that were deleted or renamed in git after they went live are listed as "no longer in git" and start deselected. Only a person removes them, by selecting the row itself.
+- Folders that end up empty are removed, unless a placeholder such as `.gitkeep` was in them. `hoist rollback` recreates them.
+- The deploy marker keeps its commit, so the next `push` and `status` work as before. The limits for [unusually many deletes](#unusually-many-deletes) apply.
+- `.htaccess` or a config file you ignore to protect the server's version is removed as well if it equals a version in git. Deselect it, or name the paths you mean.
+- On release targets the command only reports: the next `hoist push` builds a release without the files.
 
 ### PHP OPcache
 
@@ -534,7 +560,7 @@ PHP keeps compiled scripts in OPcache and checks the files for changes only ever
 - In a terminal, `push`, `rollback`, `restore`, `edit`, `mark` and `clean` print the plan and then ask with two buttons. **Upload** has the focus: `enter` or `y` runs it, `esc` or `n` cancels. Keys you typed before the question appeared are thrown away. `↑` opens the file list: `space` toggles a file or folder, `enter` shows its diff, `/` filters, `d` arms remote deletes, `p` merges the server's change into a drifted file (`hoist pull` for that file), `esc` goes back.
 - Without a terminal (CI, pipes, `--json`), staging and dev accept `--yes`. LIVE needs a saved plan: `--plan` checks the server, prints the plan and saves it with an id; `--apply <id>` runs exactly that plan within 24 hours. It refuses with exit 2 if the plan is unknown or expired or your files changed, and with exit 3 if the server changed. `--yes` alone is refused on LIVE. `--confirm-host` no longer exists and exits 2.
 - Risky files start deselected on LIVE (`r` in the review, or `--allow-risky`).
-- Remote deletes need `--delete` (or `d` in the review). Deleting a file that is already gone counts as success.
+- Remote deletes need `--delete` (or `d` in the review); `hoist clean --ignored` and `restore --delete` delete as their purpose. Deleting a file that is already gone counts as success.
 - Unusually many deletes need one more step: `m` in the review, or `--allow-mass-delete` (see [Unusually many deletes](#unusually-many-deletes)).
 - `--dry-run` never opens a connection, so it shows the plan against the merge-base or `--since`, not the marker.
 - When the server rejects the password, hoist asks for it once more in an interactive session.
@@ -662,7 +688,7 @@ Task output shows as a spinner with the last lines; plain output prints `==> [1/
 
 - `status` shows the live release, its tasks and the docroot; `verify` checks the live release against the checksums recorded at push time (`sha256sum -c` on the server, no downloads) and skips shared paths; `mark` records the live release in the marker.
 - `edit`, `browse` and `ls` start at the remote root and show where links point; only shared files can be edited. `backup` copies `shared/` and the marker (`--with-release` adds the live release); `restore` writes only below `shared/`.
-- `clean` removes staging folders, temp links and leftovers; `--prune` also removes releases beyond `keep_releases`. It never removes the folder `hoist docroot` set aside, only lists it as kept. `doctor` checks the live web root.
+- `clean` removes staging folders, temp links and leftovers; `--prune` also removes releases beyond `keep_releases`. `clean --ignored` changes nothing: it names the ignored files a release still holds (exit 2 for the live one), and the next push builds a release without them. It never removes the folder `hoist docroot` set aside, only lists it as kept. `doctor` checks the live web root.
 
 ### Docroot
 
@@ -718,7 +744,7 @@ destructive = true
 - `NO_COLOR` (even empty) removes colors but keeps bold/reverse. `HOIST_COLOR_SCHEME=light|dark` overrides detection. `HOIST_ASCII=1` forces ASCII symbols.
 - `hoist status --json` adds `lock` (owner, operation, acquired and expiry time) while another run holds the deploy lock.
 - `hoist status --porcelain` prints `KIND<TAB>PATH` (renames: `R<TAB>OLD<TAB>NEW`; skipped files: `!<TAB>PATH<TAB>REASON`, such as `symbolic link`).
-- `--json` on `status`, `push`, `verify`, `pull`, `rollback`, `backup`, `restore` and `doctor` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `task-failed`, `drift`, `nothing`, `locked`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; their entries and those in `files` and `deletes` carry `"include": true`), `include_check` (`mode`: `manifest`, `compare` or `off`, `unchanged`, `folders_listed`, `tampered`), `includes_written`, `case_clashes`, `risky_left_out` (risky files left out on LIVE), `mass_delete` (when the deletes pass the target's limit: `count`, `total`, `percent`, `folders`, `allowed`), `removed_dirs` (empty folders removed after include deletes), and on release targets `release`, `previous_release`, `tasks` (`name`, `hook`, `status`: `done`, `failed`, `warned` or `skipped`, `exit_code`, `took_ms`, `error`, `tail` with secrets masked, `destructive`), `pruned` and `steps` (`step`: `release`, `shared`, `switch` or `prune`, `release`, `items`, `files`, `bytes`, `kept`, `took_ms`); filephase runs with tasks add `tasks` too; uploads that are risky carry `risky` (the pattern); a delete that belongs to a case-only rename carries `case_of` (the new path); verify adds `result` (`match`, `mismatch`), `checked`, `problems`, `extra` and `overlay` (files holding what the marker records as uploaded uncommitted). restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`; pull prints `result` (`pulled`, `conflict`, `nothing`, `error`), `exit_code`, `base` (the deployed commit), `backup` (the folder of the previous local files) and `files` (`path`, `status`: `merged`, `conflict`, `unmergeable`, `theirs`, `ours`, `added`, `same`, `pulled`, `unchanged` or `missing`, `conflicts`, `reason`, `server_sha256`, `backup`); uploads the pulled record adds to a push carry `"pulled": true` in its plan files; doctor prints `url`, `result` (`ok`, `exposed`, `error`), `exit_code`, `checks` (`path`, `url`, `status`, `result`: `protected`, `exposed` or `unclear`, `note`) and `unchecked`. New fields may appear; existing ones keep their names and meaning within a schema version.
+- `--json` on `status`, `push`, `verify`, `pull`, `rollback`, `backup`, `restore`, `clean --ignored` and `doctor` prints one JSON document on stdout and moves everything else to stderr. Prompts are off. Every document has `schema` (currently 1) and `command`; push and rollback add `result` (`complete`, `unchanged`, `restored`, `inconsistent`, `marker-failed`, `task-failed`, `drift`, `nothing`, `locked`, `error`), `exit_code`, `backup`, `marker_written`, `drift`, `identical`, `files`, `leftovers`, `warnings`, `includes` (include files a range push uploads; their entries and those in `files` and `deletes` carry `"include": true`), `include_check` (`mode`: `manifest`, `compare` or `off`, `unchanged`, `folders_listed`, `tampered`), `includes_written`, `case_clashes`, `risky_left_out` (risky files left out on LIVE), `mass_delete` (when the deletes pass the target's limit: `count`, `total`, `percent`, `folders`, `allowed`), `removed_dirs` (empty folders removed after deletes of include files or ignored copies), and on release targets `release`, `previous_release`, `tasks` (`name`, `hook`, `status`: `done`, `failed`, `warned` or `skipped`, `exit_code`, `took_ms`, `error`, `tail` with secrets masked, `destructive`), `pruned` and `steps` (`step`: `release`, `shared`, `switch` or `prune`, `release`, `items`, `files`, `bytes`, `kept`, `took_ms`); filephase runs with tasks add `tasks` too; uploads that are risky carry `risky` (the pattern); a delete that belongs to a case-only rename carries `case_of` (the new path); verify adds `result` (`match`, `mismatch`), `checked`, `problems`, `extra`, `overlay` (files holding what the marker records as uploaded uncommitted) and, with `--extra`, `ignored` (files from git the target ignores and the server still has, `status: "ignored"`, `gone: true` when HEAD no longer has them). clean --ignored uses push's document with `command: "clean"`; its `deletes` carry `"ignored": true` and, for files no longer in git, `"gone": true`. restore uses push's document with `command: "restore"` and `snapshot`; mark uses it with `command: "mark"`, `commit` and `verify` (verify's document); `--plan` sets `result` to `planned` and adds `plan` (`id`, `expires_at`, `path`), `--apply` adds `plan_id`; backup prints `result` (`complete`, `incomplete`, `interrupted`, `error`), `exit_code` and `snapshot`, `--list` prints `snapshots` and `--prune` prints `removed`; pull prints `result` (`pulled`, `conflict`, `nothing`, `error`), `exit_code`, `base` (the deployed commit), `backup` (the folder of the previous local files) and `files` (`path`, `status`: `merged`, `conflict`, `unmergeable`, `theirs`, `ours`, `added`, `same`, `pulled`, `unchanged` or `missing`, `conflicts`, `reason`, `server_sha256`, `backup`); uploads the pulled record adds to a push carry `"pulled": true` in its plan files; doctor prints `url`, `result` (`ok`, `exposed`, `error`), `exit_code`, `checks` (`path`, `url`, `status`, `result`: `protected`, `exposed` or `unclear`, `note`) and `unchecked`. New fields may appear; existing ones keep their names and meaning within a schema version.
 
 ### CI
 

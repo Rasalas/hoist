@@ -87,6 +87,10 @@ The state in which delete candidates will actually be removed from the server.
 A push whose real deletes (no renames, no case pairs, no moved files or build output on releases) pass the target's `max_deletes` or `max_deletes_percent`; it needs `m` in the review or `--allow-mass-delete` (ADR 047).
 _Avoid_: bulk delete
 
+**Ignored copy**:
+A file on the server that git knows and the target's own `ignore` patterns exclude, left there by an earlier push (ADR 055). `hoist verify --extra` lists it, `hoist clean --ignored` removes it with a backup. A file only the ignore file excludes, or one git never had, is not one. A copy whose path HEAD no longer has is "gone" and runs only when a person selects it.
+_Avoid_: leftover (a temp file), extra file (git does not know it)
+
 ## Deploying
 
 **Deploy lock**:

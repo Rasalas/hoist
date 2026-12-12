@@ -22,7 +22,7 @@
 
 **Inside a demo shell** `hoist demo` lists what to try in this project. Starting another demo there is refused as before.
 
-**What to offer next** (`internal/demo/menu.go`) follows from the commands already run in the project, not from reading the server: after a push the undo, after an undo the same command again, after a pull the push. At most five commands, so the menu stays short enough to read.
+**What to offer next** (`internal/demo/menu.go`) follows from the commands already run in the project, not from reading the server: after a push the undo, after an undo the same command again, after a pull the push. The one look at the project is for conflict markers: while a file has some, the menu offers only the ways out (ADR 058). At most five commands, so the menu stays short enough to read.
 
 **The website.** The simulated HTTP answers 403 for dotfiles, 200 with the content for files below the web folder that are not PHP, and 404 otherwise. `hoist doctor` needs a file that is really reachable to have something to find.
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rasalas/hoist/internal/app"
 	"github.com/rasalas/hoist/internal/remote/remotetest"
 )
 
@@ -263,5 +264,29 @@ func TestStatusNamesUnresolvedFiles(t *testing.T) {
 	write(t, dir, "index.php", "both\n")
 	if out, _, _ = run(t, dir, "status"); strings.Contains(out, "hoist pull left") {
 		t.Errorf("a resolved file is still named:\n%s", out)
+	}
+}
+
+// Deselected in the review, a file that only the pulled record names does not
+// hold the marker back; the next push stops at it again.
+func TestReviewWithoutThePulledConflict(t *testing.T) {
+	t.Parallel()
+	dir, mem := pullConflicted(t)
+	before := marker(t, mem).Commit
+	commitChange(t, dir, "coupons.php", "x")
+	var seen app.Review
+	out, err := reviewWith(t, dir, func(ix app.Interactor) app.Interactor { return selector{ix, &seen} }, app.PushOptions{})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if got := mustGet(t, mem, "/www/index.php"); got != pullTheirs {
+		t.Errorf("index.php = %q", got)
+	}
+	if marker(t, mem).Commit == before {
+		t.Error("the marker did not move")
+	}
+	out, errOut, code := run(t, dir, "push", "--yes")
+	if code != exitUsage || !strings.Contains(out, "index.php  line 1") {
+		t.Errorf("code %d\n%s\n%s", code, out, errOut)
 	}
 }

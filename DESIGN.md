@@ -208,6 +208,10 @@ way, with exit 129 and 143.
   wrong branch or commit and says how to confirm them.
 - **Drift**: a file that changed on the server since the base gets a warning
   line below it (`! changed on the server since 3f9c2a1`).
+- **Conflict markers** (ADR 058): an upload with an unresolved conflict gets a
+  failure-colored line below it (`! unresolved conflict markers, line 12`; a
+  closed folder says `! unresolved conflict markers below`). It replaces the
+  merged note below: nothing is merged yet.
 - **Merged with the server**: an upload that `hoist pull` (or `p` in the
   review) merged with the server's change shows `(merged with the server)` in
   muted text after the path; in the review a muted line below it reads
@@ -305,6 +309,10 @@ keys in the first 150 ms are ignored).
   to Cancel and the line says why (`1 selected file changed on the server —
   deselect, p on a row merges the server's change, or re-run with --force`;
   without `p`: `deselect, or re-run with --force`).
+- **Conflict markers** block the same way and come before drift (`1 selected
+  file has unresolved conflict markers`, then `resolve them and push again,
+  deselect, or re-run with --allow-conflict-markers`). No key overrides them.
+  In `hoist edit` the line names `e`, which opens the editor again.
 - **Many deletes**: when the selected deletes pass the target's limit, the
   primary button is disabled the same way and the warning line repeats the
   count (`63 deletes: 30 % of the 204 files, unusually many — m confirms the
@@ -323,9 +331,9 @@ keys in the first 150 ms are ignored).
   merge. A file that cannot be merged (binary, minified) keeps its drift and
   gets a warning line saying why. A conflict ends the review: nothing runs,
   the file holds the conflict markers, and the result card says to resolve
-  them and push again (exit 3). When the review closes, a line below the card
-  (`✓ Merged the server's change into <file> (in the working tree)`) says what
-  `p` did, whether the run goes ahead or is cancelled. The hint lists `p pull`
+  them and push again, or to take one side (exit 3). When the review closes, a
+  line below the card (`✓ Merged the server's change into <file> (in the
+  working tree)`) says what `p` did, whether the run goes ahead or is cancelled. The hint lists `p pull`
   on a drifted row. Release targets and runs without a person (`--yes`, `--apply`, CI,
   agents) offer no `p`.
 - Without a terminal for the live part but with a terminal on stdin, a line
@@ -424,7 +432,10 @@ they run on the right in `Muted`.
 hint says where. The line above the hint belongs to the row under the cursor.
 Groups have a heading in `Muted` and a blank line above it. A short terminal
 first loses the blank lines, then the list scrolls and a line counts
-`n–m of N lines`. When both columns do not fit, the command moves to the line
+`n–m of N lines`. After a conflict the rows above the last group are only the
+ways out: `Take the server's version`, `Keep your version` and
+`Resolve it in a shell`.
+When both columns do not fit, the command moves to the line
 below the list. The menu erases itself; the chosen command is printed as
 `$ hoist push`, with its tip below.
 

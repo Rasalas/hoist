@@ -6,6 +6,8 @@ Deploy what changed in git to web servers you reach over FTP, FTPS, SFTP or SSH,
   <img src="docs/images/hero@2x.png" width="764" alt="hoist push: the target card marked LIVE, the plan of changed files with added and removed lines, and the Upload and Cancel buttons">
 </p>
 
+Try it first: `hoist demo` opens a menu of things to do and runs them on a sample project and a simulated server. It needs no server and no config, and nothing reaches the network.
+
 Many sites live on shared hosting, where deploying means uploading files. If your routine was "open every changed file in the editor and hit save, so the SFTP extension uploads it", hoist does that job from git and does it carefully. It works out which files changed since the commit on the server, shows the target and the plan before it touches anything, checks that nobody edited those files on the server, backs up what it replaces, uploads in two phases so a dropped connection leaves the old site intact, and can roll back every push.
 
 It reads `.hoist/config.toml`, or the `.vscode/sftp.json` you already have.
@@ -16,7 +18,6 @@ It reads `.hoist/config.toml`, or the `.vscode/sftp.json` you already have.
 - **vendor/ and dist/ too.** Folders your `.gitignore` excludes, such as Composer packages or built assets, deploy through `include` patterns. A manifest on the server records what hoist uploaded, so only changed files go up again.
 - **SSH releases with tasks.** With shell access, every push becomes a release folder: a local build, `composer install`, migrations before the switch, cache tasks after it, one atomic switch of `current` and a rollback that switches back.
 - **Safe for CI and AI agents.** Without a terminal hoist never asks. On a LIVE server, `--plan` saves exactly what will happen and `--apply <id>` runs only that plan, after a person has read it.
-- **`hoist demo`.** Every screen on a sample project and a simulated server, without connecting anywhere.
 
 It also guards against the classic accidents: `.env` files and database dumps start deselected on LIVE, a push that would delete unusually many files needs an extra key, and a deploy lock keeps two people from pushing at once.
 
@@ -43,27 +44,16 @@ Optional tools: `security` (macOS Keychain, built in) and the Proton Pass CLI `p
 ## Try it without a server
 
 ```bash
-hoist demo                    # list the scenarios
-hoist demo push               # a sample project and a simulated server, and a shell in that project
+hoist demo                         # choose what to try from a menu
+hoist demo push                    # or start with a command: any hoist command, with its flags
+hoist demo shell                   # a shell in a sample project, for several commands in a row
 ```
 
-`hoist demo <scenario>` sets up a throwaway sample project (a small PHP shop, or a Laravel app for release targets) and a simulated server in a temp folder, prepared so the interesting screen appears on the first command, and starts your shell in the project. Run the real commands there: `hoist push`, then `hoist status`, `hoist rollback`, `hoist browse`, `hoist pull`, `git commit` and push again. The server keeps its state until you leave the shell with `exit`, which deletes the folder.
+`hoist demo` runs the real commands on a throwaway sample project (a small PHP shop, or a Laravel app for releases) and a simulated server in a temp folder. When a command has ended, it offers what makes sense next in the same project: after a push for example `hoist status`, `hoist rollback` or a shell there. Leaving deletes the folder.
 
-| Scenario | Shows |
-| --- | --- |
-| `push` | a normal push: changed and new files, new folders, an updated `vendor/` package, a delete |
-| `long` | plans with folders: 271 new files, then `hoist clean --ignored` for 33 files that should never have been on the server |
-| `drift`, `drift-conflict` | a file edited on the server; `p` in the review merges it, or ends in a conflict |
-| `risky` | a dump, an `.env` file, `phpinfo.php` and `tests/` left out on LIVE |
-| `mass-delete` | 84 deletes that need `m` (`hoist push --delete`) |
-| `overlay` | an earlier push of uncommitted files, put right by the next push |
-| `release`, `release-fail-before`, `release-fail-after` | a Laravel release with build, migration and cache tasks; a migration that fails before the switch (exit 1), a task that fails after it (exit 4) |
-| `rollback` | undoing the last push |
-| `init` | `hoist init` and the folder picker |
-| `browse` | navigating the server |
-
-- The target is called `demo`, its host `demo.invalid`, and the target card says "demo server, simulated on this machine". Nothing reaches the network: in the demo shell hoist connects only to the simulated server, refuses any other target and refuses to run outside the sample project. Tasks print what composer and artisan would print; nothing runs.
-- `--fast` drops the simulated latency, `--keep` keeps the folder and prints its path, `--norc` starts a bare bash without your rc files (recordings, agents).
+- The words after `demo` are always a hoist command, or `shell`. hoist picks a sample project where the command has something to show; `--scenario NAME` picks another one, such as `hoist demo --scenario drift push` for a file someone edited on the server. `hoist demo --list` prints every command to try.
+- The target is called `demo`, its host `demo.invalid`, and the target card says "demo server, simulated on this machine". Nothing reaches the network: in a demo hoist connects only to the simulated server, refuses any other target and refuses to run outside the sample project. Tasks print what composer and artisan would print; nothing runs.
+- `--fast` drops the simulated latency, `--keep` keeps the folder and prints its path, `--norc` starts a bare bash without your rc files (recordings, agents). They come before the command: `hoist demo --fast push`. Without a terminal, `hoist demo <command>` runs the command and returns its exit status.
 
 ## Quick start
 
@@ -81,7 +71,7 @@ hoist mark                    # server deployed some other way? record HEAD afte
 
 Without `.hoist/config.toml`, hoist reads `.vscode/sftp.json` directly.
 
-A push in the `push` demo: the plan, a file's diff, Upload.
+A push in the demo: the plan, a file's diff, Upload.
 
 <p align="center">
   <img src="docs/images/push.gif" width="780" alt="Recording of hoist push in the demo: typing the command, the plan, opening the file list and a diff, then uploading">
@@ -298,7 +288,7 @@ Set `uploadOnSave` to `false` (or remove it) once hoist deploys the project, so 
 | `hoist docroot [--yes] [--plan \| --apply ID]` | Replace a fixed web folder (`docroot`) by a link to the live release, once. |
 | `hoist docroot --remove-old [name] [--force]` | Delete the folder `hoist docroot` set aside, for good; a person types its name. |
 | `hoist init [--from-vscode] [--host H] [--user U] [--protocol P] [--port N] [--remote-root DIR] [--name NAME] [--env ENV] [--password-ref REF] [--force]` | Create `.hoist/config.toml` (asking for the server and letting you pick the remote folder) and add the private files to `.gitignore`. |
-| `hoist demo [scenario] [--fast] [--keep] [--norc]` | Try hoist on a sample project and a simulated server, in a shell; without a scenario, list them. |
+| `hoist demo [--scenario NAME] [--fast] [--keep] [--norc] [command \| shell]` | Try hoist on a sample project and a simulated server: from a menu, starting with a command, or in a shell. `--list` prints what there is to try. |
 | `hoist update [--check] [--version X]` | Replace hoist with the latest release (or X) after checking it against the release's checksums. |
 | `hoist version` | Print the version, commit and build date (also `--version`). |
 

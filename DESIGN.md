@@ -399,6 +399,35 @@ local time. Symlinks (release targets: `current`, shared links) end in a muted
 (`✓ Created /var/www/shop · hoist rollback … removes it while empty`, then
 `Selected /var/www/shop`).
 
+### Menu
+
+`hoist demo` asks with a menu: one list, plain words on the left, the command
+they run on the right in `Muted`.
+
+```text
+  What next?
+
+› See what git and the server say now  hoist status
+  Undo it                              hoist rollback
+  Compare every file on the server     hoist verify
+  Look around on the server            hoist browse
+
+  Open a shell here
+  Back to the list
+  Leave
+
+  compares git with the commit on the server
+  enter run · ↑↓ choose · esc back to the list
+```
+
+↑ ↓ pgup pgdn home end move, enter chooses, esc and q go one step back and the
+hint says where. The line above the hint belongs to the row under the cursor.
+Groups have a heading in `Muted` and a blank line above it. A short terminal
+first loses the blank lines, then the list scrolls and a line counts
+`n–m of N lines`. When both columns do not fit, the command moves to the line
+below the list. The menu erases itself; the chosen command is printed as
+`$ hoist push`, with its tip below.
+
 ---
 
 ## 7. Commands
@@ -420,6 +449,7 @@ local time. Symlinks (release targets: `current`, shared links) end in a muted
 | docroot | target, docroot card (link target, kept folder, entries no longer served), result | confirmation |
 | init | questions, target, picker, "Wrote .hoist/config.toml" | picker |
 | browse | target, picker | picker |
+| demo | the command line, then that command's own output, its exit status when it failed | menu |
 
 `--json` prints only the JSON document; all of the above goes away and warnings
 go to stderr.
@@ -475,6 +505,7 @@ Save the plan and apply exactly that plan:
     the record.
   - `reflow`: what is erased when the terminal changes its size.
   - `RunPicker`: the remote picker.
+  - `RunMenu`: a list to choose one row from, on the review's list.
   - `NewProgress`: deploy events to progress lines.
 - `internal/ui/presenter`: turns the app's events into these blocks for each
   audience (inline, plain, `--json`, `--porcelain`) and runs the review and

@@ -250,11 +250,11 @@ A network failure that may be gone on the next attempt: a reset or dropped conne
 _Avoid_: flaky error, glitch
 
 **Demo**:
-A throwaway sample project and a simulated server in one temp folder, made by `hoist demo <scenario>`, with a shell in the project. hoist in that shell connects only to the demo's server (`demo.invalid`) and runs only inside the sample project (ADR 048).
+A throwaway sample project and a simulated server in one temp folder, made by `hoist demo`, which runs commands there from a menu or opens a shell. hoist in a demo connects only to the demo's server (`demo.invalid`) and runs only inside the sample project (ADR 048, 057).
 _Avoid_: sandbox, playground, mock server
 
 **Scenario**:
-The starting state of a demo: the project's history and the server's files, prepared so one screen (drift, a long plan, a failing task) appears on the first command.
+The starting state of a demo: the project's history and the server's files, prepared so one screen (drift, a long plan, a failing task) appears on the first command. Named only with `--scenario`.
 _Avoid_: fixture, example
 
 ## Output

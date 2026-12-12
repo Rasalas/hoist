@@ -20,7 +20,7 @@ The integration tests start pure-ftpd (TLS required and plain FTP), ProFTPD and 
 
 ## Trying hoist by hand
 
-The quickest way is `go run . demo push` (or any other scenario from `go run . demo`): a sample project and a simulated server, nothing on the network.
+The quickest way is `go run . demo`: a menu of commands that run on a sample project and a simulated server, nothing on the network. `go run . demo shell` opens a shell there; `--scenario NAME` picks the sample project.
 
 To try a real protocol, use the containers, never a real server:
 

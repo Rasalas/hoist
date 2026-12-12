@@ -49,9 +49,17 @@ func conflictFiles(files []deploy.ConflictFile) []ConflictFile {
 // markers; nothing ran (exit 2).
 func (f *flow) reportConflicts(e *deploy.ConflictError) error {
 	f.rep.Result = "conflict"
-	notes := append(conflictNotes(conflictFiles(e.Files)), muted("nothing was changed"))
-	f.a.emit(Message{Kind: MessageFail, Title: []string{conflictTitle(len(e.Files))},
-		Notes: append(notes, textNote(f.resolveHint(e.Files)), muted(allowConflictsHint))})
+	notes := append(conflictNotes(conflictFiles(e.Files)), muted("nothing was changed"), textNote(f.resolveHint(e.Files)))
+	var pulled []string
+	for _, c := range e.Files {
+		if f.pl != nil && f.pl.pulled[c.Item.Rel].Marked != "" {
+			pulled = append(pulled, c.Item.Rel)
+		}
+	}
+	if len(pulled) > 0 {
+		notes = append(notes, textNote("or "+f.pl.sides(pulled...)))
+	}
+	f.a.emit(Message{Kind: MessageFail, Title: []string{conflictTitle(len(e.Files))}, Notes: append(notes, muted(allowConflictsHint))})
 	return Silent(ExitUsage)
 }
 

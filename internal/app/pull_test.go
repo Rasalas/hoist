@@ -148,3 +148,27 @@ func TestPInTheReviewStopsOnAConflict(t *testing.T) {
 		t.Errorf("local file:\n%s", b)
 	}
 }
+
+// p never merges into the markers of an earlier pull.
+func TestPInTheReviewOnAFileWithMarkers(t *testing.T) {
+	t.Parallel()
+	r := &reviewer{t: t}
+	a, dir, mem := reviewPullApp(t, r)
+	mem.Put("/www/index.php", "server\nb\nc\nd\ne\n")
+	put(t, dir, "index.php", "local\nb\nc\nd\ne\n")
+	gitIn(t, dir, "commit", "-qam", "local change")
+	if err := a.Pull(context.Background(), PullOptions{}); ExitCode(err) != ExitDrift {
+		t.Fatalf("pull: %v", err)
+	}
+	marked, _ := os.ReadFile(filepath.Join(dir, "index.php"))
+	mem.Put("/www/index.php", "someone else\nb\nc\nd\ne\n")
+	if err := a.Push(context.Background(), PushOptions{}); ExitCode(err) != ExitUsage {
+		t.Fatalf("push: %v", err)
+	}
+	if len(r.rows) != 1 || r.rows[0].Conflict || !strings.Contains(r.rows[0].Err, "still has conflict markers, line 1") {
+		t.Errorf("rows %+v", r.rows)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "index.php")); string(b) != string(marked) {
+		t.Errorf("local file:\n%s", b)
+	}
+}

@@ -25,6 +25,11 @@ A clean merge updates the local file. A conflict writes git's conflict markers
 previous local copy is kept in .hoist/pulls/. Binary and minified files are
 never merged: --theirs takes the server's version, --ours keeps yours.
 
+After a conflict, resolve the markers in the file, or run pull again with
+--theirs for the server's version or --ours for your file from before the
+conflict. Both keep the file they replace in .hoist/pulls/ and say so when you
+edited it since. A push refuses the file until its markers are gone.
+
 Without arguments pull finds the tracked files whose server copy differs from
 the deployed commit, the way verify compares. With paths it handles exactly
 those; a file that exists only on the server is written only when named.
@@ -37,6 +42,7 @@ Exit code 0 means everything merged, 3 means files need resolving.`,
 		Example: `  hoist pull
   hoist pull wp-content/themes/shop/style.css
   hoist pull --theirs assets/logo.png
+  hoist pull --ours                    # after a conflict: your version again
   hoist pull -t staging --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := c.signals()

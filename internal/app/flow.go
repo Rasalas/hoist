@@ -35,6 +35,7 @@ type flow struct {
 	allowMassDelete bool
 	// allowConflicts uploads files with unresolved conflict markers (--allow-conflict-markers, ADR 058).
 	allowConflicts bool
+	pl             *planned // of a push
 	// committed reports whether a path is uploaded from a commit, not from
 	// the working tree; nil means never.
 	committed func(rel string) bool

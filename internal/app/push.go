@@ -276,7 +276,7 @@ func (a *App) pushRun(ctx context.Context, pl *planned, po PushOptions, saved *S
 			rep.Warnings = append(rep.Warnings, caseClash(c))
 		}
 	}
-	f := &flow{a: a, command: "push", o: o, rep: rep, verb: "Upload", prep: "to", armed: po.Delete, force: po.Force, allowRisky: po.AllowRisky,
+	f := &flow{a: a, command: "push", pl: pl, o: o, rep: rep, verb: "Upload", prep: "to", armed: po.Delete, force: po.Force, allowRisky: po.AllowRisky,
 		allowMassDelete: po.AllowMassDelete, allowConflicts: po.AllowConflicts, committed: func(rel string) bool { return pl.fromCommit[rel] },
 		yes: po.Yes && !t.IsLive(), clean: po.Clean, showDiff: po.ShowDiff,
 		plan: Plan{Title: "Plan", Meta: rangeMeta(pl), Notes: planNotes(pl, o)}}

@@ -434,13 +434,17 @@ type jsonPullFile struct {
 	Backup    string `json:"backup,omitempty"`
 	// LineEndings: the server copy of a same or unchanged file has other line endings.
 	LineEndings bool `json:"line_endings,omitempty"`
+	// Line is where the conflict markers in the file start.
+	Line int `json:"line,omitempty"`
+	// Edited: the replaced file had been edited after the conflict; backup has that version.
+	Edited bool `json:"edited,omitempty"`
 }
 
 func pullJSON(p *app.PullReport) jsonPull {
 	out := jsonPull{Schema: Schema, Command: "pull", Target: targetJSON(p.Target), Base: p.Base, Result: p.Result, ExitCode: p.ExitCode,
 		Files: []jsonPullFile{}, LineEndings: p.LineEndings, Backup: p.Backup, Error: p.Error}
 	for _, f := range p.Files {
-		out.Files = append(out.Files, jsonPullFile{Path: f.Path, Status: f.Status, Conflicts: f.Conflicts, Reason: f.Reason, Server: f.Server, Backup: f.Backup, LineEndings: f.LineEndings})
+		out.Files = append(out.Files, jsonPullFile{Path: f.Path, Status: f.Status, Conflicts: f.Conflicts, Reason: f.Reason, Server: f.Server, Backup: f.Backup, LineEndings: f.LineEndings, Line: f.Line, Edited: f.Edited})
 	}
 	return out
 }

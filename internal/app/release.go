@@ -681,7 +681,7 @@ func (a *App) pushRelease(ctx context.Context, pl *planned, po PushOptions, save
 	case src.partial:
 		metaLine = append(metaLine, "live release + explicit paths")
 	}
-	f := &flow{a: a, command: "push", o: o, rep: rep, verb: "Deploy", prep: "to", armed: true, force: po.Force, allowRisky: po.AllowRisky, allowMassDelete: po.AllowMassDelete,
+	f := &flow{a: a, command: "push", pl: pl, o: o, rep: rep, verb: "Deploy", prep: "to", armed: true, force: po.Force, allowRisky: po.AllowRisky, allowMassDelete: po.AllowMassDelete,
 		allowConflicts: po.AllowConflicts, committed: func(rel string) bool { _, ok := src.overlay[rel]; return !ok },
 		yes: po.Yes && !t.IsLive(), showDiff: po.ShowDiff, whole: true,
 		plan: releasePlanCard("Release", info, metaLine)}

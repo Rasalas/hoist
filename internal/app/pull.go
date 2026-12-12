@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/conflict"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/eol"
 	"github.com/rasalas/hoist/internal/gitdiff"
@@ -69,6 +71,11 @@ type PullFile struct {
 	Backup    string // the previous local file, relative to the project
 	// LineEndings: the server copy of a same or unchanged file has other line endings.
 	LineEndings bool
+	// Line is where the conflict markers of an earlier pull or merge start.
+	Line int
+	// Edited: --theirs or --ours replaced a conflicted file that was edited
+	// after the conflict; Backup has that version.
+	Edited bool
 }
 
 // Unresolved reports whether the file still needs a person.
@@ -137,6 +144,7 @@ func (a *App) Pull(ctx context.Context, o PullOptions) error {
 		for _, rel := range missing {
 			rep.Files = append(rep.Files, PullFile{Path: rel, Status: PullMissing})
 		}
+		items = pu.withUnresolved(items, missing)
 	} else if items, err = pu.named(o.Paths); err != nil {
 		return fail(err)
 	}
@@ -321,6 +329,33 @@ func (pu *puller) named(paths []string) ([]deploy.Item, error) {
 	return out, nil
 }
 
+// withUnresolved adds the files an earlier pull left conflict markers in,
+// when the server's copy alone does not call for a merge.
+func (pu *puller) withUnresolved(items []deploy.Item, missing []string) []deploy.Item {
+	for _, rel := range slices.Sorted(maps.Keys(pu.rec)) {
+		if pu.pl.unresolved(rel, pu.rec[rel]) == 0 || slices.Contains(missing, rel) || slices.ContainsFunc(items, func(it deploy.Item) bool { return it.Rel == rel }) {
+			continue
+		}
+		if it, ok := pu.pl.mapper.PathItem(filepath.Join(pu.pl.mapper.LocalDir, filepath.FromSlash(rel))); ok {
+			items = append(items, it)
+		}
+	}
+	return items
+}
+
+// beforeConflict is the local file from before the pull that wrote the
+// markers; without it, why says what is missing.
+func (pu *puller) beforeConflict(r PulledFile) (data []byte, why string) {
+	if r.Ours == "" {
+		return nil, "hoist pull did not write them, so it has no earlier version of the file"
+	}
+	data, err := os.ReadFile(filepath.Join(pu.pl.sess.Project.Root, filepath.FromSlash(r.Ours)))
+	if err != nil {
+		return nil, "the version from before the pull is gone (" + r.Ours + ")"
+	}
+	return data, ""
+}
+
 // pulled is the content one merge read and wrote, for the review's diff.
 type pulled struct{ before, after []byte }
 
@@ -333,7 +368,13 @@ func (pu *puller) one(it deploy.Item, theirs []byte) (PullFile, pulled, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return f, pulled{}, err
 	}
-	if r, ok := pu.rec[it.Rel]; ok && r.SHA256 == sum {
+	r, recorded := pu.rec[it.Rel]
+	if oursOK && !pu.pl.mapper.ConflictsAllowed(it.Rel) {
+		f.Line = conflict.Line(ours)
+	}
+	// An unresolved file takes --theirs and --ours again, also once it was deleted.
+	open := f.Line > 0 || !oursOK && r.Marked != "" && (pu.theirs || pu.ours)
+	if recorded && r.SHA256 == sum && !open {
 		f.Status = PullDone
 		return f, pulled{}, nil
 	}
@@ -345,14 +386,28 @@ func (pu *puller) one(it deploy.Item, theirs []byte) (PullFile, pulled, error) {
 	if err != nil {
 		return f, pulled{}, err
 	}
-	if baseOK && eol.Same(base, theirs) {
+	if baseOK && eol.Same(base, theirs) && !(open && recorded) {
 		f.Status, f.LineEndings = PullUnchanged, eol.Only(base, theirs)
 		return f, pulled{}, nil
 	}
 	next := theirs
+	f.Edited = open && oursOK && r.Marked != "" && r.Marked != deploy.SumBytes(ours)
 	switch {
+	case pu.ours && open:
+		var why string
+		if next, why = pu.beforeConflict(r); why != "" {
+			f.Status, f.Edited, f.Reason = PullConflict, false, fmt.Sprintf("conflict markers, line %d; %s", f.Line, why)
+			if f.Line == 0 {
+				f.Reason = why
+			}
+			return f, pulled{}, nil
+		}
+		f.Status = PullOurs
 	case pu.ours:
 		f.Status, next = PullOurs, nil
+	case open && !pu.theirs: // merging into the markers would nest them
+		f.Status, f.Edited, f.Reason = PullConflict, false, fmt.Sprintf("still has conflict markers, line %d", f.Line)
+		return f, pulled{}, nil
 	case pu.theirs:
 		// The server's content in the local file's line endings; hoist get takes its bytes.
 		f.Status = PullTheirs
@@ -400,7 +455,14 @@ func (pu *puller) one(it deploy.Item, theirs []byte) (PullFile, pulled, error) {
 		}
 		pu.changed[it.Rel] = true
 	}
-	pu.next[it.Rel] = PulledFile{SHA256: sum, Size: int64(len(theirs)), PulledAt: pu.a.RT.now().UTC().Truncate(1e9), Base: pu.base}
+	rec := PulledFile{SHA256: sum, Size: int64(len(theirs)), PulledAt: pu.a.RT.now().UTC().Truncate(1e9), Base: pu.base}
+	if f.Status == PullConflict {
+		f.Line = conflict.Line(next)
+		rec.Marked, rec.Ours = deploy.SumBytes(next), f.Backup
+	} else {
+		f.Line = 0
+	}
+	pu.next[it.Rel] = rec
 	pu.copies = append(pu.copies, theirs)
 	if next == nil {
 		next = ours
@@ -548,7 +610,11 @@ func pullMessage(pu *puller, rep *PullReport) Message {
 		case PullAdded:
 			notes = append(notes, okNote("added from the server  "+f.Path))
 		case PullOurs:
-			notes = append(notes, muted("kept the local version  "+f.Path, "the next push replaces the server's"))
+			if pu.changed[f.Path] {
+				notes = append(notes, okNote("put back your version from before the conflict  "+f.Path))
+			} else {
+				notes = append(notes, muted("kept the local version  "+f.Path, "the next push replaces the server's"))
+			}
 		case PullConflict:
 			if f.Conflicts > 0 {
 				notes = append(notes, badNote(fmt.Sprintf("conflict  %s  (%d %s)", f.Path, f.Conflicts, plural(f.Conflicts, "region"))))
@@ -560,11 +626,18 @@ func pullMessage(pu *puller, rep *PullReport) Message {
 		case PullSame:
 			notes = append(notes, muted("already the same locally "+apart(f)))
 		case PullDone:
-			notes = append(notes, muted("pulled before  "+f.Path))
+			if pu.theirs {
+				notes = append(notes, muted("pulled before, no conflict left  "+f.Path, "hoist get takes the server's version over yours"))
+			} else {
+				notes = append(notes, muted("pulled before  "+f.Path))
+			}
 		case PullUnchanged:
 			notes = append(notes, muted("unchanged on the server "+apart(f)))
 		case PullMissing:
 			notes = append(notes, muted("not on the server  "+f.Path, "the next push that includes it uploads it again"))
+		}
+		if f.Edited {
+			notes = append(notes, warnNote("you edited "+f.Path+" after the conflict; that version is in "+f.Backup))
 		}
 	}
 	if n := len(rep.LineEndings); n > 0 {
@@ -577,7 +650,26 @@ func pullMessage(pu *puller, rep *PullReport) Message {
 	written := len(pu.changed)
 	switch {
 	case unresolved > 0:
-		notes = append(notes, textNote("resolve the conflict markers (or pull those paths with --theirs or --ours), then hoist push"))
+		marks, or := 0, ""
+		var open []string // files that --theirs and --ours settle
+		for _, f := range rep.Files {
+			if !f.Unresolved() {
+				continue
+			}
+			if f.Line > 0 {
+				marks++
+			}
+			if !pu.ours && (f.Line == 0 || pu.next[f.Path].Marked+pu.rec[f.Path].Marked != "") {
+				open = append(open, f.Path)
+			}
+		}
+		if marks > 0 {
+			notes = append(notes, textNote("resolve the markers in the "+plural(marks, "file", "files")+", then run hoist push"))
+			or = "or "
+		}
+		if len(open) > 0 {
+			notes = append(notes, textNote(or+pu.pl.sides(open...)))
+		}
 		return Message{Kind: MessageFail, Title: []string{fmt.Sprintf("%d %s need%s resolving", unresolved, plural(unresolved, "file"), map[bool]string{true: "s", false: ""}[unresolved == 1])}, Notes: notes}
 	case len(pu.next) > 0:
 		notes = append(notes, textNote("hoist push uploads these files; it expects the server's version now instead of reporting drift"))
@@ -594,6 +686,16 @@ func pullMessage(pu *puller, rep *PullReport) Message {
 		return Message{Kind: MessageOK, Title: []string{"Nothing to pull: the server matches " + base}, Notes: notes}
 	}
 	return Message{Kind: MessageOK, Title: []string{"Nothing to pull"}, Notes: notes}
+}
+
+// sides are the commands that end a conflict with one side's version.
+func (pl *planned) sides(rels ...string) string {
+	path := "<path>"
+	if len(rels) == 1 {
+		path = pl.local(rels[0])
+	}
+	pull := "hoist pull" + pl.app.targetFlag(pl.sess)
+	return fmt.Sprintf("take one side: %s --theirs %s (the server's version) or --ours %s (yours)", pull, path, path)
 }
 
 // reviewPull is p in the push review: hoist pull for one drifted upload,
@@ -658,6 +760,9 @@ func (rp *reviewPull) row(i int) PullRow {
 	}
 	switch f.Status {
 	case PullConflict:
+		if f.Conflicts == 0 {
+			return PullRow{Err: "not merged: " + f.Reason}
+		}
 		rp.stopped = &f
 		return PullRow{Conflict: true}
 	case PullUnmergeable:
@@ -726,10 +831,8 @@ func (rp *reviewPull) conflict(rep *RunReport) error {
 		notes = append(notes, muted("your previous file is in "+f.Backup))
 	}
 	notes = append(notes, muted("nothing on the server was changed"),
-		textNote("resolve the conflict markers in "+f.Path+", then run hoist push again"))
-	if f.Conflicts == 0 {
-		notes[0] = badNote("conflict  " + f.Path + "  (" + f.Reason + ")")
-	}
+		textNote("resolve the markers in the file, then run hoist push again"),
+		textNote("or "+rp.pl.sides(f.Path)))
 	rp.a.emit(Message{Kind: MessageFail, Title: []string{"Stopped: the merge of " + f.Path + " left conflicts"}, Notes: notes})
 	return Silent(ExitDrift)
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/conflict"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/private"
@@ -29,6 +30,11 @@ type PulledFile struct {
 	Size     int64     `json:"size"`
 	PulledAt time.Time `json:"pulled_at"`
 	Base     string    `json:"base,omitempty"` // the commit merged against, "" without one
+	// After a conflict: the sha256 of the file with the markers pull wrote,
+	// and the local file from before that (relative to the project), which
+	// --ours puts back (ADR 058).
+	Marked string `json:"marked,omitempty"`
+	Ours   string `json:"ours,omitempty"`
 }
 
 type pulledDoc struct {
@@ -255,6 +261,11 @@ func (a *App) settlePulled(pl *planned, o *op, results []deploy.Result) {
 			stale[it.Rel] = true
 		}
 	}
+	for p := range stale {
+		if pl.unresolved(p, rec[p]) > 0 {
+			delete(stale, p) // hoist pull --ours still needs the entry
+		}
+	}
 	if len(done)+len(stale) == 0 {
 		return
 	}
@@ -268,6 +279,16 @@ func (a *App) settlePulled(pl *planned, o *op, results []deploy.Result) {
 	if err != nil {
 		a.emit(Warn{Text: "could not update the pulled record: " + err.Error()})
 	}
+}
+
+// unresolved is the line of the conflict markers an earlier pull left in the
+// working-tree file of rel, 0 once they are gone.
+func (pl *planned) unresolved(rel string, f PulledFile) int {
+	if f.Marked == "" || pl.mapper.ConflictsAllowed(rel) {
+		return 0
+	}
+	line, _ := conflict.File(filepath.Join(pl.mapper.LocalDir, filepath.FromSlash(rel)))
+	return line
 }
 
 // pulledOnly keeps the repository paths the pulled record names.

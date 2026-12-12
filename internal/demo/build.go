@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,12 +24,13 @@ type builder struct {
 	srv   *Server
 	dir   string    // the project
 	clock time.Time // time of the next commit or deploy
+	now   func() time.Time
 	rt    *app.Runtime
 	log   bytes.Buffer
 }
 
 func newBuilder(ctx context.Context, s *Session, rt *app.Runtime) *builder {
-	b := &builder{ctx: ctx, s: s, dir: s.Project(), clock: rt.Now().Add(-72 * time.Hour).Truncate(time.Minute)}
+	b := &builder{ctx: ctx, s: s, dir: s.Project(), now: rt.Now, clock: rt.Now().Add(-72 * time.Hour).Truncate(time.Minute)}
 	b.srv = newServer(s.Dir, pace{}, &taskSim{})
 	setup := &app.Runtime{Stdout: &b.log, Stderr: &b.log, Dir: b.dir, LookupEnv: rt.LookupEnv, Version: rt.Version,
 		Now: func() time.Time { return b.clock }, User: "alex", Host: "alex-laptop", PID: 4242}
@@ -93,6 +95,33 @@ func (b *builder) push(o app.PushOptions) {
 func (b *builder) server(p, content string) {
 	must(b.srv.Put(p, content))
 	b.srv.touch(p, b.clock)
+}
+
+// upload copies what git tracks and vendor/ to the server by hand, without
+// anything hoist would leave there.
+func (b *builder) upload() {
+	b.at(25 * time.Minute)
+	must(filepath.WalkDir(b.dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" || d.Name() == ".hoist" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, err := filepath.Rel(b.dir, p)
+		if err != nil {
+			return err
+		}
+		c, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		b.server("/var/www/acme-shop/"+filepath.ToSlash(rel), string(c))
+		return nil
+	}))
 }
 
 func must(err error) {

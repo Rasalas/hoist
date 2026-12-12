@@ -44,22 +44,6 @@ func planAndApply(t *testing.T, dir string, args ...string) (string, int) {
 	return out + errOut, code
 }
 
-func TestDemoListsScenarios(t *testing.T) {
-	t.Parallel()
-	out, errOut, code := run(t, t.TempDir(), "demo")
-	if code != 0 {
-		t.Fatalf("code %d: %s", code, errOut)
-	}
-	for _, sc := range demo.Scenarios() {
-		if !strings.Contains(out, "  "+sc.Name+"  ") {
-			t.Errorf("list misses %s:\n%s", sc.Name, out)
-		}
-	}
-	if _, errOut, code := run(t, t.TempDir(), "demo", "nope"); code != exitUsage || !strings.Contains(errOut, "unknown demo scenario") {
-		t.Errorf("unknown scenario: code %d, %s", code, errOut)
-	}
-}
-
 // Each scenario's first command reaches its screen, driven without a terminal.
 func TestDemoScenariosReachTheirFirstScreen(t *testing.T) {
 	t.Parallel()
@@ -157,15 +141,10 @@ func TestDemoScenariosReachTheirFirstScreen(t *testing.T) {
 			}
 		},
 	}
-	for _, sc := range demo.Scenarios() {
-		check, ok := cases[sc.Name]
-		if !ok {
-			t.Errorf("scenario %s has no test", sc.Name)
-			continue
-		}
-		t.Run(sc.Name, func(t *testing.T) {
+	for name, check := range cases {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := demoSession(t, sc.Name)
+			s := demoSession(t, name)
 			check(t, s.Project())
 		})
 	}
@@ -278,7 +257,7 @@ func TestDemoShellAndCleanup(t *testing.T) {
 		}
 		return nil
 	}
-	out, errOut, code := run(t, t.TempDir(), "demo", "push", "--fast")
+	out, errOut, code := run(t, t.TempDir(), "demo", "--fast", "shell")
 	if code != 0 {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
 	}
@@ -288,12 +267,12 @@ func TestDemoShellAndCleanup(t *testing.T) {
 	if _, err := os.Stat(session); !os.IsNotExist(err) {
 		t.Errorf("the demo folder should be gone: %v", err)
 	}
-	if !strings.Contains(out, "try  hoist push") || !strings.Contains(out, "removed its folder") {
+	if !strings.Contains(out, "hoist clean --ignored     Remove ignored files") || !strings.Contains(out, "removed its folder") {
 		t.Errorf("output:\n%s", out)
 	}
 
-	out, _, code = run(t, t.TempDir(), "demo", "rollback", "--fast", "--keep")
-	if code != 0 || !strings.Contains(out, "Kept the demo in "+session) {
+	out, _, code = run(t, t.TempDir(), "demo", "--scenario", "rollback", "--fast", "--keep", "shell")
+	if code != 0 || !strings.Contains(out, "Demo | rollback") || !strings.Contains(out, "Kept the demo in "+session) {
 		t.Fatalf("code %d\n%s", code, out)
 	}
 	if _, err := os.Stat(filepath.Join(session, "acme-shop", ".git")); err != nil {

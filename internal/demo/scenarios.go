@@ -6,82 +6,255 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/rasalas/hoist/internal/app"
+	"github.com/rasalas/hoist/internal/meta"
 )
 
-// Scenario is one demo: what it shows and how to set it up.
+// Scenario is one sample project: what it shows and how to set it up.
 type Scenario struct {
 	Name    string
 	Summary string
-	// Try lists the first commands to run; Then what to try afterwards.
-	Try, Then []string
+	// Steps are the commands with something to show in this project, in the
+	// order to run them.
+	Steps []Step
 	// Fail is a task command (substring) that fails once.
 	Fail  string
 	setup func(b *builder)
 }
 
-// Scenarios lists every scenario in the order hoist demo shows them.
+// Step is one hoist command to try.
+type Step struct {
+	Title string // what a person gets, in plain words
+	Args  []string
+	// Tip says what to look for on the command's screens.
+	Tip string
+	// Group is the heading of the step in the menu of hoist demo; "" leaves
+	// it to the menu after a command and to hoist demo <command>.
+	Group string
+	// Needs: the command cannot run without these arguments, so the bare
+	// command gets them.
+	Needs bool
+	// First: it has something to show only until another command changed the
+	// project or the server.
+	First bool
+}
+
+// Line is the step as a person would type it.
+func (s Step) Line() string { return "hoist " + strings.Join(s.Args, " ") }
+
+// Short is Line without the flags when it is long.
+func (s Step) Short() string {
+	if l := s.Line(); len(l) <= 30 {
+		return l
+	}
+	for i, a := range s.Args {
+		if strings.HasPrefix(a, "-") {
+			return "hoist " + strings.Join(s.Args[:i], " ")
+		}
+	}
+	return s.Line()
+}
+
+// The headings of the menu, in order.
+const (
+	groupDeploy  = "Deploy"
+	groupLook    = "Look and undo"
+	groupServer  = "Someone else changed the server"
+	groupGuard   = "Guard rails"
+	groupRelease = "Releases over SSH"
+	groupSetup   = "Setup"
+)
+
+var groups = []string{groupDeploy, groupLook, groupServer, groupGuard, groupRelease, groupSetup}
+
+// ShellScenario is the project of hoist demo shell.
+const ShellScenario = "shop"
+
+// Entry is a step in the menu of hoist demo.
+type Entry struct {
+	Step
+	Scenario string
+}
+
+// Entries are the steps of the menu, by group.
+func Entries() []Entry {
+	var out []Entry
+	for _, g := range groups {
+		for _, sc := range Scenarios() {
+			for _, st := range sc.Steps {
+				if st.Group == g {
+					out = append(out, Entry{Step: st, Scenario: sc.Name})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// For picks the project in which a command has something to show: the first
+// with a step for it, and before that one whose step's flags were all given.
+// flags are the names of the flags given.
+func For(command string, flags []string) (Scenario, Step, bool) {
+	best, sc, step := 0, Scenario{}, Step{}
+	for _, s := range Scenarios() {
+		for _, st := range s.Steps {
+			if st.Args[0] != command {
+				continue
+			}
+			score := 1
+			for _, a := range st.Args[1:] {
+				if name, ok := strings.CutPrefix(a, "--"); ok {
+					if !slices.Contains(flags, name) {
+						score = 1
+						break
+					}
+					score += 2
+				}
+			}
+			if len(st.Args) == 1 {
+				score++ // the plain command before one with other flags
+			}
+			if score > best {
+				best, sc, step = score, s, st
+			}
+		}
+	}
+	return sc, step, best > 0
+}
+
+func args(line string) []string { return strings.Fields(line) }
+
+// Scenarios lists every sample project.
 func Scenarios() []Scenario {
 	return []Scenario{
 		{Name: "push", Summary: "A normal push: changed and new files, new folders, an updated vendor/ package, a delete",
-			Try: []string{"hoist push"}, Then: []string{"hoist status", "hoist rollback", "hoist browse"},
+			Steps: []Step{
+				{Title: "Push a few changes", Args: args("push"), Group: groupDeploy, Tip: "up goes into the files, enter shows a diff, d arms the delete"},
+				{Title: "See what is not deployed yet", Args: args("status"), Group: groupLook, Tip: "compares git with the commit on the server"}},
 			setup: func(b *builder) {
 				shopV1(b)
 				b.push(app.PushOptions{Range: app.Range{All: true}})
 				shopV2(b)
 			}},
 		{Name: "long", Summary: "Plans with folders: 270 new files, and docs/, docker/ and scripts/ that once went to the server",
-			Try: []string{"hoist push"}, Then: []string{"hoist clean --ignored", "hoist status"},
+			Steps: []Step{
+				{Title: "Push 270 files in folders", Args: args("push"), Group: groupDeploy, Tip: "up goes into the list, enter opens a folder, space leaves it out"},
+				{Title: "Remove ignored files from the server", Args: args("clean --ignored"), Group: groupDeploy, Tip: "docs/, docker/ and scripts/ went up before they were ignored"}},
 			setup: func(b *builder) {
 				shopV1(b)
 				devFiles(b)
 				b.push(app.PushOptions{Range: app.Range{All: true}})
-				b.write(".hoist/config.toml", filephaseConfig+"ignore = [\"/docs/\", \"/docker/\", \"/scripts/\", \"/Dockerfile\"]\nmax_deletes_percent = 0\n")
+				b.write(".hoist/config.toml", filephaseConfig+ignoreDev)
 				b.remove("docs/todo/060-giftcards.md") // a copy git no longer has
 				longPlan(b)
 			}},
-		{Name: "drift", Summary: "Someone edited the footer on the server; p in the review merges it cleanly",
-			Try: []string{"hoist push", "(↑ to the drifted file, p to merge, then enter)"}, Then: []string{"git diff", "hoist push"},
-			setup: func(b *builder) { drift(b, "2026") }},
-		{Name: "drift-conflict", Summary: "The server and your commit changed the same line; p ends in a conflict",
-			Try: []string{"hoist push", "(↑ to the drifted file, p to merge)"}, Then: []string{"hoist pull", "git diff"},
-			setup: func(b *builder) { drift(b, "") }},
-		{Name: "risky", Summary: "A database dump, an .env file, phpinfo.php and tests/ on LIVE: left out until r",
-			Try: []string{"hoist push"}, Then: []string{"hoist doctor"},
-			setup: risky},
-		{Name: "mass-delete", Summary: "A commit removed the old blog: 84 deletes need m in the review (ADR 047)",
-			Try: []string{"hoist push --delete"}, Then: []string{"hoist push --delete --yes"},
-			setup: massDelete},
-		{Name: "overlay", Summary: "An earlier push uploaded uncommitted files; the next push puts git's version back",
-			Try: []string{"hoist status", "hoist push"}, Then: []string{"hoist verify"},
-			setup: overlay},
-		{Name: "release", Summary: "A Laravel release target: build, upload, migrate, switch, optimize",
-			Try: []string{"hoist push"}, Then: []string{"hoist status", "hoist rollback", "hoist browse"},
-			setup: release},
-		{Name: "release-fail-before", Summary: "The migration fails before the switch: the release is removed, the site unchanged (exit 1)",
-			Try: []string{"hoist push"}, Then: []string{"hoist push (the migration passes the second time)"},
-			Fail: "artisan migrate", setup: release},
-		{Name: "release-fail-after", Summary: "queue:restart fails after the switch: the new release stays live (exit 4)",
-			Try: []string{"hoist push"}, Then: []string{"hoist status", "hoist rollback"},
-			Fail: "artisan queue:restart", setup: release},
 		{Name: "rollback", Summary: "Undo the last push from its backup",
-			Try: []string{"hoist rollback"}, Then: []string{"hoist rollback --list", "hoist status"},
+			Steps: []Step{
+				{Title: "Undo the last push", Args: args("rollback"), Group: groupLook, Tip: "puts the files back from the backup the push made"},
+				{Title: "List the pushes you can undo", Args: args("rollback --list")}},
 			setup: func(b *builder) {
 				shopV1(b)
 				b.push(app.PushOptions{Range: app.Range{All: true}})
 				shopV2(b)
 				b.push(app.PushOptions{Delete: true})
 			}},
-		{Name: "init", Summary: "A project without config: hoist init asks for the server and lets you pick the folder",
-			Try:   []string{"hoist init --host demo.invalid --user demo --name demo", "(enter opens acme-shop/, space chooses the folder you are in)"},
-			Then:  []string{"hoist push --all"},
-			setup: initScenario},
 		{Name: "browse", Summary: "Navigate the server: g downloads, e edits, n creates a folder",
-			Try: []string{"hoist browse"}, Then: []string{"hoist ls media/2026", "hoist edit .htaccess"},
+			Steps: []Step{
+				{Title: "Look around on the server", Args: args("browse"), Group: groupLook, Tip: "g downloads, e edits a file, n creates a folder, q leaves"},
+				{Title: "Download photos that are not in git", Args: args("get media/2026"), Needs: true},
+				{Title: "Edit one file on the server", Args: args("edit .htaccess"), Needs: true, Tip: "opens your editor, then shows the diff before it uploads"},
+				{Title: "List a folder", Args: args("ls media/2026/12")},
+				{Title: "Copy the whole site to this computer", Args: args("backup")}},
 			setup: browse},
+		{Name: "drift", Summary: "Someone edited the footer on the server; p in the review merges it cleanly",
+			Steps: []Step{
+				{Title: "Keep a fix made on the server", Args: args("push"), Group: groupServer, Tip: "up to the footer, p merges the server's change, then upload"},
+				{Title: "Merge the server's change into your file", Args: args("pull"), First: true}},
+			setup: func(b *builder) { drift(b, "2026") }},
+		{Name: "drift-conflict", Summary: "The server and your commit changed the same line; merging ends in a conflict",
+			Steps: []Step{
+				{Title: "Both changed the same line", Args: args("pull"), Group: groupServer, Tip: "the file gets conflict markers, as in git"},
+				{Title: "Push over a change on the server", Args: args("push"), First: true, Tip: "the push stops; p on the footer tries the merge"}},
+			setup: func(b *builder) { drift(b, "") }},
+		{Name: "overlay", Summary: "An earlier push uploaded uncommitted files; the next push puts git's version back",
+			Steps: []Step{
+				{Title: "Clear up after an uncommitted upload", Args: args("push"), Group: groupServer, Tip: "a debug.php that is in no commit goes, the header becomes git's again"}},
+			setup: overlay},
+		{Name: "edited", Summary: "Someone edited, deleted and uploaded files by hand; git and a snapshot know the real ones",
+			Steps: []Step{
+				{Title: "Compare every file on the server", Args: args("verify --extra"), Group: groupServer, Tip: "one file edited, one deleted, one that is not in git"},
+				{Title: "Put the site back from a snapshot", Args: args("restore"), Tip: "the snapshot hoist backup made before the edits"}},
+			setup: edited},
+		{Name: "risky", Summary: "A database dump, an .env file, phpinfo.php and tests/ on LIVE: left out until r",
+			Steps: []Step{
+				{Title: "Keep a database dump off the site", Args: args("push"), Group: groupGuard, Tip: "a dump, .env.production, phpinfo.php and tests/ are left out until r"}},
+			setup: risky},
+		{Name: "mass-delete", Summary: "A commit removed the old blog: 84 deletes need m in the review",
+			Steps: []Step{
+				{Title: "Delete 84 files at once", Args: args("push --delete"), Group: groupGuard, Tip: "unusually many deletes wait until m confirms them"}},
+			setup: massDelete},
+		{Name: "locked", Summary: "A colleague's push died and left its lock and two temp files",
+			Steps: []Step{
+				{Title: "Push while a colleague is deploying", Args: args("push"), Group: groupGuard, Tip: "the deploy lock lets only one person push at a time"},
+				{Title: "Remove the lock of a push that died", Args: args("unlock")}},
+			setup: func(b *builder) {
+				interrupted(b)
+				now := b.now().UTC().Truncate(time.Second)
+				l := meta.Lock{Schema: 1, Token: "5f1c0de2a7b94e36", Operation: "push", Target: TargetName, HoistVersion: b.rt.Version,
+					Owner: meta.LockOwner{User: "alex", Host: "alex-laptop", PID: 4242}, AcquiredAt: now.Add(-time.Minute), ExpiresAt: now.Add(meta.LockTTL)}
+				b.server(meta.LockPath("/var/www/acme-shop"), string(l.Encode()))
+			}},
+		{Name: "leftovers", Summary: "A push that died left temp files on the server",
+			Steps: []Step{{Title: "Remove temp files of a push that died", Args: args("clean")}},
+			setup: interrupted},
+		{Name: "exposed", Summary: "The web server hands out a database dump to anyone",
+			Steps: []Step{
+				{Title: "Find files anyone can download", Args: args("doctor"), Group: groupSetup, Tip: "asks the website for every risky file on the server"}},
+			setup: exposed},
+		{Name: "release", Summary: "A Laravel release target: build, upload, migrate, switch, optimize",
+			Steps: []Step{
+				{Title: "Deploy a Laravel release", Args: args("push"), Group: groupRelease, Tip: "build, upload, migrate, then one switch to the new release"},
+				{Title: "Run one task on the server", Args: args("task run laravel:migrate"), Needs: true}},
+			setup: release},
+		{Name: "release-fail-before", Summary: "The migration fails before the switch: the release is removed, the site unchanged (exit 1)",
+			Steps: []Step{
+				{Title: "A migration fails before the switch", Args: args("push"), Group: groupRelease, Tip: "the site stays on the old release; the second try passes"}},
+			Fail: "artisan migrate", setup: release},
+		{Name: "release-fail-after", Summary: "queue:restart fails after the switch: the new release stays live (exit 4)",
+			Steps: []Step{
+				{Title: "A task fails after the switch", Args: args("push"), Group: groupRelease, Tip: "the new release is live, hoist says what is left to do"}},
+			Fail: "artisan queue:restart", setup: release},
+		{Name: "docroot", Summary: "A fixed web folder on shared hosting that should show the live release",
+			Steps: []Step{{Title: "Point the web folder at the release", Args: args("docroot"), Tip: "the old folder is kept next to the link"}},
+			setup: docroot},
+		{Name: "init", Summary: "A project without config: hoist init asks for the server and lets you pick the folder",
+			Steps: []Step{
+				{Title: "Connect a project to its server", Args: args("init --host demo.invalid --user demo --name demo"), Needs: true, Group: groupSetup,
+					Tip: "go down to acme-shop/, space chooses it"}},
+			setup: initScenario},
+		{Name: "mark", Summary: "A site someone uploaded by hand; hoist checks it and records the commit",
+			Steps: []Step{
+				{Title: "Take over a site uploaded by hand", Args: args("mark"), Tip: "compares every file with git, then records the commit"}},
+			setup: func(b *builder) {
+				shopV1(b)
+				shopV2(b)
+				b.upload()
+			}},
+		{Name: ShellScenario, Summary: "A bit of everything, for the usual commands one after another",
+			Steps: []Step{
+				{Title: "See what is not deployed yet", Args: args("status")},
+				{Title: "Push it", Args: args("push")},
+				{Title: "Push the edit that is in no commit yet", Args: args("push --uncommitted")},
+				{Title: "Get the footer someone edited on the server", Args: args("pull")},
+				{Title: "Remove ignored files from the server", Args: args("clean --ignored")},
+				{Title: "Compare every file on the server", Args: args("verify --extra")},
+				{Title: "Undo the last push", Args: args("rollback")},
+				{Title: "Look around on the server", Args: args("browse")}},
+			setup: shop},
 	}
 }
 
@@ -253,4 +426,64 @@ func browse(b *builder) {
 	b.server("/var/www/acme-shop/media/2025/12/advent-blend.jpg", "\xff\xd8\xff\xe0 JFIF demo image\n")
 	b.server("/var/www/acme-shop/logs/php-error.log", "[09-Dec-2026 10:12:03 UTC] PHP Warning:  Undefined array key \"sku\" in /var/www/acme-shop/cart.php on line 14\n")
 	b.server("/var/www/acme-shop/.user.ini", "memory_limit = 256M\nupload_max_filesize = 32M\n")
+}
+
+// ignoreDev keeps the files of devFiles off the server from now on.
+const ignoreDev = "ignore = [\"/docs/\", \"/docker/\", \"/scripts/\", \"/Dockerfile\"]\nmax_deletes_percent = 0\n"
+
+// shop is the project of the demo shell: commits to push, an edit in no
+// commit, a push to undo, an edit and ignored files on the server.
+func shop(b *builder) {
+	shopV1(b)
+	devFiles(b)
+	b.push(app.PushOptions{Range: app.Range{All: true}})
+	b.write(".hoist/config.toml", filephaseConfig+ignoreDev)
+	b.write("about.php", page("About us", "<h1>About us</h1>\n<p>We roast small batches every Tuesday and Friday.</p>\n<p>Visit us at Kastanienallee 12.</p>"))
+	b.commit("About: address")
+	b.push(app.PushOptions{})
+	b.at(3 * time.Hour)
+	b.server("/var/www/acme-shop/templates/footer.php", footer("2026", "+49 30 1234567"))
+	b.server("/var/www/acme-shop/media/2026/12/advent-blend.jpg", "\xff\xd8\xff\xe0 JFIF demo image\n")
+	shopV2(b)
+	b.write("contact.php", page("Contact", "<h1>Contact</h1>\n<p>Phone: +49 30 1234567, Monday to Friday</p>\n<p>Mail: hello@example.invalid</p>"))
+}
+
+// edited is a deployed site that someone changed by hand after a snapshot.
+func edited(b *builder) {
+	shopV1(b)
+	b.push(app.PushOptions{Range: app.Range{All: true}})
+	b.deploy(func(a *app.App) error { return a.Backup(b.ctx, app.BackupOptions{Jobs: 4}) })
+	b.at(20 * time.Hour)
+	b.server("/var/www/acme-shop/templates/footer.php", footer("2026", "+49 30 1234567"))
+	b.server("/var/www/acme-shop/index-old.php", "<?php\n// copy of index.php before the relaunch\n")
+	must(b.srv.Remove(b.ctx, "/var/www/acme-shop/templates/product-card.php"))
+}
+
+// interrupted is a push that died after it uploaded two temp files.
+func interrupted(b *builder) {
+	shopV1(b)
+	b.push(app.PushOptions{Range: app.Range{All: true}})
+	b.at(2 * time.Hour)
+	for p, c := range map[string]string{"assets/css/site.css": css("#0369a1", ""), "src/Cart.php": cartV2} {
+		b.server(meta.TempName("/var/www/acme-shop/"+p, "ab12cd34ef567890"), c)
+	}
+	shopV2(b)
+}
+
+// exposed has a dump in the web root that the demo's website serves.
+func exposed(b *builder) {
+	shopV1(b)
+	b.push(app.PushOptions{Range: app.Range{All: true}})
+	b.server("/var/www/acme-shop/backup-2025-11-30.sql", "-- MySQL dump 10.13\nCREATE TABLE `orders` (`id` int NOT NULL);\nINSERT INTO `orders` VALUES (1),(2),(3);\n")
+	b.server("/var/www/acme-shop/.env", "DB_PASSWORD=not-a-real-password\n")
+}
+
+// docroot is a release target on hosting that serves a fixed folder.
+func docroot(b *builder) {
+	laravelV1(b)
+	b.write(".hoist/config.toml", strings.Replace(releaseConfig, "public_dir = \"public\"\n", "public_dir = \"public\"\ndocroot = \"/home/demo/public_html\"\n", 1))
+	b.commit("Serve the live release from public_html")
+	b.push(app.PushOptions{})
+	b.server("/home/demo/public_html/index.html", "<!doctype html><title>Coming soon</title>\n")
+	b.server("/home/demo/public_html/.well-known/security.txt", "Contact: mailto:hello@example.invalid\n")
 }

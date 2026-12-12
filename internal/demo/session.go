@@ -6,11 +6,11 @@ package demo
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -118,7 +118,7 @@ func (s *Session) Configure(rt *app.Runtime) { s.configure(rt, s.Server()) }
 
 func (s *Session) configure(rt *app.Runtime, srv *Server) {
 	rt.Dial = func(ctx context.Context, o remote.Options) (remote.Client, error) { return dial(ctx, srv, o) }
-	rt.HTTP = &http.Client{Transport: site{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	rt.HTTP = &http.Client{Transport: site{srv}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	rt.RunLocal = srv.tasks.local
 	// Recordings must not show who made them: deploys read "by you".
 	if rt.User == "" {
@@ -181,24 +181,33 @@ func within(root, p string) bool {
 }
 
 // site answers HTTP requests for demo.invalid like a server that protects
-// .hoist/ and risky files; every other host is refused.
-type site struct{}
+// dotfiles and hands out every other file; PHP would run. Other hosts are refused.
+type site struct{ srv *Server }
 
-func (site) RoundTrip(r *http.Request) (*http.Response, error) {
+// webRoots are the folders demo.invalid may serve.
+var webRoots = []string{"/var/www/acme-shop", "/home/demo/acme-shop/current/public"}
+
+func (s site) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.URL.Hostname() != Host {
 		return nil, fmt.Errorf("this is a hoist demo: no requests to %s", r.URL.Hostname())
 	}
-	status := http.StatusNotFound
-	if strings.Contains(r.URL.Path, "/.hoist/") {
+	status, body := http.StatusNotFound, ""
+	p := path.Clean("/" + r.URL.Path)
+	switch {
+	case strings.Contains(p, "/."):
 		status = http.StatusForbidden
+	case path.Ext(p) != ".php":
+		for _, root := range webRoots {
+			if c, ok := s.srv.Get(root + p); ok {
+				status, body = http.StatusOK, c
+				break
+			}
+		}
 	}
 	return &http.Response{StatusCode: status, Status: http.StatusText(status), Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
-		Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+		Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 }
 
 type refuse struct{ err error }
 
 func (r refuse) RoundTrip(*http.Request) (*http.Response, error) { return nil, r.err }
-
-// ErrNested is returned by hoist demo inside a demo shell.
-var ErrNested = errors.New("already inside a hoist demo; leave it with exit first")

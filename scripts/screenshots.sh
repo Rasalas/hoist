@@ -54,7 +54,7 @@ wait_gone() {
 # demo SCENARIO COLS ROWS: a demo shell with a bare prompt and an empty screen.
 demo() {
   tm kill-server 2>/dev/null || true
-  tm new-session -d -s s -x "$2" -y "$3" "hoist demo $1 --norc --fast --clock $clock"
+  tm new-session -d -s s -x "$2" -y "$3" "hoist demo --scenario $1 --norc --fast --clock $clock shell"
   wait_for 'exit leaves the demo'
   # set +m: without job control bash cannot race its children for the process group ("child setpgid").
   tm send-keys -t s -l "set +m; PS1='\$ '; clear"

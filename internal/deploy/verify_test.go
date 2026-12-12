@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -68,8 +69,12 @@ func TestVerifyContinuesWithFewerConnections(t *testing.T) {
 	t.Parallel()
 	srv := remotetest.NewMem(map[string]string{"www/a.txt": "a", "www/b.txt": "b", "www/c.txt": "c"})
 	var warned []string
-	checks, err := Verify(context.Background(), srv, []Want{want("a.txt", "a"), want("b.txt", "b"), want("c.txt", "c")}, VerifyOptions{Jobs: 4,
+	// Without the wait, the first connection may finish before another dials.
+	dialled, once := make(chan struct{}), sync.Once{}
+	c := &remotetest.Faults{Client: srv, OnDownload: func(string) error { <-dialled; return nil }}
+	checks, err := Verify(context.Background(), c, []Want{want("a.txt", "a"), want("b.txt", "b"), want("c.txt", "c")}, VerifyOptions{Jobs: 4,
 		Dial: func(context.Context) (remote.Client, error) {
+			once.Do(func() { close(dialled) })
 			return nil, errors.New("421 too many connections from your address")
 		},
 		Warn: func(m string) { warned = append(warned, m) },

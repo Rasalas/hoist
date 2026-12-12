@@ -232,6 +232,33 @@ func TestDemoMenuFlow(t *testing.T) {
 	}
 }
 
+// After a conflict the menu offers the ways out, and they work.
+func TestDemoMenuAfterAConflict(t *testing.T) {
+	t.Parallel()
+	for side, push := range map[string]string{"hoist pull --theirs": "Push your other files", "hoist pull --ours": "Push your version over the server's"} {
+		var codes []int
+		var last string
+		demoChild(t, true, func(_ []string, _, out string, code int) { codes, last = append(codes, code), out })
+		asked := 0
+		out, err := runDemo(t, demo.Options{Scenario: "drift-conflict", Args: []string{"pull"}}, func(m app.Menu) (int, error) {
+			asked++
+			switch asked {
+			case 1:
+				row(t, m, "Take the server's version")
+				row(t, m, "Keep your version")
+				row(t, m, "Resolve it in a shell")
+				return row(t, m, side), nil
+			case 2:
+				return row(t, m, push), nil
+			}
+			return row(t, m, "Leave"), nil
+		})
+		if err != nil || !slices.Equal(codes, []int{exitDrift, 0, 0}) || !strings.Contains(out, "exit code 3: a file has to be resolved first") || !strings.Contains(last, "deploy marker updated") {
+			t.Errorf("%s: %v, codes %v\n%s\n%s", side, err, codes, out, last)
+		}
+	}
+}
+
 // A command that fails is part of the demo: its exit code in one line, then
 // the menu, which offers it again.
 func TestDemoGoesOnAfterAFailure(t *testing.T) {

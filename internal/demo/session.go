@@ -6,8 +6,10 @@ package demo
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -16,6 +18,8 @@ import (
 	"time"
 
 	"github.com/rasalas/hoist/internal/app"
+	"github.com/rasalas/hoist/internal/config"
+	"github.com/rasalas/hoist/internal/conflict"
 	"github.com/rasalas/hoist/internal/remote"
 )
 
@@ -54,6 +58,25 @@ func (s *Session) Project() string { return filepath.Join(s.Dir, projectDir) }
 
 // Scenario is the name of the session's scenario.
 func (s *Session) Scenario() string { return s.state.Scenario }
+
+// unresolved reports whether a file of the project has conflict markers.
+func (s *Session) unresolved() bool {
+	errFound := errors.New("found")
+	return filepath.WalkDir(s.Project(), func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return nil // a file that went away meanwhile
+		case d.IsDir() && (d.Name() == ".git" || d.Name() == config.Dir || d.Name() == "vendor"):
+			return fs.SkipDir
+		case !d.Type().IsRegular():
+			return nil
+		}
+		if line, err := conflict.File(p); err == nil && line > 0 {
+			return errFound
+		}
+		return nil
+	}) == errFound
+}
 
 func (s *Session) pace() pace {
 	if s.state.Fast {

@@ -89,13 +89,12 @@ func (t *tour) play(sc Scenario, step *Step) (back bool, err error) {
 		for _, st := range steps {
 			m.Rows = append(m.Rows, app.MenuRow{Text: st.Title, Command: st.Short(), About: st.Tip})
 		}
-		here := "in this project, as you left it; exit brings you back to this menu"
+		shell := app.MenuRow{Gap: true, Text: "Open a shell here", About: "in this project, as you left it; exit brings you back to this menu"}
 		if p.changed == pullConflict {
-			here = "edit the file with the conflict there, then hoist push"
+			shell = app.MenuRow{Text: "Resolve it in a shell", About: "remove the markers from the file in an editor, then hoist push"}
 		}
-		m.Rows = append(m.Rows,
-			app.MenuRow{Gap: true, Text: "Open a shell here", About: here},
-			app.MenuRow{Text: "Back to the list", About: "everything there is to try; this project is removed"},
+		m.Rows = append(m.Rows, shell,
+			app.MenuRow{Gap: p.changed == pullConflict, Text: "Back to the list", About: "everything there is to try; this project is removed"},
 			app.MenuRow{Text: "Leave"})
 		i, err := t.choose(m)
 		switch {
@@ -108,6 +107,7 @@ func (t *tour) play(sc Scenario, step *Step) (back bool, err error) {
 			if err := t.openShell(s, sc, "exit brings you back to the menu"); err != nil || t.hup.Err() != nil {
 				return false, err
 			}
+			p.markers(s.unresolved())
 		case i == len(steps)+2:
 			return false, nil
 		default:
@@ -127,10 +127,15 @@ func (t *tour) command(s *Session, st Step, p *progress) error {
 	if ragged(st) {
 		t.a.Out.Emit(app.Line{})
 	}
-	if code != 0 {
-		t.a.Out.Emit(app.Remark{Text: fmt.Sprintf("exit code %d: %s", code, meaning(code)), Gap: true})
-	}
 	p.ran(st, code)
+	p.markers(s.unresolved())
+	if code != 0 {
+		why := meaning(code)
+		if code == app.ExitDrift && p.changed == pullConflict {
+			why = "a file has to be resolved first"
+		}
+		t.a.Out.Emit(app.Remark{Text: fmt.Sprintf("exit code %d: %s", code, why), Gap: true})
+	}
 	return nil
 }
 
@@ -180,11 +185,7 @@ func (p *progress) ran(st Step, code int) {
 		p.done = map[string]bool{}
 	}
 	p.done[st.Line()] = true
-	switch {
-	case code == app.ExitDrift && st.Args[0] == "pull":
-		p.changed = pullConflict
-		return
-	case code == app.ExitDrift || readOnly(st):
+	if code == app.ExitDrift || readOnly(st) {
 		return
 	}
 	p.undone = nil
@@ -196,6 +197,17 @@ func (p *progress) ran(st Step, code int) {
 	p.changed, p.change = st.Args[0], st
 	if line := strings.Join(st.Args, " "); follow[line] != nil {
 		p.changed = line
+	}
+}
+
+// markers notes whether a file of the project has conflict markers now: after
+// hoist pull or p in a push, until a side was taken or a person resolved them.
+func (p *progress) markers(left bool) {
+	switch {
+	case left:
+		p.changed, p.undone = pullConflict, nil
+	case p.changed == pullConflict:
+		p.changed = "pull"
 	}
 }
 
@@ -234,11 +246,15 @@ const pullConflict = "pull conflict"
 // follow is what makes sense after a command that changed something, by
 // command or whole line; "" before any did.
 var follow = map[string][]Step{
-	"":                     {status, look},
-	"push":                 {status, rollback, verify, look},
-	"rollback":             {push, status, look},
-	"pull":                 {Step{Title: "Push the merged file", Args: args("push")}, status},
-	pullConflict:           {status, look},
+	"":         {status, look},
+	"push":     {status, rollback, verify, look},
+	"rollback": {push, status, look},
+	"pull":     {Step{Title: "Push the merged file", Args: args("push")}, status},
+	pullConflict: {
+		Step{Title: "Take the server's version", Args: args("pull --theirs"), Tip: "the file with the markers is kept in .hoist/pulls/"},
+		Step{Title: "Keep your version", Args: args("pull --ours"), Tip: "your file from before the pull, also from .hoist/pulls/"}},
+	"pull --theirs":        {Step{Title: "Push your other files", Args: args("push")}, status},
+	"pull --ours":          {Step{Title: "Push your version over the server's", Args: args("push")}, status},
 	"get":                  {status, look},
 	"clean":                {status, look},
 	"clean --ignored":      {rollback, verify, look},
@@ -259,6 +275,9 @@ const maxNext = 5
 // next are the commands to offer: again what was cancelled or failed, the
 // project's steps not run yet, then what follows from the last change.
 func (p *progress) next() []Step {
+	if p.changed == pullConflict { // everything else waits for that
+		return slices.Clone(follow[pullConflict])
+	}
 	var out []Step
 	add := func(st Step) {
 		if len(out) < maxNext && !slices.ContainsFunc(out, func(o Step) bool { return o.Line() == st.Line() }) {
@@ -281,7 +300,7 @@ func (p *progress) next() []Step {
 		repeat()
 	}
 	for _, st := range p.sc.Steps {
-		if st.Line() == last || p.done[st.Line()] || st.First && p.changed != "" {
+		if st.Line() == last || p.done[st.Line()] || st.First && p.changed != "" || st.Args[0] == "pull" && strings.HasPrefix(p.changed, "pull") {
 			continue
 		}
 		for _, f := range follow[p.changed] {
@@ -312,6 +331,7 @@ func offer(sc Scenario) []Step {
 	p := &progress{sc: sc}
 	out := slices.Clone(sc.Steps)
 	p.ran(sc.Steps[0], 0)
+	p.markers(sc.Name == "drift-conflict") // its pull ends in one
 	for _, st := range p.next() {
 		if len(out) < maxNext && !slices.ContainsFunc(out, func(o Step) bool { return o.Line() == st.Line() }) {
 			out = append(out, st)

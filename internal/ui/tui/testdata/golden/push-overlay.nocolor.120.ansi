@@ -6,23 +6,16 @@
 
 ┃ [1mPlan[0m  [2m3f9c2a1..8e41b07 · 2 commits · 2 files · 7.2 KB[0m
 ┃
-┃ [1m~[0m [2mapp/Http/Controllers/[0mCheckoutController.php  +12   −3
-┃ [1m~[0m [2mconfig/[0mpayment.php [2m(was uncommitted)[0m          +1   −3
+┃  ✓ [1m~[0m [2mapp/Http/Controllers/[0mCheckoutController.php  +12   −3
+┃  ✓ [1m~[0m [2mconfig/[0mpayment.php [2m(was uncommitted)[0m          +1   −3
 ┃
-┃ [2m−[0m [2mpublic/probe.php[0m                               [2m0[0m  [2m−14[0m
-┃   [2muploaded uncommitted, not in git[0m
+┃[1m›[0m [2m·[0m [2m−[0m [2mpublic/probe.php[0m                               [2m0[0m  [2m−14[0m
+┃      [2muploaded uncommitted, not in git[0m
 ┃
 ┃ [2m·[0m [2m1 file was uploaded uncommitted before: the committed version goes back[0m
-┃ ! 1 file was uploaded uncommitted and is not in git: deleted only if selected; left unselected, it stays on the server
-┃   and is no longer offered
-
-  ✓ [1m~[0m [2mapp/Http/Controllers/[0mCheckoutController.php  +12   −3
-  ✓ [1m~[0m [2mconfig/[0mpayment.php [2m(was uncommitted)[0m          +1   −3
-    
-    [2mDeletes on the server[0m
-[1m›[0m [2m·[0m [2m−[0m [2mpublic/probe.php[0m                               [2m0[0m  [2m−14[0m
-      [2muploaded uncommitted, not in git[0m
+┃ ! 1 file was uploaded uncommitted and is not in git: deleted only if selected; left unselected, it stays on the
+┃   server and is no longer offered
 
   [1mUpload 2 files to production?[0m  [2mLIVE · 7.2 KB[0m
      Upload      Cancel 
-  [1;2mspace[0m[3;2m toggle[0m[3;2m · [0m[1;2menter[0m[3;2m diff[0m[3;2m · [0m[1;2m←→[0m[3;2m folder[0m[3;2m · [0m[1;2m/[0m[3;2m filter[0m[3;2m · [0m[1;2md[0m[3;2m deletes[0m[3;2m · [0m[1;2mesc[0m[3;2m back[0m
+  [1;2menter[0m[3;2m diff[0m[3;2m · [0m[1;2mspace[0m[3;2m select[0m[3;2m · [0m[1;2mesc[0m[3;2m buttons[0m[3;2m · [0m[1;2m/[0m[3;2m filter[0m[3;2m · [0m[1;2md[0m[3;2m deletes[0m

@@ -6,13 +6,13 @@ hoist push   acme-shop | production
 
 | Plan  3f9c2a1..8e41b07 | 2 commits | 2 files | 3.7 KB
 |
-| > app/Models/InvoiceLine.php > app/Models/invoiceLine.php              +2   -1
-| ~ routes/web.php                                                       +1    0
+|  x > app/Models/InvoiceLine.php > app/Models/invoiceLine.php          +2   -1
+|  x ~ routes/web.php                                                   +1    0
 |
-| - app/Models/InvoiceLine.php (old case of app/Models/invoiceLine.php)   0  -61
-| - public/js/legacy-checkout.js                                          0  -40
-|   stays on the server unless deletes are armed (d, or --delete)
+|  x - app/Models/InvoiceLine.php                                        0  -61
+|    - public/js/legacy-checkout.js                                      0  -40
+|      stays on the server unless deletes are armed (d, or --delete)
 
   Upload 2 files and delete 1 to production?  LIVE | 3.7 KB
    > Upload      Cancel 
-  enter upload | esc cancel | ^ files | v list all | d deletes
+  enter upload | left/right buttons | ^ files | esc cancel | d deletes

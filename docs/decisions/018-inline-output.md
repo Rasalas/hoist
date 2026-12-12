@@ -1,6 +1,6 @@
 # 018. Inline output instead of a full-screen TUI
 
-**Status:** Accepted
+**Status:** Accepted. Since ADR 056 the confirmation draws the plan card itself.
 
 ## Context
 

@@ -18,7 +18,7 @@ import (
 // ErrCancelled means the user cancelled a question (esc, n or ctrl+c).
 var ErrCancelled = errors.New("cancelled by user")
 
-// ReviewInput is the confirmation below a printed plan.
+// ReviewInput is the plan card a person selects in and confirms (ADR 056).
 type ReviewInput struct {
 	Theme  theme.Theme
 	Verb   string // the primary button, e.g. "Upload"
@@ -30,7 +30,8 @@ type ReviewInput struct {
 	// Leftovers is the number of temp files of an interrupted run; x removes them first.
 	Leftovers int
 	Clean     bool
-	// Diff returns the unified diff of an upload (del false) or delete; it runs off the UI goroutine.
+	// Diff returns the unified diff of an upload (del false) or delete; it
+	// runs off the UI goroutine. nil shows none.
 	Diff func(del bool, i int) string
 	// Ask phrases the question for a selection; nil uses "Upload 6 files to NAME?".
 	Ask func(files, deletes int, size int64) string
@@ -39,7 +40,10 @@ type ReviewInput struct {
 	// Alt is an optional second button (e.g. "Edit again") chosen with AltKey.
 	Alt    string
 	AltKey string
-	// Whole runs every row as one release: nothing toggles, the list only browses.
+	// Card returns the plan with the meta line and notes of a selection; nil
+	// when they do not depend on it.
+	Card func(files, deletes []bool, massOK bool) view.Plan
+	// Whole runs every row as one: nothing toggles, the list only browses.
 	Whole bool
 	// Pull merges the server's change into upload i's local file (p on a
 	// drifted row); nil hides the key. It runs off the UI goroutine.
@@ -58,6 +62,9 @@ type PullResult struct {
 
 // ReviewResult is the confirmed selection.
 type ReviewResult struct {
+	// Record is the plan card with the final selection, also when cancelled.
+	// The review erases itself; the caller prints this in its place.
+	Record  string
 	Files   []bool // per upload: selected
 	Deletes []bool
 	Clean   bool
@@ -88,6 +95,9 @@ type rowKey struct {
 	i   int
 }
 
+// endMsg ends the review from outside: the run's context is done.
+type endMsg struct{}
+
 type focusArea int
 
 const (
@@ -95,14 +105,6 @@ const (
 	focusList
 	focusFilter
 )
-
-// line is one line of the list: a file or folder row, or a line below it.
-type line struct {
-	node *view.Node
-	del  bool
-	text string // header, drift or diff line when node is nil
-	head bool   // section header: aligned with the symbols, not the names
-}
 
 type reviewModel struct {
 	in     ReviewInput
@@ -115,17 +117,19 @@ type reviewModel struct {
 	on     []bool
 	delOn  []bool
 	clean  bool
-	ups    *view.Section
-	dels   *view.Section
-	diffs  map[rowKey]string
-	open   map[rowKey]bool
-	filter textinput.Model
-	lines  []line
-	cursor int // index into lines; always a row
-	offset int
-	done   bool
-	ok     bool
-	alt    bool
+	list   list
+	card   view.Plan // the plan with the meta line and notes of the selection
+	lay    view.Layout
+	frame  frame
+	// rowCount is how many lines of list come from rows; steps, notes and
+	// the diff of hoist edit can follow.
+	rowCount int
+	diffs    map[rowKey]string
+	open     map[rowKey]bool // rows showing their diff
+	filter   textinput.Model
+	done     bool
+	ok       bool
+	alt      bool
 	// pulling marks uploads p is merging; pullErr what it could not merge.
 	pulling  map[int]bool
 	pullErr  map[int]string
@@ -140,6 +144,7 @@ func newReview(in ReviewInput, width, height int) *reviewModel {
 	if in.Verb == "" {
 		in.Verb = "Upload"
 	}
+	in.Plan.Files = slices.Clone(in.Plan.Files) // p replaces rows
 	m := &reviewModel{in: in, th: in.Theme, width: width, height: height, clean: in.Clean,
 		diffs: map[rowKey]string{}, open: map[rowKey]bool{}, pulling: map[int]bool{}, pullErr: map[int]string{}}
 	m.on = make([]bool, len(in.Plan.Files))
@@ -151,44 +156,38 @@ func newReview(in ReviewInput, width, height int) *reviewModel {
 		d := in.Plan.Deletes[i]
 		m.delOn[i] = in.Whole || ((in.Armed || d.CaseOf != "") && !d.ByHand())
 	}
-	// The list starts grouped like the printed plan.
-	budget := in.Plan.Budget
-	if budget <= 0 {
-		budget = view.DefaultBudget
-	}
-	m.ups = view.NewSection(in.Plan.Files, budget, false)
-	m.dels = view.NewSection(in.Plan.Deletes, max(4, budget/3), false)
 	m.filter = textinput.New()
 	theme.ApplyTextInput(in.Theme, &m.filter)
 	m.filter.Prompt = "/ "
+	m.list = newList(in.Plan)
 	m.fixButton()
 	m.rebuild()
+	m.list.offset = 0
 	return m
 }
 
 func (m *reviewModel) cancelIdx() int { return len(m.buttons()) - 1 }
 
-// RunReview shows the action row below the printed plan and returns the
-// confirmed selection, or ErrCancelled.
+// RunReview shows the plan card with the question below it and returns the
+// confirmed selection, or ErrCancelled. Either way the result holds the
+// record to print.
 func RunReview(ctx context.Context, in ReviewInput, width, height int) (ReviewResult, error) {
 	FlushInput()
 	m := newReview(in, width, height)
-	final, err := run(ctx, m)
-	if err != nil {
-		return ReviewResult{}, err
+	_, err := run(ctx, m, endMsg{})
+	switch {
+	case err != nil:
+		return ReviewResult{Record: m.record()}, err
+	case m.conflict:
+		return ReviewResult{Record: m.record(), Conflict: true}, nil
+	case !m.ok:
+		return ReviewResult{Record: m.record()}, ErrCancelled
 	}
-	fm := final.(*reviewModel)
-	if fm.conflict {
-		return ReviewResult{Conflict: true}, nil
-	}
-	if !fm.ok {
-		return ReviewResult{}, ErrCancelled
-	}
-	return fm.result(), nil
+	return m.result(), nil
 }
 
 func (m *reviewModel) result() ReviewResult {
-	return ReviewResult{Files: append([]bool(nil), m.on...), Deletes: append([]bool(nil), m.delOn...), Clean: m.clean, Alt: m.alt,
+	return ReviewResult{Record: m.record(), Files: slices.Clone(m.on), Deletes: slices.Clone(m.delOn), Clean: m.clean, Alt: m.alt,
 		AllowMassDelete: m.massOK && m.massDelete() != ""}
 }
 
@@ -196,13 +195,13 @@ func (m *reviewModel) Init() tea.Cmd {
 	return tea.Tick(armDelay, func(time.Time) tea.Msg { return readyMsg{} })
 }
 
-// files returns the plan with the current selection applied.
+// files returns the plan's rows with the current selection applied.
 func (m *reviewModel) files() (ups, dels []view.File) {
-	ups = append([]view.File(nil), m.in.Plan.Files...)
+	ups = slices.Clone(m.in.Plan.Files)
 	for i := range ups {
 		ups[i].Off = !m.on[i]
 	}
-	dels = append([]view.File(nil), m.in.Plan.Deletes...)
+	dels = slices.Clone(m.in.Plan.Deletes)
 	for i := range dels {
 		dels[i].Off = !m.delOn[i]
 	}
@@ -224,11 +223,13 @@ func (m *reviewModel) counts() (n, d int, size int64) {
 	return n, d, size
 }
 
+const nothingSelected = "nothing selected"
+
 // blocked explains why the primary button is off.
 func (m *reviewModel) blocked() string {
 	n, d, _ := m.counts()
 	if n+d+m.in.Extra == 0 {
-		return "nothing selected"
+		return nothingSelected
 	}
 	if m.in.Force {
 		return ""
@@ -283,14 +284,16 @@ func (m *reviewModel) question() (string, string) {
 	if b := m.blocked(); b != "" && n+d+m.in.Extra > 0 {
 		if m.massBlocked() {
 			if m.in.Whole {
-				return b, "is the base on the wrong branch or commit? m confirms the deletes"
+				return b, "m confirms the deletes"
 			}
-			return b, "is the base on the wrong branch or commit? m confirms the deletes, d leaves them out"
+			return b, "m confirms the deletes, d leaves them out"
 		}
 		if m.in.Pull != nil {
 			return b, "deselect, p on a row merges the server's change, or re-run with --force"
 		}
 		return b, "deselect, or re-run with --force"
+	} else if b != "" {
+		return "Nothing selected", m.in.Env
 	}
 	var q string
 	if m.in.Ask != nil {
@@ -330,177 +333,32 @@ func (m *reviewModel) buttons() []view.Button {
 	return append(bs, view.Button{Label: "Cancel"})
 }
 
-// rebuild recomputes the list lines from the open folders, filter and diffs.
-func (m *reviewModel) rebuild() {
-	var cur *view.Node
-	curDel := false
-	if m.cursor < len(m.lines) {
-		cur, curDel = m.lines[m.cursor].node, m.lines[m.cursor].del
+// selection is what space flips on the row under the cursor: the file, or
+// the files of the folder without guarded ones that are off. on reports
+// whether all of them are selected.
+func (m *reviewModel) selection() (sel []bool, idx []int, on bool) {
+	n, del := m.list.current()
+	if n == nil || m.in.Whole {
+		return nil, nil, false
 	}
-	m.lines = nil
-	add := func(sec *view.Section, del bool) {
-		var rows []*view.Node
-		if q := m.filter.Value(); q != "" {
-			paths := make([]string, len(sec.Files))
-			for i, f := range sec.Files {
-				paths[i] = f.Path
-			}
-			rows = sec.Tree.Filter(paths, q)
-		} else {
-			rows = sec.Rows()
-		}
-		for _, n := range rows {
-			m.lines = append(m.lines, line{node: n, del: del})
-			if n.Dir {
-				continue
-			}
-			f := sec.Files[n.Index]
-			if f.Drift != "" {
-				m.lines = append(m.lines, line{text: m.th.Styles.Fail.Render(m.th.Glyphs.Warn + " " + f.Drift)})
-			}
-			if f.Risky != "" {
-				m.lines = append(m.lines, line{text: m.th.Styles.Warn.Render(m.th.Glyphs.Warn + " " + view.RiskyLine(f.Risky))})
-			}
-			if f.ByHand() && del {
-				m.lines = append(m.lines, line{text: m.th.Styles.Muted.Render(f.ByHandHint())})
-			}
-			switch {
-			case del:
-			case m.pulling[n.Index]:
-				m.lines = append(m.lines, line{text: m.th.Styles.Muted.Render("merging with the server" + m.th.Glyphs.Ellipsis)})
-			case m.pullErr[n.Index] != "":
-				m.lines = append(m.lines, line{text: m.th.Styles.Warn.Render(m.th.Glyphs.Warn + " " + m.pullErr[n.Index])})
-			case f.Pulled && m.in.Pull != nil:
-				m.lines = append(m.lines, line{text: m.th.Styles.Muted.Render(view.PulledHint)})
-			}
-			k := rowKey{del, n.Index}
-			if m.open[k] {
-				d, ok := m.diffs[k]
-				switch {
-				case !ok:
-					m.lines = append(m.lines, line{text: m.th.Styles.Muted.Render("loading diff" + m.th.Glyphs.Ellipsis)})
-				case d == "":
-					m.lines = append(m.lines, line{text: m.th.Styles.Muted.Render("no text diff (binary, include file or unchanged)")})
-				default:
-					for _, l := range view.DiffLines(m.th, d, m.listWidth()-6, 400) {
-						m.lines = append(m.lines, line{text: l})
-					}
-				}
-			}
+	sel = m.selected(del)
+	for _, i := range filesOf(n) {
+		if !n.Dir || sel[i] || !m.guarded(del, i) {
+			idx = append(idx, i)
 		}
 	}
-	add(m.ups, false)
-	if len(m.in.Plan.Deletes) > 0 {
-		head := "Deletes on the server"
-		if n := len(m.lines); n > 0 {
-			m.lines = append(m.lines, line{text: ""})
-		}
-		m.lines = append(m.lines, line{text: m.th.Styles.Muted.Render(head), head: true})
-		add(m.dels, true)
+	on = true
+	for _, i := range idx {
+		on = on && sel[i]
 	}
-	m.cursor = 0
-	for i, l := range m.lines {
-		if l.node != nil && l.node == cur && l.del == curDel {
-			m.cursor = i
-			break
-		}
-	}
-	if m.lines != nil && m.lines[m.cursor].node == nil {
-		m.moveCursor(1)
-	}
-	m.scroll()
+	return sel, idx, on
 }
 
-func (m *reviewModel) listWidth() int {
-	if m.width <= 0 {
-		return 100
-	}
-	return m.width - 1
-}
-
-// listHeight is how many lines the list may use.
-func (m *reviewModel) listHeight() int {
-	h := 16
-	if m.height > 0 {
-		h = min(h, max(4, m.height-6))
-	}
-	return max(1, min(h, len(m.lines)))
-}
-
-func (m *reviewModel) isRow(i int) bool { return i >= 0 && i < len(m.lines) && m.lines[i].node != nil }
-
-// moveCursor moves by delta rows, skipping lines that are not rows.
-func (m *reviewModel) moveCursor(delta int) bool {
-	step := 1
-	if delta < 0 {
-		step, delta = -1, -delta
-	}
-	moved := false
-	for ; delta > 0; delta-- {
-		i := m.cursor + step
-		for i >= 0 && i < len(m.lines) && !m.isRow(i) {
-			i += step
-		}
-		if !m.isRow(i) {
-			break
-		}
-		m.cursor, moved = i, true
-	}
-	return moved
-}
-
-// scroll keeps the cursor and, when there is room, its open diff in view.
-func (m *reviewModel) scroll() {
-	h := m.listHeight()
-	if m.cursor < m.offset {
-		m.offset = m.cursor
-	}
-	end := m.cursor
-	for end+1 < len(m.lines) && !m.isRow(end+1) && m.lines[end+1].text != "" {
-		end++
-	}
-	if end-h+1 > m.offset {
-		m.offset = min(m.cursor, end-h+1)
-	}
-	if m.cursor >= m.offset+h {
-		m.offset = m.cursor - h + 1
-	}
-	m.offset = max(0, min(m.offset, len(m.lines)-h))
-}
-
-func (m *reviewModel) current() (*view.Node, bool) {
-	if !m.isRow(m.cursor) {
-		return nil, false
-	}
-	return m.lines[m.cursor].node, m.lines[m.cursor].del
-}
-
-// toggle flips the file or every file of the folder under the cursor; a
-// folder leaves guarded risky files off.
+// toggle flips the row under the cursor.
 func (m *reviewModel) toggle() {
-	n, del := m.current()
-	if n == nil {
-		return
-	}
-	sel := m.on
-	if del {
-		sel = m.delOn
-	}
-	idx := []int{n.Index}
-	if n.Dir {
-		idx = nil
-		for _, i := range n.Files {
-			if sel[i] || !m.guarded(del, i) {
-				idx = append(idx, i)
-			}
-		}
-	}
-	all := true
+	sel, idx, on := m.selection()
 	for _, i := range idx {
-		all = all && sel[i]
-	}
-	for _, i := range idx {
-		sel[i] = !all
+		sel[i] = !on
 	}
 }
 
@@ -513,19 +371,6 @@ func (m *reviewModel) guarded(del bool, i int) bool {
 	}
 	f := m.in.Plan.Files[i]
 	return f.Risky != "" && f.Off
-}
-
-// pullable reports whether p can merge a server change into some row.
-func (m *reviewModel) pullable() bool {
-	if m.in.Pull == nil {
-		return false
-	}
-	for _, f := range m.in.Plan.Files {
-		if f.Drift != "" {
-			return true
-		}
-	}
-	return false
 }
 
 func (m *reviewModel) risky() int {
@@ -568,18 +413,32 @@ func (m *reviewModel) armDeletes() {
 }
 
 func (m *reviewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	l := &m.list
+	l.scrolled = false
+	seen := l.visible(l.cursor)
+	cmd := m.update(msg)
+	m.measure()
+	if seen && !l.scrolled && m.focus != focusButtons {
+		l.show(l.cursor, l.cursor)
+	}
+	return m, cmd
+}
+
+func (m *reviewModel) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.rebuild()
-		return m, nil
 	case readyMsg:
 		m.ready = true
-		return m, nil
+	case endMsg:
+		return m.finish(false)
 	case diffMsg:
 		m.diffs[msg.key] = msg.text
 		m.rebuild()
-		return m, nil
+		if n, del := m.list.current(); n != nil && !n.Dir && (rowKey{del, n.Index}) == msg.key {
+			m.list.showRow()
+		}
 	case pullMsg:
 		return m.pulled(msg)
 	case tea.KeyMsg:
@@ -587,7 +446,7 @@ func (m *reviewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.finish(false)
 		}
 		if !m.ready {
-			return m, nil // typed before the question was shown
+			return nil // typed before the question was shown
 		}
 		switch m.focus {
 		case focusFilter:
@@ -597,25 +456,23 @@ func (m *reviewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m.buttonKey(msg)
 	}
-	return m, nil
+	return nil
 }
 
-func (m *reviewModel) finish(ok bool) (tea.Model, tea.Cmd) {
+func (m *reviewModel) finish(ok bool) tea.Cmd {
 	m.ok, m.done = ok, true
-	if !ok {
-		m.button = m.cancelIdx()
-	}
-	return m, tea.Quit
+	return tea.Quit
 }
 
-func (m *reviewModel) finishAlt() (tea.Model, tea.Cmd) {
-	m.ok, m.alt, m.done, m.button = true, true, true, 1
-	return m, tea.Quit
+func (m *reviewModel) finishAlt() tea.Cmd {
+	m.alt = true
+	return m.finish(true)
 }
 
-func (m *reviewModel) common(s string) (tea.Cmd, bool) {
+// common handles the keys that work on the buttons and in the list.
+func (m *reviewModel) common(s string) bool {
 	if m.in.Whole && (s == "d" || s == "r") {
-		return nil, true
+		return true
 	}
 	switch s {
 	case "m":
@@ -624,40 +481,46 @@ func (m *reviewModel) common(s string) (tea.Cmd, bool) {
 			if m.massOK && m.focus == focusButtons && m.blocked() == "" {
 				m.button = 0
 			}
+			m.rebuild()
 		}
-		return nil, true
 	case "d":
 		if len(m.delOn) > 0 {
 			m.armDeletes()
 			m.rebuild()
 		}
-		return nil, true
 	case "r":
 		if m.risky() > 0 {
 			m.toggleRisky()
 			m.rebuild()
 		}
-		return nil, true
 	case "x":
 		if m.in.Leftovers > 0 {
 			m.clean = !m.clean
 		}
-		return nil, true
 	case "v":
-		p := m.in.Plan
-		p.Files, p.Deletes = m.files()
-		p.Flat = true
-		return tea.Println(view.PlanCard(m.th, p, m.width) + "\n"), true
+		if m.list.foldable() {
+			m.list.openAll(!m.list.allOpen())
+			m.rebuild()
+		}
+	default:
+		return false
 	}
-	return nil, false
+	return true
 }
 
-func (m *reviewModel) buttonKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+// browsable reports whether the rows are worth a cursor: they toggle, or
+// have a diff. Otherwise the arrows scroll the card.
+func (m *reviewModel) browsable() bool {
+	return m.hasRows() && (!m.in.Whole || m.in.Diff != nil)
+}
+
+func (m *reviewModel) buttonKey(k tea.KeyMsg) tea.Cmd {
 	s := k.String()
-	if cmd, ok := m.common(s); ok {
+	if m.common(s) {
 		m.fixButton()
-		return m, cmd
+		return nil
 	}
+	l := &m.list
 	n := len(m.buttons())
 	switch s {
 	case "right", "tab", "l":
@@ -689,18 +552,29 @@ func (m *reviewModel) buttonKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.in.AltKey != "" {
 			return m.finishAlt()
 		}
-	case "up", "k", "pgup", "home":
-		if len(m.lines) > 0 {
-			m.focus = focusList
-			if s == "home" {
-				m.cursor = 0
-				m.moveCursor(1)
-				m.moveCursor(-1)
-			}
-			m.scroll()
+	case "pgdown", "ctrl+f":
+		l.scroll(l.page())
+	case "pgup", "ctrl+b":
+		l.scroll(-l.page())
+	case "down", "j":
+		if !m.browsable() {
+			l.scroll(1)
 		}
+	case "up", "k":
+		if !m.browsable() {
+			l.scroll(-1)
+			break
+		}
+		m.focus = focusList
+		l.moveTo(l.last())
+	case "home":
+		if m.browsable() {
+			m.focus = focusList
+			l.moveTo(l.next(-1, 1))
+		}
+		l.scroll(-l.offset)
 	}
-	return m, nil
+	return nil
 }
 
 // fixButton keeps focus off a disabled primary button.
@@ -710,353 +584,177 @@ func (m *reviewModel) fixButton() {
 	}
 }
 
-func (m *reviewModel) listKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *reviewModel) toButtons() {
+	m.focus, m.button = focusButtons, 0
+	m.fixButton()
+}
+
+func (m *reviewModel) listKey(k tea.KeyMsg) tea.Cmd {
 	s := k.String()
-	if cmd, ok := m.common(s); ok {
-		return m, cmd
+	if m.common(s) {
+		return nil
 	}
-	page := max(1, m.listHeight()-1)
+	l := &m.list
+	n, del := l.current()
 	switch s {
 	case "esc":
-		if n, del := m.current(); n != nil && m.open[rowKey{del, n.Index}] && !n.Dir {
+		switch {
+		case n != nil && !n.Dir && m.open[rowKey{del, n.Index}]:
 			delete(m.open, rowKey{del, n.Index})
 			m.rebuild()
-			break
-		}
-		if m.filter.Value() != "" {
+		case m.filter.Value() != "":
 			m.filter.SetValue("")
 			m.rebuild()
-			break
+		default:
+			m.toButtons()
 		}
-		m.focus = focusButtons
-		m.button = 0
-		m.fixButton()
 	case "up", "k":
-		m.moveCursor(-1)
+		l.up()
 	case "down", "j":
-		if !m.moveCursor(1) {
-			m.focus = focusButtons
-			m.fixButton()
+		if !l.down() {
+			m.toButtons()
 		}
 	case "pgup", "ctrl+b":
-		m.moveCursor(-page)
+		l.pageUp()
 	case "pgdown", "ctrl+f":
-		m.moveCursor(page)
+		l.pageDown()
 	case "home", "g":
-		m.cursor = 0
-		if !m.isRow(0) {
-			m.moveCursor(1)
-		}
+		l.moveTo(l.next(-1, 1))
+		l.scroll(-l.offset)
 	case "end", "G":
-		m.cursor = len(m.lines) - 1
-		if !m.isRow(m.cursor) {
-			m.moveCursor(-1)
-		}
+		l.moveTo(l.last())
+		l.showRow()
 	case " ", "space":
-		if !m.in.Whole {
-			m.toggle()
-			m.rebuild()
-		}
+		l.stay()
+		m.toggle()
+		m.rebuild()
 	case "right", "l":
-		if n, del := m.current(); n != nil && n.Dir {
-			m.section(del).Open[n.Path] = true
-			m.rebuild()
+		if n != nil && n.Dir {
+			m.unfold(true)
 		}
 	case "left", "h":
-		m.collapse()
+		switch p := l.parent(); {
+		case n == nil || m.filter.Value() != "":
+		case n.Dir && l.isOpen(del, n):
+			m.unfold(false)
+		case p >= 0:
+			l.moveTo(p)
+		}
 	case "enter":
-		n, del := m.current()
-		if n == nil {
-			break
-		}
-		if n.Dir {
-			sec := m.section(del)
-			sec.Open[n.Path] = !sec.Open[n.Path]
-			m.rebuild()
-			break
-		}
-		key := rowKey{del, n.Index}
-		if m.open[key] {
-			delete(m.open, key)
-			m.rebuild()
-			break
-		}
-		m.open[key] = true
-		m.rebuild()
-		if _, ok := m.diffs[key]; !ok && m.in.Diff != nil {
-			fn := m.in.Diff
-			return m, func() tea.Msg { return diffMsg{key: key, text: fn(key.del, key.i)} }
-		}
-		if m.in.Diff == nil {
-			m.diffs[key] = ""
-			m.rebuild()
+		switch {
+		case n == nil:
+		case n.Dir:
+			m.unfold(!l.isOpen(del, n))
+		default:
+			return m.toggleDiff(rowKey{del, n.Index})
 		}
 	case "/":
 		m.focus = focusFilter
-		return m, m.filter.Focus()
+		return m.filter.Focus()
 	case "p":
-		cmd := m.pull()
-		m.scroll()
-		return m, cmd
+		return m.pull()
 	}
-	m.scroll()
-	return m, nil
+	return nil
 }
 
-// pull runs p on the upload under the cursor when the server changed it.
-func (m *reviewModel) pull() tea.Cmd {
-	n, del := m.current()
-	if m.in.Pull == nil || n == nil || n.Dir || del || m.pulling[n.Index] || m.in.Plan.Files[n.Index].Drift == "" {
+// unfold opens or closes the folder under the cursor, which stays on it.
+func (m *reviewModel) unfold(open bool) {
+	l := &m.list
+	l.stay()
+	n, del := l.current()
+	l.setOpen(del, n, open)
+	m.rebuild()
+	if open {
+		l.show(l.cursor, l.contentEnd(l.cursor))
+	}
+}
+
+// toggleDiff shows or hides the diff below a row and loads it once.
+func (m *reviewModel) toggleDiff(key rowKey) tea.Cmd {
+	if m.in.Diff == nil {
 		return nil
 	}
+	m.list.stay()
+	if m.open[key] {
+		delete(m.open, key)
+		m.rebuild()
+		return nil
+	}
+	m.open[key] = true
+	m.rebuild()
+	m.list.showRow()
+	if _, ok := m.diffs[key]; ok {
+		return nil
+	}
+	return m.loadDiff(key)
+}
+
+func (m *reviewModel) loadDiff(key rowKey) tea.Cmd {
+	fn := m.in.Diff
+	return func() tea.Msg { return diffMsg{key: key, text: fn(key.del, key.i)} }
+}
+
+// pullable reports whether p can merge a server change into the row under the cursor.
+func (m *reviewModel) pullable() bool {
+	n, del := m.list.current()
+	return m.in.Pull != nil && n != nil && !n.Dir && !del && !m.pulling[n.Index] && m.in.Plan.Files[n.Index].Drift != ""
+}
+
+func (m *reviewModel) pull() tea.Cmd {
+	if !m.pullable() {
+		return nil
+	}
+	m.list.stay()
+	n, _ := m.list.current()
 	i, fn := n.Index, m.in.Pull
 	m.pulling[i] = true
 	delete(m.pullErr, i)
 	m.rebuild()
+	m.list.showRow()
 	return func() tea.Msg { return pullMsg{i: i, res: fn(i)} }
 }
 
 // pulled shows the merged row, or ends the review on a conflict.
-func (m *reviewModel) pulled(msg pullMsg) (tea.Model, tea.Cmd) {
+func (m *reviewModel) pulled(msg pullMsg) tea.Cmd {
 	delete(m.pulling, msg.i)
+	var cmd tea.Cmd
 	switch {
 	case msg.res.Conflict:
 		m.conflict, m.done = true, true
-		m.button = m.cancelIdx()
-		return m, tea.Quit
+		return tea.Quit
 	case msg.res.Err != "":
 		m.pullErr[msg.i] = msg.res.Err
 	default:
-		f := msg.res.File
-		f.Off = !m.on[msg.i]
-		m.in.Plan.Files[msg.i] = f
-		m.ups.Files[msg.i] = f
-		delete(m.diffs, rowKey{false, msg.i})
-		if m.open[rowKey{false, msg.i}] && m.in.Diff != nil {
-			key, fn := rowKey{false, msg.i}, m.in.Diff
-			m.rebuild()
-			m.fixButton()
-			return m, func() tea.Msg { return diffMsg{key: key, text: fn(false, key.i)} }
+		m.in.Plan.Files[msg.i] = msg.res.File
+		key := rowKey{false, msg.i}
+		delete(m.diffs, key)
+		if m.open[key] && m.in.Diff != nil {
+			cmd = m.loadDiff(key)
 		}
 	}
 	m.rebuild()
 	m.fixButton()
-	return m, nil
+	return cmd
 }
 
-func (m *reviewModel) section(del bool) *view.Section {
-	if del {
-		return m.dels
-	}
-	return m.ups
-}
-
-// collapse closes the folder that holds the cursor row.
-func (m *reviewModel) collapse() {
-	n, del := m.current()
-	if n == nil || m.filter.Value() != "" {
-		return
-	}
-	sec := m.section(del)
-	for p := n.Parent; p != nil && p.Path != ""; p = p.Parent {
-		if sec.Open[p.Path] {
-			delete(sec.Open, p.Path)
-			m.rebuild()
-			for i, l := range m.lines {
-				if l.node == p && l.del == del {
-					m.cursor = i
-				}
-			}
-			m.scroll()
-			return
-		}
-	}
-}
-
-func (m *reviewModel) filterKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *reviewModel) filterKey(k tea.KeyMsg) tea.Cmd {
 	switch k.String() {
 	case "esc":
 		m.filter.SetValue("")
 		m.filter.Blur()
 		m.focus = focusList
 		m.rebuild()
-		return m, nil
+		return nil
 	case "enter", "down", "up":
 		m.filter.Blur()
 		m.focus = focusList
-		return m, nil
+		return nil
 	}
 	var cmd tea.Cmd
+	old := m.filter.Value()
 	m.filter, cmd = m.filter.Update(k)
-	m.cursor = 0
-	m.rebuild()
-	return m, cmd
-}
-
-const indent = "  "
-
-func (m *reviewModel) View() string {
-	th := m.th
-	w := m.listWidth()
-	var out []string
-	if m.focus != focusButtons && !m.done {
-		out = append(out, m.listView(w)...)
-		out = append(out, "")
+	if m.filter.Value() != old {
+		m.rebuild()
 	}
-	q, meta := m.question()
-	if m.blocked() != "" && m.blocked() != "nothing selected" {
-		for _, l := range view.Parts(th, []view.Part{view.Warn(th, q), view.Muted(meta)}, w-2) {
-			out = append(out, indent+l)
-		}
-	} else {
-		for _, l := range view.Question(th, q, meta, w-2) {
-			out = append(out, indent+l)
-		}
-	}
-	out = append(out, indent+view.Buttons(th, m.buttons(), m.buttonFocus()))
-	if m.done {
-		return strings.Join(out, "\n") + "\n"
-	}
-	out = append(out, indent+m.hint(w-2))
-	return strings.Join(out, "\n")
-}
-
-func (m *reviewModel) buttonFocus() int {
-	if m.focus != focusButtons && !m.done {
-		return -1
-	}
-	return m.button
-}
-
-func (m *reviewModel) hint(w int) string {
-	g := m.th.Glyphs
-	var pairs []string
-	switch m.focus {
-	case focusFilter:
-		pairs = []string{"enter", "keep filter", "esc", "clear"}
-	case focusList:
-		lr := "←→"
-		if m.th.ASCII {
-			lr = "left/right"
-		}
-		pairs = []string{"space", "toggle", "enter", "diff", lr, "folder", "/", "filter"}
-		if m.in.Whole {
-			pairs = pairs[2:]
-		}
-		if m.pullable() {
-			pairs = append(pairs, "p", "pull")
-		}
-		if len(m.delOn) > 0 && !m.in.Whole {
-			pairs = append(pairs, "d", "deletes")
-		}
-		if m.risky() > 0 && !m.in.Whole {
-			pairs = append(pairs, "r", "risky")
-		}
-		if m.massDelete() != "" {
-			pairs = append(pairs, "m", "many deletes")
-		}
-		pairs = append(pairs, "esc", "back")
-	default:
-		pairs = []string{"enter", strings.ToLower(m.buttons()[m.button].Label), "esc", "cancel"}
-		if m.in.AltKey != "" {
-			pairs = append(pairs, m.in.AltKey, strings.ToLower(m.in.Alt))
-		}
-		if m.massDelete() != "" {
-			pairs = append(pairs, "m", "many deletes") // before the others: the narrow bar keeps it
-		}
-		if len(m.lines) > 0 {
-			pairs = append(pairs, g.Up, "files", "v", "list all")
-		}
-		if len(m.delOn) > 0 && !m.in.Whole {
-			pairs = append(pairs, "d", "deletes")
-		}
-		if m.risky() > 0 && !m.in.Whole {
-			pairs = append(pairs, "r", "risky")
-		}
-		if m.in.Leftovers > 0 {
-			pairs = append(pairs, "x", "leftovers")
-		}
-	}
-	return view.Hint(m.th, w, pairs...)
-}
-
-func (m *reviewModel) listView(w int) []string {
-	th, st := m.th, m.th.Styles
-	ups, dels := m.files()
-	var rows []view.Row
-	for _, l := range m.lines {
-		if l.node != nil {
-			rows = append(rows, m.row(ups, dels, l))
-		}
-	}
-	lay := view.Columns(rows, w-6)
-	h := m.listHeight()
-	var out []string
-	if m.focus == focusFilter || m.filter.Value() != "" {
-		out = append(out, indent+m.filter.View())
-	}
-	end := min(len(m.lines), m.offset+h)
-	for i := m.offset; i < end; i++ {
-		l := m.lines[i]
-		if l.node == nil {
-			pad := indent + "    "
-			if l.head || l.text == "" {
-				pad = indent + "  "
-			}
-			out = append(out, view.Fit(th, pad+l.text, w))
-			continue
-		}
-		cur := "  "
-		if i == m.cursor {
-			cur = st.Cursor.Render(th.Glyphs.Cursor) + " "
-		}
-		r := m.row(ups, dels, l)
-		out = append(out, view.Fit(th, cur+m.check(l)+" "+lay.Render(th, r, i == m.cursor), w))
-	}
-	if len(m.lines) > h {
-		dash := "–"
-		if th.ASCII {
-			dash = "-"
-		}
-		out = append(out, indent+st.Subtle.Render(fmt.Sprintf("%d%s%d of %d lines", m.offset+1, dash, end, len(m.lines))))
-	} else if len(m.lines) == 0 {
-		out = append(out, indent+st.Muted.Render("no file matches"))
-	}
-	return out
-}
-
-func (m *reviewModel) row(ups, dels []view.File, l line) view.Row {
-	files := ups
-	if l.del {
-		files = dels
-	}
-	r := view.MakeRow(m.th, files, l.node)
-	r.Drift = ""
-	return r
-}
-
-// check is the checkbox of a row: on, off or partly on (folders).
-func (m *reviewModel) check(l line) string {
-	st, g := m.th.Styles, m.th.Glyphs
-	sel := m.on
-	if l.del {
-		sel = m.delOn
-	}
-	idx := []int{l.node.Index}
-	if l.node.Dir {
-		idx = l.node.Files
-	}
-	n := 0
-	for _, i := range idx {
-		if sel[i] {
-			n++
-		}
-	}
-	switch {
-	case n == len(idx):
-		return st.OK.Render(g.Checked)
-	case n == 0:
-		return st.Subtle.Render(g.Unchecked)
-	}
-	return st.Warn.Render(g.Partial)
+	return cmd
 }

@@ -1,0 +1,35 @@
+hoist push   acme-shop | production
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs
+| ok signed in with Keychain | FTPS
+| deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+| Plan  3f9c2a1..8e41b07 | 12 commits | 62 of 63 files | 392 KB
+|
+|  x > app/Models/  8 files                               +36    -7
+|  - v resources/views/shop/partials/  13 of 14 files     +26   -13
+|  x   ~ card00.blade.php                                  +2    -1
+|>     ~ card01.blade.php                                  +2    -1
+|  x   ~ card02.blade.php                                  +2    -1
+|  x   ~ card03.blade.php                                  +2    -1
+|  x   ~ card04.blade.php                                  +2    -1
+|  x   ~ card05.blade.php                                  +2    -1
+|  x   ~ card06.blade.php                                  +2    -1
+|  x   ~ card07.blade.php                                  +2    -1
+|  x   ~ card08.blade.php                                  +2    -1
+|  x   ~ card09.blade.php                                  +2    -1
+|  x   ~ card10.blade.php                                  +2    -1
+|  x   ~ card11.blade.php                                  +2    -1
+|  x   ~ card12.blade.php                                  +2    -1
+|  x   ~ card13.blade.php                                  +2    -1
+|  x > vendor/acme/pay/src/Gateway/  40 files          160 KB
+|  x ~ composer.lock                                     +120   -64
+|
+| Deletes on the server
+| 1-20 of 22 lines
+|
+| 38 include files unchanged since hoist uploaded them
+
+  Upload 62 files and delete 13 to production?  LIVE | 392 KB
+     Upload      Cancel 
+  enter diff | space select | left to resources/views/shop/partials/

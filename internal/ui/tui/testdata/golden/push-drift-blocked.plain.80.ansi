@@ -6,18 +6,18 @@ hoist push   acme-shop | production
 
 | Plan  3f9c2a1..8e41b07 | 4 commits | 6 files | 53.0 KB
 |
-| ~ app/Http/Controllers/CheckoutController.php      +12   -3
-| + app/Services/Payment/InvoiceExport.php          +184    0
-| ~ public/css/app.css                               +27   -2
-|   ! changed on the server since 3f9c2a1
-| ~ resources/views/checkout/summary.blade.php        +4   -4
-| ~ routes/web.php                                    +1    0
-| + vendor/acme/pay/src/Client.php               17.8 KB
+|  x ~ app/Http/Controllers/CheckoutController.php      +12   -3
+|  x + app/Services/Payment/InvoiceExport.php          +184    0
+|  x ~ public/css/app.css                               +27   -2
+|      ! changed on the server since 3f9c2a1
+|  x ~ resources/views/checkout/summary.blade.php        +4   -4
+|  x ~ routes/web.php                                    +1    0
+|  x + vendor/acme/pay/src/Client.php               17.8 KB
 |
-| - public/js/legacy-checkout.js                       0  -40
-|   stays on the server unless deletes are armed (d, or --delete)
+|    - public/js/legacy-checkout.js                       0  -40
+|      stays on the server unless deletes are armed (d, or --delete)
 
   ! 1 selected file changed on the server
   deselect, p on a row merges the server's change, or re-run with --force
      Upload    > Cancel 
-  enter cancel | esc cancel | ^ files | v list all | d deletes
+  enter cancel | left/right buttons | ^ files | esc cancel | d deletes

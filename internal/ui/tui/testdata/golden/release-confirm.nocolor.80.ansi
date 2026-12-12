@@ -5,13 +5,13 @@
 
 ┃ [1mRelease[0m  [2m20261210T091500Z-8e41b07 · 5 files · 35.2 KB[0m
 ┃
-┃ [1m~[0m [2mapp/Http/Controllers/[0mCheckoutController.php   +12   −3
-┃ [1m+[0m [2mapp/Services/Payment/[0mInvoiceExport.php       +184    [2m0[0m
-┃ [1m~[0m [2mpublic/css/[0mapp.css                            +27   −2
-┃ [1m~[0m [2mresources/views/checkout/[0msummary.blade.php     +4   −4
-┃ [1m~[0m [2mroutes/[0mweb.php                                 +1    [2m0[0m
+┃  [1m~[0m [2mapp/Http/Controllers/[0mCheckoutController.php   +12   −3
+┃  [1m+[0m [2mapp/Services/Payment/[0mInvoiceExport.php       +184    [2m0[0m
+┃  [1m~[0m [2mpublic/css/[0mapp.css                            +27   −2
+┃  [1m~[0m [2mresources/views/checkout/[0msummary.blade.php     +4   −4
+┃  [1m~[0m [2mroutes/[0mweb.php                                 +1    [2m0[0m
 ┃
-┃ [1m−[0m [2mpublic/js/[0mlegacy-checkout.js                    [2m0[0m  −40
+┃  [1m−[0m [2mpublic/js/[0mlegacy-checkout.js                    [2m0[0m  −40
 ┃
 ┃ [2mShared[0m  .env[2m · [0mstorage/
 ┃ [2mBuild [0m  composer:install[2m · [0massets
@@ -22,4 +22,4 @@
 
   [1mDeploy release 20261210T091500Z-8e41b07 to production?[0m  [2mLIVE · 35.2 KB[0m
   [7m [0m[1;7m› Deploy[0m[7m [0m     Cancel 
-  [1;2menter[0m[3;2m deploy[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m[3;2m · [0m[1;2m↑[0m[3;2m files[0m[3;2m · [0m[1;2mv[0m[3;2m list all[0m
+  [1;2menter[0m[3;2m deploy[0m[3;2m · [0m[1;2m←→[0m[3;2m buttons[0m[3;2m · [0m[1;2m↑[0m[3;2m files[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m

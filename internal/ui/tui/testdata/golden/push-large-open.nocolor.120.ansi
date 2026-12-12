@@ -1,0 +1,34 @@
+[7m [0m[1;7mhoist[0m[7m [0m [1mpush[0m   [2macme-shop · production[0m
+
+┃ [7m [0m[1;7mLIVE[0m[7m [0m  [1mproduction[0m  [2mftps://deploy@acme-shop.invalid:21/httpdocs  ·  .hoist/config.toml[0m
+┃ ✓ [2msigned in with Keychain[0m[2m · [0m[2mFTPS[0m[2m · [0m[2mdeployed 3f9c2a1 · 2026-12-08 09:14 UTC by alex from main[0m
+
+┃ [1mPlan[0m  [2m3f9c2a1..8e41b07 · 12 commits · 62 of 63 files · 392 KB[0m
+┃
+┃  ✓ [2m▸[0m [4;4ma[0m[4;4mp[0m[4;4mp[0m[4;4m/[0m[4;4mM[0m[4;4mo[0m[4;4md[0m[4;4me[0m[4;4ml[0m[4;4ms[0m[4;4m/[0m  [2m8 files[0m                               +36    −7
+┃  – [2m▾[0m [4;4mr[0m[4;4me[0m[4;4ms[0m[4;4mo[0m[4;4mu[0m[4;4mr[0m[4;4mc[0m[4;4me[0m[4;4ms[0m[4;4m/[0m[4;4mv[0m[4;4mi[0m[4;4me[0m[4;4mw[0m[4;4ms[0m[4;4m/[0m[4;4ms[0m[4;4mh[0m[4;4mo[0m[4;4mp[0m[4;4m/[0m[4;4mp[0m[4;4ma[0m[4;4mr[0m[4;4mt[0m[4;4mi[0m[4;4ma[0m[4;4ml[0m[4;4ms[0m[4;4m/[0m  [2m13 of 14 files[0m     +26   −13
+┃  ✓   [1m~[0m [2m[0mcard00.blade.php                                  +2    −1
+┃[1m›[0m [2m·[0m   [2m~[0m [2mcard01.blade.php[0m                                  [2m+2[0m    [2m−1[0m
+┃  ✓   [1m~[0m [2m[0mcard02.blade.php                                  +2    −1
+┃  ✓   [1m~[0m [2m[0mcard03.blade.php                                  +2    −1
+┃  ✓   [1m~[0m [2m[0mcard04.blade.php                                  +2    −1
+┃  ✓   [1m~[0m [2m[0mcard05.blade.php                                  +2    −1
+┃  ✓   [1m~[0m [2m[0mcard06.blade.php                                  +2    −1
+┃  ✓   [1m~[0m [2m[0mcard07.blade.php                                  +2    −1
+┃  ✓   [1m~[0m [2m[0mcard08.blade.php                                  +2    −1
+┃  ✓   [1m~[0m [2m[0mcard09.blade.php                                  +2    −1
+┃  ✓   [1m~[0m [2m[0mcard10.blade.php                                  +2    −1
+┃  ✓   [1m~[0m [2m[0mcard11.blade.php                                  +2    −1
+┃  ✓   [1m~[0m [2m[0mcard12.blade.php                                  +2    −1
+┃  ✓   [1m~[0m [2m[0mcard13.blade.php                                  +2    −1
+┃  ✓ [2m▸[0m [4;4mv[0m[4;4me[0m[4;4mn[0m[4;4md[0m[4;4mo[0m[4;4mr[0m[4;4m/[0m[4;4ma[0m[4;4mc[0m[4;4mm[0m[4;4me[0m[4;4m/[0m[4;4mp[0m[4;4ma[0m[4;4my[0m[4;4m/[0m[4;4ms[0m[4;4mr[0m[4;4mc[0m[4;4m/[0m[4;4mG[0m[4;4ma[0m[4;4mt[0m[4;4me[0m[4;4mw[0m[4;4ma[0m[4;4my[0m[4;4m/[0m  [2m40 files[0m          [2m160 KB[0m
+┃  ✓ [1m~[0m [2m[0mcomposer.lock                                     +120   −64
+┃
+┃ [2mDeletes on the server[0m
+┃ [2m1–20 of 22 lines[0m
+┃
+┃ [2m38 include files unchanged since hoist uploaded them[0m
+
+  [1mUpload 62 files and delete 13 to production?[0m  [2mLIVE · 392 KB[0m
+     Upload      Cancel 
+  [1;2menter[0m[3;2m diff[0m[3;2m · [0m[1;2mspace[0m[3;2m select[0m[3;2m · [0m[1;2m←[0m[3;2m to resources/views/shop/partials/[0m[3;2m · [0m[1;2mesc[0m[3;2m buttons[0m[3;2m · [0m[1;2m/[0m[3;2m filter[0m[3;2m · [0m[1;2md[0m[3;2m deletes[0m[3;2m · [0m[1;2mv[0m[3;2m open all[0m

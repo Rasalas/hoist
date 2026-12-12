@@ -17,7 +17,7 @@ type Glyphs struct {
 }
 
 var unicodeGlyphs = Glyphs{
-	Cursor: "›", Checked: "✓", Unchecked: "·", Partial: "◦",
+	Cursor: "›", Checked: "✓", Unchecked: "·", Partial: "–",
 	OK: "✓", Fail: "✗", Warn: "!", Info: "·", Queued: "○",
 	Added: "+", Modified: "~", Removed: "−", Renamed: "→",
 	Up: "↑", Down: "↓",
@@ -28,7 +28,7 @@ var unicodeGlyphs = Glyphs{
 }
 
 var asciiGlyphs = Glyphs{
-	Cursor: ">", Checked: "x", Unchecked: " ", Partial: "~",
+	Cursor: ">", Checked: "x", Unchecked: " ", Partial: "-",
 	OK: "ok", Fail: "x", Warn: "!", Info: "-", Queued: ".",
 	Added: "+", Modified: "~", Removed: "-", Renamed: ">",
 	Up: "^", Down: "v",

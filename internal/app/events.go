@@ -185,7 +185,12 @@ type TaskRow struct {
 }
 
 // PlanCard prints a plan.
-type PlanCard struct{ Plan Plan }
+type PlanCard struct {
+	Plan Plan
+	// Asks: the Interactor's Review of this plan follows. A presenter whose
+	// review shows the plan itself leaves the card to it (ADR 056).
+	Asks bool
+}
 
 // MessageKind is the bar color of a result card.
 type MessageKind int

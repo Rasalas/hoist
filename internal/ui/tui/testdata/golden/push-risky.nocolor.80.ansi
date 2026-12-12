@@ -4,17 +4,17 @@
 ┃ ✓ [2msigned in with Keychain[0m[2m · [0m[2mFTPS[0m
 ┃ [2mdeployed 3f9c2a1 · 2026-12-08 09:14 UTC by alex from main[0m
 
-┃ [1mPlan[0m  [2m3f9c2a1..8e41b07 · 3 commits · 1 file · 6.0 KB[0m
+┃ [1mPlan[0m  [2m3f9c2a1..8e41b07 · 3 commits · 1 of 3 files · 6.0 KB[0m
 ┃
-┃ [1m~[0m [2mapp/Http/Controllers/[0mCheckoutController.php     +12  −3
-┃ [2m+[0m [2mdatabase/dumps/shop-2026-12-09.sql[0m           [2m2.4 MB[0m
-┃   ! risky: matches *.sql
-┃ [2m+[0m [2mpublic/phpinfo.php[0m                               [2m+1[0m   [2m0[0m
-┃   ! risky: matches phpinfo.php
+┃  ✓ [1m~[0m [2mapp/Http/Controllers/[0mCheckoutController.php     +12  −3
+┃  [2m·[0m [2m+[0m [2mdatabase/dumps/shop-2026-12-09.sql[0m           [2m2.4 MB[0m
+┃      ! risky: matches *.sql
+┃  [2m·[0m [2m+[0m [2mpublic/phpinfo.php[0m                               [2m+1[0m   [2m0[0m
+┃      ! risky: matches phpinfo.php
 ┃
-┃ ! 2 risky files left out on LIVE: they rarely belong on a web server; r in the
-┃   review or --allow-risky selects them
+┃ ! 2 risky files left out on LIVE: they rarely belong on a web server; r in
+┃   the review or --allow-risky selects them
 
   [1mUpload 1 file to production?[0m  [2mLIVE · 6.0 KB[0m
   [7m [0m[1;7m› Upload[0m[7m [0m     Cancel 
-  [1;2menter[0m[3;2m upload[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m[3;2m · [0m[1;2m↑[0m[3;2m files[0m[3;2m · [0m[1;2mv[0m[3;2m list all[0m[3;2m · [0m[1;2mr[0m[3;2m risky[0m
+  [1;2menter[0m[3;2m upload[0m[3;2m · [0m[1;2m←→[0m[3;2m buttons[0m[3;2m · [0m[1;2m↑[0m[3;2m files[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m[3;2m · [0m[1;2mr[0m[3;2m risky[0m

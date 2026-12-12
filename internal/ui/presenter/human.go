@@ -133,6 +133,10 @@ func (h *human) Emit(e app.Event) {
 			Status: parts(th, e.Status), Notes: h.notes}, h.width))
 		h.notes = nil
 	case app.PlanCard:
+		if e.Asks && h.anim { // the inline review draws the plan and leaves it behind
+			h.stop()
+			return
+		}
 		h.print(view.PlanCard(th, viewPlan(th, e.Plan, h.width), h.width))
 	case app.Message:
 		h.print(message(th, e, h.width))

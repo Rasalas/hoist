@@ -1,0 +1,20 @@
+┃ [1mPlan[0m  [2m3f9c2a1..8e41b07 · 12 commits · 63…[0m
+┃
+┃  ✓ [2m▸[0m [4;4ma[0m[4;4mp[0m[4;4mp[0m[4;4m/[0m[4;4mM[0m[4;4mo[0m[4;4md[0m[4;4me[0m[4;4ml[0m[4;4ms[0m[4;4m/[0m  [2m8 files[0m       +36    −7
+┃[1m›[0m ✓ [2m▸[0m [4;4m…[0m[4;4m/[0m[4;4mp[0m[4;4ma[0m[4;4mr[0m[4;4mt[0m[4;4mi[0m[4;4ma[0m[4;4ml[0m[4;4ms[0m[4;4m/[0m[2m  14 files[0m      +28   −14
+┃  ✓ [2m▸[0m [4;4m…[0m[4;4m/[0m[4;4mG[0m[4;4ma[0m[4;4mt[0m[4;4me[0m[4;4mw[0m[4;4ma[0m[4;4my[0m[4;4m/[0m[2m  40 files[0m    [2m160 KB[0m
+┃  ✓ [1m~[0m [2m[0mcomposer.lock             +120   −64
+┃
+┃ [2mDeletes on the server[0m
+┃  [2m·[0m [2m▸[0m [2mapp/Legacy/  12 files[0m        [2m0[0m  [2m−426[0m
+┃  [2m·[0m [2m−[0m [2m…/legacy-checkout.js[0m         [2m0[0m   [2m−40[0m
+┃      [2mstays on the server unless deletes[0m
+┃      [2mare armed (d, or --delete)[0m
+┃
+┃ [2m38 include files unchanged since hoist[0m
+┃ [2muploaded them[0m
+
+  [1mUpload 63 files to production?[0m
+  [2mLIVE · 393 KB[0m
+     Upload      Cancel 
+  [1;2menter[0m[3;2m open[0m[3;2m · [0m[1;2mspace[0m[3;2m deselect all[0m

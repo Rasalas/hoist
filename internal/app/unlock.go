@@ -70,7 +70,7 @@ func (a *App) Unlock(ctx context.Context, o UnlockOptions) error {
 				fmt.Sprintf(" (in %s) unless that run renews it; remove it only if that run died", l.ExpiresAt.Sub(now).Round(time.Second))))
 		}
 	}
-	a.emit(PlanCard{Plan: p})
+	a.emit(PlanCard{Plan: p, Asks: !yes})
 	question := "Remove the deploy lock on " + t.Name + "?"
 	if !yes {
 		_, ok, err := a.Ask.Review(ctx, Review{Verb: "Unlock", Target: t.Name, Env: EnvLabel(t), Plan: p, Extra: 1,

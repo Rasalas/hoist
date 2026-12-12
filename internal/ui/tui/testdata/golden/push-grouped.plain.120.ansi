@@ -5,18 +5,19 @@ hoist push   acme-shop | production
 
 | Plan  3f9c2a1..8e41b07 | 12 commits | 63 files | 393 KB
 |
-| ~ app/Models/Model00.php                        +1    0
-| ~ app/Models/Model01.php                        +2   -1
-| ~ app/Models/Model02.php                        +3   -2
-| ~ app/Models/Model03.php                        +4    0
-| ~ app/Models/Model04.php                        +5   -1
-| ~ app/Models/Model05.php                        +6   -2
-| ~ app/Models/Model06.php                        +7    0
-| ~ app/Models/Model07.php                        +8   -1
-| > resources/views/shop/partials/  14 files     +28  -14
-| > vendor/acme/pay/src/Gateway/  40 files    160 KB
-| ~ composer.lock                               +120  -64
+|  x v app/Models/  8 files                               +36   -7
+|  x   ~ Model00.php                                       +1    0
+|  x   ~ Model01.php                                       +2   -1
+|  x   ~ Model02.php                                       +3   -2
+|  x   ~ Model03.php                                       +4    0
+|  x   ~ Model04.php                                       +5   -1
+|  x   ~ Model05.php                                       +6   -2
+|  x   ~ Model06.php                                       +7    0
+|  x   ~ Model07.php                                       +8   -1
+|  x > resources/views/shop/partials/  14 files           +28  -14
+|  x > vendor/acme/pay/src/Gateway/  40 files          160 KB
+|  x ~ composer.lock                                     +120  -64
 
   Upload 63 files to production?  LIVE | 393 KB
    > Upload      Cancel 
-  enter upload | esc cancel | ^ files | v list all
+  enter upload | left/right buttons | ^ files | esc cancel | v open all

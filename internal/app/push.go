@@ -482,20 +482,30 @@ func emptiedNote(o *op, dirs []string) string {
 	return fmt.Sprintf("the deletes leave %d %s empty, removed with them: %s", n, plural(n, "folder"), strings.Join(names, ", "))
 }
 
-// riskyNotes count the risky uploads; off says they are left out (LIVE).
-func riskyNotes(files []File, off bool, how string) []Note {
-	n := 0
+// riskyNotes count the risky uploads and the ones left out.
+func riskyNotes(files []File, live bool, how string) []Note {
+	n, left := 0, 0
 	for _, f := range files {
 		if f.Risky != "" {
 			n++
+			if f.Off {
+				left++
+			}
 		}
 	}
 	if n == 0 {
 		return nil
 	}
 	what := fmt.Sprintf("%d risky %s", n, plural(n, "file"))
-	if off {
-		return []Note{warnNote(what + " left out on LIVE: they rarely belong on a web server; " + how + " selects them")}
+	if left > 0 {
+		if left < n {
+			what = fmt.Sprintf("%d of %d risky files", left, n)
+		}
+		what += " left out"
+		if live {
+			what += " on LIVE"
+		}
+		return []Note{warnNote(what + ": they rarely belong on a web server; " + how + " selects them")}
 	}
 	return []Note{warnNote(what + ": they rarely belong on a web server; check before uploading")}
 }
@@ -588,7 +598,7 @@ func offlinePlan(pl *planned, armed, allowRisky bool, notes []Note) Plan {
 	if pl.empty() {
 		p.Empty = "Nothing to hoist: no changes in " + rangeLabel(pl) + "."
 	}
-	p.Notes = append(riskyNotes(p.Files, pl.sess.Target.IsLive() && !allowRisky, "--allow-risky"), p.Notes...)
+	p.Notes = append(riskyNotes(p.Files, pl.sess.Target.IsLive(), "--allow-risky"), p.Notes...)
 	return p
 }
 

@@ -92,3 +92,29 @@ func TestPlainCountedProgressIsThrottledOnStderr(t *testing.T) {
 		t.Errorf("a new run or an uncounted line printed %q", errb.String())
 	}
 }
+
+// The inline review draws the plan it asks about; everyone else prints it.
+func TestPlanCardIsLeftToTheInlineReview(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name          string
+		stdin, stdout bool
+		o             Options
+		asks, printed bool
+	}{
+		{"inline", true, true, Options{}, true, false},
+		{"inline, not asking", true, true, Options{}, false, true},
+		{"input from a pipe", false, true, Options{}, true, true},
+		{"output to a pipe", true, false, Options{}, true, true},
+		{"--plain", true, true, Options{Plain: true}, true, true},
+	} {
+		var out, errb bytes.Buffer
+		rt := runtimeFor(&out, &errb)
+		rt.StdinTTY, rt.StdoutTTY = c.stdin, c.stdout
+		o, _ := New(rt, c.o)
+		o.Emit(app.PlanCard{Asks: c.asks, Plan: app.Plan{Title: "Plan", Files: []app.File{{Path: "index.php"}}}})
+		if got := strings.Contains(out.String(), "index.php"); got != c.printed {
+			t.Errorf("%s: printed %v, want %v", c.name, got, c.printed)
+		}
+	}
+}

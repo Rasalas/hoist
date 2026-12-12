@@ -18,6 +18,6 @@ hoist edit   acme-shop | production
 |          return redirect()->route('checkout.done', $order);
 |      }
 
-  Upload 1 file to production?  LIVE
+  Upload CheckoutController.php to production?  LIVE
    > Upload      Edit again      Cancel 
-  enter upload | esc cancel | e edit again | ^ files | v list all
+  enter upload | e edit again | left/right buttons | esc cancel

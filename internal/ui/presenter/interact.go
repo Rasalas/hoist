@@ -13,6 +13,7 @@ import (
 	"github.com/rasalas/hoist/internal/ui/prompt"
 	"github.com/rasalas/hoist/internal/ui/theme"
 	"github.com/rasalas/hoist/internal/ui/tui"
+	"github.com/rasalas/hoist/internal/ui/view"
 )
 
 // interactorFor picks how a run asks (ADR 026): the inline review on an
@@ -181,21 +182,28 @@ func (s secrets) gap() {
 	}
 }
 
-// inline reviews in the action row below the printed plan.
+// inline reviews in the plan card itself and prints the card again as the
+// record when the review ends.
 type inline struct{ *terminal }
 
 func (i *inline) Review(ctx context.Context, r app.Review) (app.Selection, bool, error) {
-	th := i.th
-	var pull func(int) tui.PullResult
+	th, w := i.th, i.width()
+	in := tui.ReviewInput{Theme: th, Verb: r.Verb, Target: r.Target, Env: r.Env, Plan: viewPlan(th, r.Plan, w-1),
+		Armed: r.Armed, Force: r.Force, Leftovers: r.Leftovers, Clean: r.Clean, Ask: r.Ask, Diff: r.Diff, Extra: r.Extra,
+		Alt: r.Alt, AltKey: r.AltKey, Whole: r.WholeRelease, MassDelete: r.MassDelete}
 	if r.Pull != nil {
-		pull = func(n int) tui.PullResult {
+		in.Pull = func(n int) tui.PullResult {
 			row := r.Pull(n)
 			return tui.PullResult{File: viewFile(row.File), Conflict: row.Conflict, Err: row.Err}
 		}
 	}
-	res, err := tui.RunReview(ctx, tui.ReviewInput{Theme: th, Verb: r.Verb, Target: r.Target, Env: r.Env, Plan: viewPlan(th, r.Plan, i.width()),
-		Armed: r.Armed, Force: r.Force, Leftovers: r.Leftovers, Clean: r.Clean, Ask: r.Ask, Diff: r.Diff, Extra: r.Extra,
-		Alt: r.Alt, AltKey: r.AltKey, Whole: r.WholeRelease, Pull: pull, MassDelete: r.MassDelete}, i.width(), i.height())
+	if r.Card != nil {
+		in.Card = func(files, deletes []bool, massOK bool) view.Plan {
+			return viewPlan(th, r.Card(app.Selection{Files: files, Deletes: deletes, AllowMassDelete: massOK}), w-1)
+		}
+	}
+	res, err := tui.RunReview(ctx, in, w, i.height())
+	fmt.Fprintln(i.out(), res.Record)
 	i.gap()
 	if err != nil {
 		return app.Selection{}, true, cancel(err)

@@ -13,4 +13,4 @@ hoist mark   acme-shop | production
 
   Record 8e41b07 as deployed on production?  LIVE
    > Mark      Cancel 
-  enter mark | esc cancel
+  enter mark | left/right buttons | esc cancel

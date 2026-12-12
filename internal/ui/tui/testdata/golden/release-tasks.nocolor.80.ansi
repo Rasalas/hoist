@@ -5,13 +5,13 @@
 
 ┃ [1mRelease[0m  [2m20261210T091500Z-8e41b07 · 5 files · 35.2 KB[0m
 ┃
-┃ [1m~[0m [2mapp/Http/Controllers/[0mCheckoutController.php   +12   −3
-┃ [1m+[0m [2mapp/Services/Payment/[0mInvoiceExport.php       +184    [2m0[0m
-┃ [1m~[0m [2mpublic/css/[0mapp.css                            +27   −2
-┃ [1m~[0m [2mresources/views/checkout/[0msummary.blade.php     +4   −4
-┃ [1m~[0m [2mroutes/[0mweb.php                                 +1    [2m0[0m
+┃  [1m~[0m [2mapp/Http/Controllers/[0mCheckoutController.php   +12   −3
+┃  [1m+[0m [2mapp/Services/Payment/[0mInvoiceExport.php       +184    [2m0[0m
+┃  [1m~[0m [2mpublic/css/[0mapp.css                            +27   −2
+┃  [1m~[0m [2mresources/views/checkout/[0msummary.blade.php     +4   −4
+┃  [1m~[0m [2mroutes/[0mweb.php                                 +1    [2m0[0m
 ┃
-┃ [1m−[0m [2mpublic/js/[0mlegacy-checkout.js                    [2m0[0m  −40
+┃  [1m−[0m [2mpublic/js/[0mlegacy-checkout.js                    [2m0[0m  −40
 ┃
 ┃ [2mShared[0m  .env[2m · [0mstorage/
 ┃ [2mBuild [0m  composer:install[2m · [0massets
@@ -19,9 +19,6 @@
 ┃ [2mAfter [0m  laravel:optimize[2m · [0mopcache:reset
 ┃
 ┃ [2m412 files unchanged from release 20261208T091400Z-3f9c2a1[0m
-
-  [1mDeploy release 20261210T091500Z-8e41b07 to production?[0m  [2mLIVE · 35.2 KB[0m
-  [7m [0m[1;7m› Deploy[0m[7m [0m     Cancel 
 
 ✓ composer:install  [2m4.6s[0m
 ✓ assets  [2m11s[0m

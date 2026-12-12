@@ -100,11 +100,51 @@ func (f *flow) riskyOff(it deploy.Item) bool {
 
 // card is the plan with the current rows.
 func (f *flow) card() Plan {
+	md := f.massDelete(nil)
+	f.rep.MassDelete = nil
+	if md.Over {
+		f.rep.MassDelete = massReport(md, f.allowMassDelete)
+	}
+	p := f.cardOf(f.files, f.deletes, f.massNotes(md, false))
+	if f.cleaning() {
+		p.Meta = append(p.Meta, selected(f.deletes, false)...)
+	} else {
+		p.Summary = p.Summary || len(f.files)+len(f.deletes) > 0
+	}
+	return p
+}
+
+// reviewCard is the plan while a person selects in the review, and the
+// record it leaves: counts and notes follow the selection.
+func (f *flow) reviewCard(sel Selection) Plan {
+	files, deletes := slices.Clone(f.files), slices.Clone(f.deletes)
+	for i := range files {
+		if row, ok := f.pull.file(i); ok {
+			files[i] = row
+		}
+		files[i].Off = !sel.Files[i]
+	}
+	for i := range deletes {
+		deletes[i].Off = !sel.Deletes[i]
+	}
+	p := f.cardOf(files, deletes, f.massNotes(f.massDelete(sel.Deletes), sel.AllowMassDelete))
+	p.Summary = false
+	switch {
+	case f.cleaning() || len(files) == 0 && len(deletes) > 0:
+		p.Meta = append(p.Meta, selected(deletes, true)...)
+	case len(files) > 0:
+		p.Meta = append(p.Meta, selected(files, true)...)
+	}
+	return p
+}
+
+// cardOf is the plan with rows, without the count of selected files.
+func (f *flow) cardOf(files, deletes []File, mass []Note) Plan {
 	p := f.plan
 	if p.Title == "" {
 		p.Title = "Plan"
 	}
-	p.Files, p.Deletes = f.files, f.deletes
+	p.Files, p.Deletes = files, deletes
 	p.Meta = append([]string(nil), p.Meta...)
 	if p.Release == nil {
 		p.Release = f.o.tasks
@@ -113,20 +153,49 @@ func (f *flow) card() Plan {
 	if !f.yes {
 		how = "r in the review or " + how
 	}
-	p.Notes = append(append(riskyNotes(f.files, f.o.sess.Target.IsLive() && !f.allowRisky, how), f.massNotes()...), p.Notes...)
+	p.Notes = append(append(riskyNotes(files, f.o.sess.Target.IsLive(), how), mass...), p.Notes...)
 	if f.o.agent {
 		p.Notes = append(p.Notes, agentNotes(f.o.sess.Target)...)
 	}
 	p.Notes = append(p.Notes, f.lineEndingNote()...)
-	if f.cleaning() {
-		p.Meta = append(p.Meta, f.deleteSummary()...)
-	} else {
-		p.Summary = p.Summary || len(f.files)+len(f.deletes) > 0
-	}
-	if !f.whole && armable(f.deletes) > 0 && p.DeleteNote == "" {
+	if !f.whole && armable(deletes) > 0 && p.DeleteNote == "" {
 		p.DeleteNote = "stays on the server unless deletes are armed (d, or --delete)"
 	}
 	return p
+}
+
+// selected counts the files that take part: "16 files", "1.2 KB", or "16 of
+// 17 files" with of.
+func selected(files []File, of bool) []string {
+	n, size := 0, int64(0)
+	for _, f := range files {
+		if !f.Off {
+			n, size = n+1, size+f.Size
+		}
+	}
+	all := n
+	if of {
+		all = len(files)
+	}
+	return []string{ofAll(n, all, "file", "files"), format.Size(size)}
+}
+
+// ofAll is "16 of 17 files", or "17 files" for all of them.
+func ofAll(n, all int, one, many string) string {
+	if n == all {
+		return fmt.Sprintf("%d %s", n, plural(n, one, many))
+	}
+	return fmt.Sprintf("%d of %d %s", n, all, plural(all, one, many))
+}
+
+func count(sel []bool) int {
+	n := 0
+	for _, on := range sel {
+		if on {
+			n++
+		}
+	}
+	return n
 }
 
 // armable counts deletes that arming selects: off, and not only by hand.
@@ -193,7 +262,7 @@ func (f *flow) request(ups, dels []deploy.Item, clean bool) deploy.Request {
 func (f *flow) review() Review {
 	t := f.o.sess.Target
 	r := Review{Verb: f.verb, Target: t.Name, Env: EnvLabel(t), Plan: f.card(), Armed: f.armed, Force: f.force, WholeRelease: f.whole,
-		Leftovers: len(f.o.prep.Leftovers()), Clean: f.clean, Ask: f.question, Extra: f.extra,
+		Leftovers: len(f.o.prep.Leftovers()), Clean: f.clean, Ask: f.question, Extra: f.extra, Card: f.reviewCard,
 		Diff: func(del bool, i int) string {
 			if del {
 				return f.o.itemDiff(f.o.deletes()[i])
@@ -221,7 +290,7 @@ func (f *flow) review() Review {
 func (f *flow) confirm(ctx context.Context) (deploy.Approval, error) {
 	t := f.o.sess.Target
 	f.prepare()
-	f.printPlan()
+	f.a.emit(PlanCard{Plan: f.card(), Asks: !f.yes})
 	f.rep.Leftovers = append(f.rep.Leftovers, f.o.prep.Leftovers()...)
 	ups, dels := f.selection(nil, nil)
 	pick := func(sel Selection) deploy.Request {

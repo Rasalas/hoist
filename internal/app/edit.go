@@ -375,12 +375,12 @@ func (e *editSession) review(ctx context.Context, preconfirmed bool) (string, er
 		if e.local != "" {
 			p.Notes = append(p.Notes, infoNote(e.trackedNote()))
 		}
-		a.emit(PlanCard{Plan: p})
+		a.emit(PlanCard{Plan: p, Asks: !preconfirmed})
 		if preconfirmed {
 			break
 		}
 		sel, ok, err := a.Ask.Review(ctx, Review{Verb: "Upload", Target: t.Name, Env: EnvLabel(t), Plan: p,
-			Alt: "Edit again", AltKey: "e", Ask: func(int, int, int64) string { return "Upload " + path.Base(e.remote) + " to " + t.Name + "?" }})
+			WholeRelease: true, Alt: "Edit again", AltKey: "e", Ask: func(int, int, int64) string { return "Upload " + path.Base(e.remote) + " to " + t.Name + "?" }})
 		if err != nil {
 			return "", err
 		}

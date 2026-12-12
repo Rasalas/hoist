@@ -137,7 +137,7 @@ func (a *App) Docroot(ctx context.Context, o DocrootOptions) error {
 		}
 		return err
 	}
-	a.emit(PlanCard{Plan: plan})
+	a.emit(PlanCard{Plan: plan, Asks: !o.Plan && (!o.Yes || t.IsLive())})
 	if o.Plan {
 		f := &flow{a: a, command: "docroot", o: op, rep: rep, armed: true}
 		sp, err := f.newSavedPlan()
@@ -412,7 +412,7 @@ func (a *App) rollbackDocroot(ctx context.Context, p *config.Project, m *deploy.
 		}
 		return err
 	}
-	a.emit(PlanCard{Plan: plan})
+	a.emit(PlanCard{Plan: plan, Asks: !o.Plan && (!o.Yes || t.IsLive())})
 	if o.Plan {
 		f := &flow{a: a, command: "rollback", o: op, rep: rep, armed: true}
 		sp, err := f.newSavedPlan()

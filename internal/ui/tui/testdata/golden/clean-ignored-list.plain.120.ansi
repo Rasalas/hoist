@@ -1,0 +1,17 @@
+hoist clean   acme-shop | production | ignored files
+
+| [LIVE]  production  ftps://deploy@acme-shop.invalid:21/httpdocs  |  .hoist/config.toml
+| ok signed in with Keychain | FTPS | deployed 3f9c2a1 | 2026-12-08 09:14 UTC by alex from main
+
+| Ignored files  in git, ignored by production | 32 of 33 files | 6.6 KB
+|
+|  x > docker/  8 files        0  -168
+|> - > docs/  16 of 17 files   0  -208
+|  x > scripts/  7 files       0  -133
+|  x - Dockerfile              0    -7
+|
+| ! 1 file is no longer in git: removed only if selected on its own row
+
+  Remove 32 ignored files on production?  LIVE
+     Remove      Cancel 
+  enter open | space deselect all | esc buttons | / filter | d deletes | v open all

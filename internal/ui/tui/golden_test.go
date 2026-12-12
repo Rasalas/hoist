@@ -17,6 +17,7 @@ import (
 	"github.com/muesli/termenv"
 	"github.com/rasalas/hoist/internal/deploy"
 	"github.com/rasalas/hoist/internal/remote"
+	"github.com/rasalas/hoist/internal/ui/format"
 	"github.com/rasalas/hoist/internal/ui/theme"
 	"github.com/rasalas/hoist/internal/ui/view"
 )
@@ -55,6 +56,9 @@ func (p *page) header(command, meta string) {
 }
 
 func (p *page) model(m tea.Model) { p.add(strings.TrimRight(m.View(), "\n")) }
+
+// record is what a decided review leaves behind.
+func (p *page) record(m *reviewModel) { p.block(m.result().Record) }
 
 func (p *page) message(ok bool, title string, parts ...view.Part) {
 	st, ts := p.th.Styles.CardOK, p.th.Styles.Title
@@ -111,6 +115,34 @@ func bigPlan(p *page) view.Plan {
 	return view.Plan{Title: "Plan", Meta: []string{"3f9c2a1..8e41b07", "12 commits", view.Summary(p.th, files)}, Files: files}
 }
 
+// largePlan is bigPlan with deletes that wait for d.
+func largePlan(p *page) view.Plan {
+	pl := bigPlan(p)
+	for i := range 12 {
+		pl.Deletes = append(pl.Deletes, view.File{Path: fmt.Sprintf("app/Legacy/Voucher%02d.php", i), Sym: view.Removed, Del: 30 + i, Lines: true, Off: true})
+	}
+	pl.Deletes = append(pl.Deletes, view.File{Path: "public/js/legacy-checkout.js", Sym: view.Removed, Del: 40, Lines: true, Off: true})
+	pl.DeleteNote = "stays on the server unless deletes are armed (d, or --delete)"
+	pl.Notes = []view.Part{view.Muted("38 include files unchanged since hoist uploaded them")}
+	return pl
+}
+
+// editInput is the review of hoist edit: nothing to select, a diff to read.
+func editInput(pl view.Plan) ReviewInput {
+	return ReviewInput{Plan: pl, Verb: "Upload", Target: "production", Env: "LIVE", Whole: true, Extra: 1, Alt: "Edit again", AltKey: "e",
+		Ask: func(int, int, int64) string { return "Upload CheckoutController.php to production?" }}
+}
+
+func longEdit(p *page) view.Plan {
+	var d strings.Builder
+	d.WriteString("--- app/Http/Controllers/CheckoutController.php (server)\n+++ app/Http/Controllers/CheckoutController.php (edited)\n@@ -41,2 +41,32 @@\n     {\n")
+	for i := range 30 {
+		fmt.Fprintf(&d, "+        $rules['line%02d'] = ['required', 'string'];\n", i)
+	}
+	d.WriteString("     }")
+	return view.Plan{Title: "Edit", Meta: []string{"app/Http/Controllers/CheckoutController.php", "+30 −0"}, Body: view.DiffLines(p.th, d.String(), p.w-4, 0)}
+}
+
 const checkoutDiff = `--- app/Http/Controllers/CheckoutController.php (server)
 +++ app/Http/Controllers/CheckoutController.php (local)
 @@ -41,9 +41,18 @@ class CheckoutController extends Controller
@@ -126,15 +158,44 @@ const checkoutDiff = `--- app/Http/Controllers/CheckoutController.php (server)
          return redirect()->route('checkout.done', $order);
      }`
 
+// counted is the plan with the meta line of a selection, as app builds it.
+func counted(p *page, pl view.Plan) func(files, deletes []bool, _ bool) view.Plan {
+	return func(on, delOn []bool, _ bool) view.Plan {
+		rows, sel := pl.Files, on
+		if len(rows) == 0 {
+			rows, sel = pl.Deletes, delOn
+		}
+		n, size := 0, int64(0)
+		for i, f := range rows {
+			if sel[i] {
+				n, size = n+1, size+f.Size
+			}
+		}
+		c := pl
+		if len(rows) > 0 {
+			c.Meta = append(pl.Meta[:len(pl.Meta)-1:len(pl.Meta)-1], view.Of(n, len(rows), "file")+p.sep()+format.Size(size))
+		}
+		return c
+	}
+}
+
 func review(p *page, in ReviewInput, keys ...string) *reviewModel {
+	return reviewAt(p, p.w, 30, in, keys...)
+}
+
+// reviewAt is a review in a terminal of w by h cells.
+func reviewAt(p *page, w, h int, in ReviewInput, keys ...string) *reviewModel {
 	in.Theme = p.th
+	if in.Card == nil && !in.Whole {
+		in.Card = counted(p, in.Plan)
+	}
 	if in.Verb == "" {
 		in.Verb, in.Target, in.Env = "Upload", "production", "LIVE"
 	}
 	if in.Diff == nil {
 		in.Diff = func(bool, int) string { return checkoutDiff }
 	}
-	m := newReview(in, p.w, 30)
+	m := newReview(in, w, h)
 	m.filter.Cursor.SetMode(cursor.CursorStatic) // a blinking cursor would make drive wait
 	m.Update(readyMsg{})
 	press(m, keys...)
@@ -208,7 +269,6 @@ func releaseTop(p *page) {
 	t.URL = "ssh://deploy@acme-shop.invalid:22/var/www/shop"
 	t.Status = []view.Part{view.OK(p.th, "signed in with agent key"), view.Muted("SSH"), view.Muted("live release 20261208T091400Z-3f9c2a1")}
 	p.block(view.TargetCard(p.th, t, p.w))
-	p.block(view.PlanCard(p.th, releasePlan(p), p.w))
 }
 
 func releasePlan(p *page) view.Plan {
@@ -227,7 +287,36 @@ func releasePlan(p *page) view.Plan {
 func pushTop(p *page) {
 	p.header("push", "acme-shop"+p.sep()+"production")
 	p.block(view.TargetCard(p.th, liveTarget(p), p.w))
-	p.block(view.PlanCard(p.th, smallPlan(p), p.w))
+}
+
+// ignoredPlan is hoist clean --ignored: 33 deletes in three folders and one
+// file, one of them only by hand.
+func ignoredPlan() view.Plan {
+	var dels []view.File
+	add := func(dir string, names ...string) {
+		for i, n := range names {
+			dels = append(dels, view.File{Path: dir + n, Sym: view.Removed, Del: 7 + 4*i, Lines: true, Size: int64(120 + 40*i)})
+		}
+	}
+	add("", "Dockerfile")
+	add("docker/", "compose.yml", "mariadb.cnf", "nginx.conf", "php.ini", "php-fpm.conf", "redis.conf", "supervisord.conf", "worker.sh")
+	add("docs/", "coupons.md", "faq.md")
+	add("docs/hosting/", "backup.md", "cron.md", "ssl.md")
+	add("docs/invoices/", "layout.md")
+	add("docs/", "orders.md", "release.md", "roles.md", "setup.md", "shipping.md")
+	add("docs/todo/", "010-search.md", "020-mails.md", "030-export.md", "040-taxes.md", "050-returns.md", "060-giftcards.md")
+	dels[len(dels)-1].Gone, dels[len(dels)-1].Off = true, true
+	add("scripts/", "export_orders.php", "import_products.php", "resize_images.php", "test_coupons.php", "test_invoices.php", "test_mail.php", "warm_cache.php")
+	return view.Plan{Title: "Ignored files", Meta: []string{"in git, ignored by production", ""}, Deletes: dels}
+}
+
+func cleanIgnored(p *page, keys ...string) *reviewModel {
+	p.header("clean", "acme-shop"+p.sep()+"production"+p.sep()+"ignored files")
+	p.block(view.TargetCard(p.th, liveTarget(p), p.w))
+	pl := ignoredPlan()
+	pl.Notes = []view.Part{view.Warn(p.th, "1 file is no longer in git: removed only if selected on its own row")}
+	return review(p, ReviewInput{Plan: pl, Verb: "Remove", Target: "production", Env: "LIVE", Armed: true,
+		Ask: func(_, d int, _ int64) string { return fmt.Sprintf("Remove %d ignored files on production?", d) }}, keys...)
 }
 
 var screens = []struct {
@@ -263,7 +352,6 @@ var screens = []struct {
 				{Path: "public/js/legacy-checkout.js", Sym: view.Removed, Del: 40, Lines: true, Off: true},
 			},
 			DeleteNote: "stays on the server unless deletes are armed (d, or --delete)"}
-		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl}))
 	}},
 	{"push-risky", func(p *page) {
@@ -276,7 +364,6 @@ var screens = []struct {
 		}
 		pl := view.Plan{Title: "Plan", Meta: []string{"3f9c2a1..8e41b07", "3 commits", view.Summary(p.th, files)}, Files: files,
 			Notes: []view.Part{view.Warn(p.th, "2 risky files left out on LIVE: they rarely belong on a web server; r in the review or --allow-risky selects them")}}
-		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl}))
 	}},
 	{"push-mass-delete", func(p *page) { massReview(p) }},
@@ -293,9 +380,7 @@ var screens = []struct {
 		pl := view.Plan{Title: "Plan", Meta: []string{"3f9c2a1..8e41b07", "1 commit", view.Summary(p.th, files)}, Files: files, Deletes: dels,
 			Notes: []view.Part{view.Muted("3 include files that hoist uploaded are gone locally"),
 				view.Muted("the deletes leave 2 folders empty, removed with them: vendor/acme/legacy-pay/src/, vendor/acme/legacy-pay/")}}
-		p.block(view.PlanCard(p.th, pl, p.w))
-		p.model(review(p, ReviewInput{Plan: pl, Armed: true}, "enter"))
-		p.lines = append(p.lines, "")
+		p.record(review(p, ReviewInput{Plan: pl, Armed: true}, "enter"))
 		p.message(true, "Done"+p.sep()+"1 uploaded (47.1 KB)"+p.sep()+"3 deleted"+p.sep()+"2 empty folders removed in 1.2s", view.OK(p.th, "deploy marker updated"),
 			view.Muted("backup 20261210T091500Z-production"+p.sep()+"undo with hoist rollback 20261210T091500Z-production"))
 	}},
@@ -313,7 +398,6 @@ var screens = []struct {
 			Deletes: []view.File{{Path: "public/probe.php", Sym: view.Removed, Del: 14, Lines: true, Off: true, Overlay: true}},
 			Notes: []view.Part{view.Note(p.th, "1 file was uploaded uncommitted before: the committed version goes back"),
 				view.Warn(p.th, "1 file was uploaded uncommitted and is not in git: deleted only if selected; left unselected, it stays on the server and is no longer offered")}}
-		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl, Extra: 1}, "up", "end"))
 	}},
 	{"push-drift-blocked", func(p *page) {
@@ -321,7 +405,6 @@ var screens = []struct {
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
 		pl := smallPlan(p)
 		pl.Files[2].Drift = "changed on the server since 3f9c2a1"
-		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl, Pull: func(int) PullResult { return PullResult{} }}))
 	}},
 	{"push-drift-pulled", func(p *page) {
@@ -329,7 +412,6 @@ var screens = []struct {
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
 		pl := smallPlan(p)
 		pl.Files[2].Drift = "changed on the server since 3f9c2a1"
-		p.block(view.PlanCard(p.th, pl, p.w))
 		pull := func(i int) PullResult {
 			f := pl.Files[i]
 			f.Drift, f.Pulled, f.Add, f.Del = "", true, 27, 2
@@ -343,27 +425,38 @@ var screens = []struct {
 	{"push-grouped", func(p *page) {
 		p.header("push", "acme-shop"+p.sep()+"production")
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
-		p.block(view.PlanCard(p.th, bigPlan(p), p.w))
 		p.model(review(p, ReviewInput{Plan: bigPlan(p)}))
+	}},
+	{"push-large", func(p *page) {
+		pushTop(p)
+		p.model(review(p, ReviewInput{Plan: largePlan(p)}))
+	}},
+	{"push-large-open", func(p *page) { // deletes armed, a folder opened and partly deselected
+		pushTop(p)
+		p.model(review(p, ReviewInput{Plan: largePlan(p), Armed: true}, "home", "left", "down", "enter", "down", "down", "space"))
+	}},
+	{"push-short", func(p *page) {
+		p.model(reviewAt(p, p.w, 14, ReviewInput{Plan: largePlan(p)}, "home", "down", "down", "down", "down", "down", "down", "down"))
+	}},
+	{"push-narrow", func(p *page) {
+		p.model(reviewAt(p, 44, 24, ReviewInput{Plan: largePlan(p)}, "home", "enter", "down"))
 	}},
 	{"push-progress", func(p *page) {
 		pushTop(p)
-		p.model(review(p, ReviewInput{Plan: smallPlan(p)}, "enter"))
-		p.lines = append(p.lines, "")
+		p.record(review(p, ReviewInput{Plan: smallPlan(p)}, "enter"))
 		p.add(strings.Join(progressFrame(p, deploy.StageUpload, 2), "\n"))
 	}},
 	{"push-done", func(p *page) {
 		pushTop(p)
-		p.model(review(p, ReviewInput{Plan: smallPlan(p)}, "enter"))
-		p.lines = append(p.lines, "")
+		p.record(review(p, ReviewInput{Plan: smallPlan(p)}, "enter"))
 		p.message(true, "Done"+p.sep()+"6 uploaded (53.0 KB) in 2.4s", view.OK(p.th, "deploy marker updated"),
 			view.Muted("backup 20261210T091500Z-production"+p.sep()+"undo with hoist rollback 20261210T091500Z-production"),
 			view.Muted("OPcache may run the old PHP code for a while (revalidate_freq)"))
 	}},
 	{"push-cancelled", func(p *page) {
 		pushTop(p)
-		p.model(review(p, ReviewInput{Plan: smallPlan(p)}, "esc"))
-		p.lines = append(p.lines, "", "Aborted; nothing changed.")
+		p.record(review(p, ReviewInput{Plan: smallPlan(p)}, "esc"))
+		p.add("Aborted; nothing changed.")
 	}},
 	{"push-failed", func(p *page) {
 		p.message(false, "Failed: upload public/css/app.css: 553 Could not create file",
@@ -382,6 +475,7 @@ var screens = []struct {
 	}},
 	{"push-plan-saved", func(p *page) {
 		pushTop(p)
+		p.block(view.PlanCard(p.th, smallPlan(p), p.w))
 		p.block(view.Message(p.th, p.th.Styles.CardPlan, p.th.Styles.Title.Render("Plan saved"+p.sep()+"3f9c2a1b"),
 			[]view.Part{view.Text("hoist push --apply 3f9c2a1b"),
 				view.Muted("runs exactly this plan until 2026-12-11 09:15; it refuses if the files or the server change")}, p.w))
@@ -393,9 +487,8 @@ var screens = []struct {
 	}},
 	{"release-tasks", func(p *page) {
 		releaseTop(p)
-		p.model(review(p, ReviewInput{Plan: releasePlan(p), Verb: "Deploy", Target: "production", Env: "LIVE", Whole: true,
+		p.record(review(p, ReviewInput{Plan: releasePlan(p), Verb: "Deploy", Target: "production", Env: "LIVE", Whole: true,
 			Ask: func(int, int, int64) string { return "Deploy release 20261210T091500Z-8e41b07 to production?" }}, "enter"))
-		p.lines = append(p.lines, "")
 		p.add(view.TaskLine(p.th, view.TaskDone, "composer:install", "", 4600*time.Millisecond))
 		p.add(view.TaskLine(p.th, view.TaskDone, "assets", "", 11200*time.Millisecond))
 		p.add(strings.Join(view.TaskRunning(p.th, p.th.Styles.Spinner.Render("⠹"), view.TaskHead(p.th, 0, 1, "laravel:migrate"), 3*time.Second,
@@ -433,9 +526,10 @@ var screens = []struct {
 		p.block(view.TargetCard(p.th, liveTarget(p), p.w))
 		pl := view.Plan{Title: "Edit", Meta: []string{"app/Http/Controllers/CheckoutController.php", "+5 −1"},
 			Body: view.DiffLines(p.th, checkoutDiff, p.w-4, 0)}
-		p.block(view.PlanCard(p.th, pl, p.w))
-		p.model(review(p, ReviewInput{Plan: view.Plan{Files: []view.File{{Path: "app/Http/Controllers/CheckoutController.php", Sym: view.Modified, Add: 5, Del: 1, Lines: true}}},
-			Alt: "Edit again", AltKey: "e"}))
+		p.model(review(p, editInput(pl)))
+	}},
+	{"edit-short", func(p *page) { // a long change in a terminal of 18 rows, scrolled
+		p.model(reviewAt(p, p.w, 18, editInput(longEdit(p)), "pgdown"))
 	}},
 	{"rollback-confirm", func(p *page) {
 		p.header("rollback", "acme-shop"+p.sep()+"production")
@@ -445,7 +539,6 @@ var screens = []struct {
 		dels := []view.File{{Path: "app/Services/Payment/InvoiceExport.php", Sym: view.Removed, Del: 184, Lines: true}}
 		pl := view.Plan{Title: "Rollback", Meta: []string{"undo 20261210T091500Z-production", view.Summary(p.th, files)}, Files: files, Deletes: dels,
 			Notes: []view.Part{view.Muted("the deploy marker goes back to commit 3f9c2a1")}}
-		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl, Verb: "Roll back", Target: "production", Env: "LIVE", Armed: true,
 			Ask: func(n, d int, _ int64) string {
 				return fmt.Sprintf("Roll back %d files and delete %d on production?", n, d)
@@ -457,7 +550,6 @@ var screens = []struct {
 		files := []view.File{{Path: "public/css/app.css", Sym: view.Modified, Add: 1, Del: 3, Lines: true, Size: 18100}}
 		pl := view.Plan{Title: "Restore", Meta: []string{"snapshot 20261209T220000Z-production", view.Summary(p.th, files)}, Files: files,
 			Notes: []view.Part{view.Muted("the deploy marker goes back to commit 3f9c2a1 (as in the snapshot)")}}
-		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl, Verb: "Restore", Target: "production", Env: "LIVE",
 			Ask: func(n, _ int, _ int64) string { return fmt.Sprintf("Restore %d file on production?", n) }}))
 	}},
@@ -494,9 +586,18 @@ var screens = []struct {
 		pl := view.Plan{Title: "Leftovers", Meta: []string{"below httpdocs", "2 files"}, Flat: true,
 			Deletes: []view.File{{Path: "public/css/.app.css.hoist-ab12cd34.tmp", Sym: view.Removed, Size: 18400},
 				{Path: "routes/.web.php.hoist-ab12cd34.tmp.bak", Sym: view.Removed, Size: 1904}}}
-		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl, Verb: "Remove", Target: "production", Env: "LIVE", Armed: true,
 			Ask: func(_, d int, _ int64) string { return fmt.Sprintf("Remove %d leftover files on production?", d) }}))
+	}},
+	{"clean-ignored", func(p *page) { p.model(cleanIgnored(p)) }},
+	{"clean-ignored-list", func(p *page) { p.model(cleanIgnored(p, "home", "down")) }},
+	{"clean-ignored-open", func(p *page) { p.model(cleanIgnored(p, "home", "down", "enter")) }},
+	{"clean-ignored-nested", func(p *page) {
+		p.model(cleanIgnored(p, "home", "down", "enter", "down", "enter", "down", "down", "space"))
+	}},
+	{"clean-ignored-done", func(p *page) {
+		p.record(cleanIgnored(p, "home", "down", "enter", "down", "enter", "down", "down", "space", "left", "left", "left", "left", "esc", "enter"))
+		p.message(true, "Done"+p.sep()+"31 deleted in 0.9s", view.Muted("backup 20261210T091500Z-production"+p.sep()+"undo with hoist rollback 20261210T091500Z-production"))
 	}},
 	{"mark", func(p *page) {
 		p.header("mark", "acme-shop"+p.sep()+"production")
@@ -504,7 +605,6 @@ var screens = []struct {
 		p.message(true, "All 412 files match", view.Muted("compared with HEAD"+p.sep()+"8e41b07 2026-12-10 Validate coupon codes at checkout"))
 		pl := view.Plan{Title: "Mark", Meta: []string{"8e41b07 2026-12-10 Validate coupon codes at checkout"},
 			Notes: []view.Part{view.Muted("the deploy marker goes from commit 3f9c2a1 to commit 8e41b07")}}
-		p.block(view.PlanCard(p.th, pl, p.w))
 		p.model(review(p, ReviewInput{Plan: pl, Verb: "Mark", Target: "production", Env: "LIVE", Extra: 1,
 			Ask: func(int, int, int64) string { return "Record 8e41b07 as deployed on production?" }}))
 	}},
@@ -628,7 +728,6 @@ func massReview(p *page, keys ...string) {
 	pl := view.Plan{Title: "Plan", Meta: []string{"3f9c2a1..8e41b07", "1 commit", view.Summary(p.th, files)}, Files: files, Deletes: dels,
 		Notes: []view.Part{view.Warn(p.th, "63 deletes: 30 % of the 204 files, unusually many"+p.sep()+"app/ 41, resources/ 22"),
 			view.Muted("is the base on the wrong branch or commit? confirm them in the review, or with --allow-mass-delete")}}
-	p.block(view.PlanCard(p.th, pl, p.w))
 	mass := func(sel []bool) string {
 		n := 0
 		for _, on := range sel {

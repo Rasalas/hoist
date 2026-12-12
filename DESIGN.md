@@ -4,7 +4,8 @@ How hoist looks and behaves in a terminal. The code that implements it lives in
 `internal/ui/theme` (colors, glyphs, styles), `internal/ui/view` (cards, plans,
 diffs and buttons as strings) and `internal/ui/tui` (the few live parts).
 Decisions behind it: ADR 018 (inline output), ADR 019 (confirmation and
-plan/apply), ADR 020 (remote folder picker).
+plan/apply), ADR 020 (remote folder picker), ADR 056 (the review is the plan
+card).
 
 The golden files in `internal/ui/tui/testdata/golden` show every screen state in
 four variants (light, dark, NO_COLOR, plain) at 80 and 120 columns. They are the
@@ -17,8 +18,10 @@ reference for this document; the examples below are copied from them.
 1. **Output stays in scrollback.** No alternate screen, ever. A command prints
    its header, the target, the plan and the result as normal lines. Only the
    part that waits for the user (or shows progress) is redrawn in place, at the
-   bottom, and its final state is left behind. After a push the terminal holds
-   a complete record: what was planned, what was chosen, what happened.
+   bottom. A plan is on screen once: the card is the list a person selects in,
+   and the same card stays behind with the decision (ADR 056). After a push the
+   terminal holds a complete record: what was planned, what was chosen, what
+   happened.
 2. **The target comes first.** Every command that talks to a server prints the
    target card before anything else: environment badge, name, URL, config
    file, login and deploy marker. LIVE is red; staging and dev are orange.
@@ -43,7 +46,8 @@ reference for this document; the examples below are copied from them.
 
 Defined once in `internal/ui/theme/palette.go` as light/dark pairs.
 `HOIST_COLOR_SCHEME=light|dark` forces a pair, otherwise Lip Gloss picks by
-the terminal background. Body text never sets a background.
+the terminal background. Body text never sets a background, except on the row
+under the cursor.
 
 | Token | Light | Dark | Used for |
 | :--- | :--- | :--- | :--- |
@@ -60,6 +64,7 @@ the terminal background. Body text never sets a background.
 | `Muted` | `#52525B` | `#8B93A7` | folders of paths, metadata, hints |
 | `Subtle` | `#8A8A93` | `#5B6273` | separators, disabled rows and buttons |
 | `Raised` / `OnRaised` | `#E4E4E7` / `#18181B` | `#2A2F3A` / `#E6E9EF` | unfocused buttons |
+| `RowBg` | `#E9EEF4` | `#141A24` | background of the row under the cursor (256 colors and up) |
 | `AddBg` / `DelBg` | `#DCFCE7` / `#FEE2E2` | `#0F2A1E` / `#2E1215` | backgrounds of diff lines |
 
 The primary button is always `Primary`, also on LIVE targets. Red means "this
@@ -105,7 +110,7 @@ indented two columns.
 | :--- | :--- | :--- |
 | added / modified / removed / renamed | `+` `~` `−` `→` | `+` `~` `-` `>` |
 | cursor | `›` | `>` |
-| selected / not selected | `✓` `·` | `x` ` ` |
+| selected / not selected / partly (folders) | `✓` `·` `–` | `x` ` ` `-` |
 | ok / failed / warning / info | `✓` `✗` `!` `·` | `ok` `x` `!` `-` |
 | folder closed / open | `▸` `▾` | `>` `v` |
 | separator | `·` | `\|` |
@@ -127,21 +132,21 @@ indented two columns.
 ┃ ✓ signed in with Keychain · FTPS
 ┃ deployed 3f9c2a1 · 2026-12-08 09:14 UTC by alex from main
 
-┃ Plan  3f9c2a1..8e41b07 · 4 commits · 6 files · 53.0 KB             plan card
+┃ Plan  3f9c2a1..8e41b07 · 4 commits · 6 files · 53.0 KB             live part:
+┃                                                                     plan card
+┃  ✓ ~ app/Http/Controllers/CheckoutController.php      +12   −3
+┃  ✓ + app/Services/Payment/InvoiceExport.php          +184    0
+┃  ✓ ~ public/css/app.css                               +27   −2
+┃  ✓ ~ resources/views/checkout/summary.blade.php        +4   −4
+┃  ✓ ~ routes/web.php                                    +1    0
+┃  ✓ + vendor/acme/pay/src/Client.php               17.8 KB
 ┃
-┃ ~ app/Http/Controllers/CheckoutController.php      +12   −3
-┃ + app/Services/Payment/InvoiceExport.php          +184
-┃ ~ public/css/app.css                               +27   −2
-┃ ~ resources/views/checkout/summary.blade.php        +4   −4
-┃ ~ routes/web.php                                    +1
-┃ + vendor/acme/pay/src/Client.php               17.8 KB
-┃
-┃ − public/js/legacy-checkout.js                          −40
-┃   stays on the server unless deletes are armed (d, or --delete)
+┃  · − public/js/legacy-checkout.js                       0  −40
+┃      stays on the server unless deletes are armed (d, or --delete)
 
-  Upload 6 files to production?  LIVE · 53.0 KB                       live part
+  Upload 6 files to production?  LIVE · 53.0 KB                       question
    › Upload      Cancel
-  enter upload · esc cancel · ↑ files · v list all · d deletes
+  enter upload · ←→ buttons · ↑ files · esc cancel · d deletes
 ```
 
 1. **Header**: `hoist` pill, command, then muted context (project folder and
@@ -150,9 +155,11 @@ indented two columns.
    server (`⠹ Checking the server  12 of 40`). It is erased when the target
    card is printed. Password and host key questions pause it.
 3. **Target card** (above).
-4. **Plan card** (§4).
-5. **Live part**: question, buttons, hint (§5). When it ends, the question and
-   buttons stay with the choice focused; the hint disappears.
+4. **Plan card** (§4). When a person is asked, the live part draws it with a
+   cursor column and checkboxes; otherwise it is printed without them.
+5. **Question**, buttons and hint (§5), below the card. When the review ends,
+   all of it is erased and the card is printed as the record: final selection,
+   `23 of 24 files` in the meta line, no cursor.
 6. **Progress** (live, erased when done):
 
    ```text
@@ -203,16 +210,37 @@ way, with exit 129 and 143.
   line below it (`! changed on the server since 3f9c2a1`).
 - **Merged with the server**: an upload that `hoist pull` (or `p` in the
   review) merged with the server's change shows `(merged with the server)` in
-  muted text after the path; in the review list a muted line below it reads
+  muted text after the path; in the review a muted line below it reads
   `merged with the server's change; enter shows what came from the server`.
-- **Grouping**: more than 20 rows (the budget) collapse by folder. hoist picks
-  the deepest folder that still bundles several files, so
-  `vendor/acme/pay/src/Gateway/  40 files  160 KB` rather than `vendor/`.
-  A folder row sums its files' lines or sizes. Folders open cheapest first
-  (fewest extra rows) until the budget is used, so single files stay visible
-  and large folders stay bundled.
-- `v` prints every file (scrollback, not the live part); `→` opens a folder
-  in the list.
+- **Up to 20 rows** (the budget): every file with its full path, uploads, then
+  deletes. No folder rows.
+- **More rows in the review: a tree.** Folders first, then files. An open
+  folder keeps its row with `▾`; its contents are indented by two and named
+  relative to it. A chain of folders without files is one row
+  (`vendor/acme/pay/src/Gateway/`), and a folder that holds one file is none,
+  the file says `invoices/layout.md`. A folder row counts and sums what is
+  selected below it (`16 of 17 files`). In a tree with both, `Deletes on the
+  server` stands above the deletes.
+
+  ```text
+  ┃  ✓ ▸ docker/  8 files          0  −168
+  ┃› – ▾ docs/  16 of 17 files     0  −208
+  ┃  ✓   ▸ hosting/  3 files       0   −33
+  ┃  –   ▸ todo/  5 of 6 files     0   −75
+  ┃  ✓   − coupons.md              0    −7
+  ┃  ✓   − invoices/layout.md      0    −7
+  ┃  ✓ ▸ scripts/  7 files         0  −133
+  ┃  ✓ − Dockerfile                0    −7
+  ```
+
+  hoist opens folders itself while the rows fit the budget: cheapest first,
+  folders of the same size next to each other together or not at all.
+- **More rows on a printed card** (no review): rows collapse by folder as
+  before, `vendor/acme/pay/src/Gateway/  40 files  160 KB` rather than
+  `vendor/`, and an expanded folder has no row of its own.
+- **The record** of a review shows the folders as they were left. Below a
+  closed folder that is partly selected it lists what was left out, or what
+  was selected if that is less, up to ten rows.
 - **Empty plan**: the card says why, e.g. `Nothing to hoist: no changes in
   origin/main..HEAD`.
 - **Release plan** (ADR 039): title `Release` with the new release id; the
@@ -226,33 +254,50 @@ way, with exit 129 and 143.
 
 ## 5. Confirmation
 
-The live part below the plan. It starts when the plan is complete and drops
-every key that arrived before (input is flushed, and keys in the first 150 ms
-are ignored).
+The plan card with the question, buttons and hint below it. It starts when the
+plan is complete and drops every key that arrived before (input is flushed, and
+keys in the first 150 ms are ignored).
 
 | Key | Buttons focused | List focused |
 | :--- | :--- | :--- |
-| enter, space | run the focused button | enter: open or close the diff of the row, or the folder; space: select |
+| enter | run the focused button | open or close the folder; show or hide the diff of a file |
+| space | run the focused button | select or deselect the row (folder: all files below) |
 | y | run (primary) | — |
-| esc, n, q | cancel | back to the buttons |
-| ← → tab | move between buttons | close / open folder |
-| space | (see enter) | select or deselect the row (folder: all files below) |
+| esc | cancel | close the diff, then clear the filter, then back to the buttons |
+| n q | cancel | — |
+| → l | next button | open the folder |
+| ← h | previous button | on a row in a folder: go to the folder; on an open folder: close it |
+| tab | next button | — |
 | ↑ k | into the list (last row) | up |
 | ↓ j | — | down; past the last row back to the buttons |
-| pgup home | into the list | page up, first row |
-| pgdn end | — | page down, last row |
+| home | into the list (first row) | first row (also g) |
+| end | — | last row (also G) |
+| pgup pgdn | scroll the card | a page up or down |
 | / | — | filter by path; enter keeps it, esc clears |
 | d | arm or disarm deletes | same |
+| r | select or deselect risky files (when there are any) | same |
 | m | confirm unusually many deletes (when there are) | same |
 | p | — | on a drifted upload: merge the server's change into the local file (push, filephase) |
 | x | remove leftover temp files first (when there are any) | same |
-| v | print every file | same |
+| v | open or close every folder | same |
 | alt key (`e`) | the alt button, e.g. "Edit again" in hoist edit | — |
 | ctrl+c | abort (130) | abort |
 
-- The list is at most the terminal height minus the question and hint. It
-  shows the rows of the plan with `✓`/`·` selection marks; a diff opens
-  inline below its row, scrolled with the list (`1-16 of 21 lines`).
+- **The cursor** stays on the row a person chose, whatever opens, closes, gets
+  filtered, arrives or resizes around it. If the row disappears, the cursor
+  waits on the folder that hides it or on the next match and returns with the
+  row. The row has a background as wide as the columns.
+- **Hints** name the keys for the row under the cursor first: `enter open`,
+  `enter close` or `enter diff`, `space select` or `deselect all`, `p pull`,
+  `← to docs/`. A narrow terminal cuts the general ones at the end.
+- **Scrolling**: the card is as tall as its content, at most the terminal
+  minus one row. When it does not fit, the rows scroll and a line counts them
+  (`3–8 of 19 lines`). Title, notes, release steps, question, buttons and hint
+  stay. Steps and notes scroll with the rows when fewer than five rows would
+  be left. While a folder's own row is scrolled away, the line under the title
+  names it (`▾ app/Models/`).
+- **Nothing to select** (`hoist edit`, `mark`, `unlock`, tasks): no cursor and
+  no checkboxes, ↑ ↓ scroll the card.
 - The question counts what is selected: `Upload 6 files to production?` with
   `LIVE · 53.0 KB` after it, or on its own line when it does not fit.
 - **Blocked**: when a selected file changed on the server (and `--force` is
@@ -262,8 +307,8 @@ are ignored).
   without `p`: `deselect, or re-run with --force`).
 - **Many deletes**: when the selected deletes pass the target's limit, the
   primary button is disabled the same way and the warning line repeats the
-  count (`63 deletes: 30 % of the 204 files, unusually many — is the base on
-  the wrong branch or commit? m confirms the deletes, d leaves them out`).
+  count (`63 deletes: 30 % of the 204 files, unusually many — m confirms the
+  deletes, d leaves them out`); the card's note asks whether the base is right.
   `m` is the extra step, like `r` for risky files: it confirms the deletes,
   moves focus to the primary button, and the question's meta adds
   `unusually many deletes confirmed`; `m` again takes it back. The hint lists
@@ -278,18 +323,17 @@ are ignored).
   merge. A file that cannot be merged (binary, minified) keeps its drift and
   gets a warning line saying why. A conflict ends the review: nothing runs,
   the file holds the conflict markers, and the result card says to resolve
-  them and push again (exit 3). The plan card above the review cannot
-  change, so it still shows the drift; when the review closes, a line
-  `✓ Merged the server's change into <file> (in the working tree)` says what
-  `p` did, whether the run goes ahead or is cancelled. The hint lists `p pull` while a row is
-  drifted. Release targets and runs without a person (`--yes`, `--apply`, CI,
+  them and push again (exit 3). When the review closes, a line below the card
+  (`✓ Merged the server's change into <file> (in the working tree)`) says what
+  `p` did, whether the run goes ahead or is cancelled. The hint lists `p pull`
+  on a drifted row. Release targets and runs without a person (`--yes`, `--apply`, CI,
   agents) offer no `p`.
 - Without a terminal for the live part but with a terminal on stdin, a line
   prompt `Upload 6 files to production? [y/N]` asks instead.
 - Without any terminal nothing is asked: staging and dev need `--yes`, LIVE
   needs `--plan` and `--apply <id>` (ADR 019). `--yes` never confirms LIVE.
-- **Whole release**: a release runs as one; space, `d` and `r` do nothing and
-  their hints are gone (`m` still confirms many deletes), ↑ still browses the rows and their diffs. The question
+- **Whole release**: a release runs as one; there are no checkboxes, space, `d`
+  and `r` do nothing and their hints are gone (`m` still confirms many deletes), ↑ still browses the rows and their diffs. The question
   names the release: `Deploy release 20261210T091500Z-8e41b07 to production?`.
 
 ### Tasks
@@ -425,7 +469,11 @@ Save the plan and apply exactly that plan:
 - `internal/ui/tui`:
   - `Live`: a region of N lines redrawn in place for spinners and progress.
     It hides the cursor and turns off echo while it runs.
-  - `RunReview`: the confirmation (a Bubble Tea program without alt screen).
+  - `RunReview`: the plan card a person selects in and confirms (a Bubble Tea
+    program without alt screen). `review.go` has the keys and the selection,
+    `list.go` the open folders, cursor and scrolling, `card.go` the drawing and
+    the record.
+  - `reflow`: what is erased when the terminal changes its size.
   - `RunPicker`: the remote picker.
   - `NewProgress`: deploy events to progress lines.
 - `internal/ui/presenter`: turns the app's events into these blocks for each

@@ -99,7 +99,7 @@ type pickerModel struct {
 func RunPicker(ctx context.Context, in PickerInput, width, height int) (string, error) {
 	FlushInput()
 	m := newPicker(in, width, height)
-	final, err := run(ctx, m)
+	final, err := run(ctx, m, nil)
 	if err != nil {
 		return "", err
 	}

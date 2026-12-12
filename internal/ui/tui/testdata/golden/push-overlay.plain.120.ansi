@@ -6,23 +6,16 @@ hoist push   acme-shop | production
 
 | Plan  3f9c2a1..8e41b07 | 2 commits | 2 files | 7.2 KB
 |
-| ~ app/Http/Controllers/CheckoutController.php  +12   -3
-| ~ config/payment.php (was uncommitted)          +1   -3
+|  x ~ app/Http/Controllers/CheckoutController.php  +12   -3
+|  x ~ config/payment.php (was uncommitted)          +1   -3
 |
-| - public/probe.php                               0  -14
-|   uploaded uncommitted, not in git
+|>   - public/probe.php                               0  -14
+|      uploaded uncommitted, not in git
 |
 | - 1 file was uploaded uncommitted before: the committed version goes back
-| ! 1 file was uploaded uncommitted and is not in git: deleted only if selected; left unselected, it stays on the server
-|   and is no longer offered
-
-  x ~ app/Http/Controllers/CheckoutController.php  +12   -3
-  x ~ config/payment.php (was uncommitted)          +1   -3
-    
-    Deletes on the server
->   - public/probe.php                               0  -14
-      uploaded uncommitted, not in git
+| ! 1 file was uploaded uncommitted and is not in git: deleted only if selected; left unselected, it stays on the
+|   server and is no longer offered
 
   Upload 2 files to production?  LIVE | 7.2 KB
      Upload      Cancel 
-  space toggle | enter diff | left/right folder | / filter | d deletes | esc back
+  enter diff | space select | esc buttons | / filter | d deletes

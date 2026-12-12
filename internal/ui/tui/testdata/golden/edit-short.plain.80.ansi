@@ -1,0 +1,17 @@
+| Edit  app/Http/Controllers/CheckoutController.php | +30 −0
+|
+| +        $rules['line07'] = ['required', 'string'];                         
+| +        $rules['line08'] = ['required', 'string'];                         
+| +        $rules['line09'] = ['required', 'string'];                         
+| +        $rules['line10'] = ['required', 'string'];                         
+| +        $rules['line11'] = ['required', 'string'];                         
+| +        $rules['line12'] = ['required', 'string'];                         
+| +        $rules['line13'] = ['required', 'string'];                         
+| +        $rules['line14'] = ['required', 'string'];                         
+| +        $rules['line15'] = ['required', 'string'];                         
+| +        $rules['line16'] = ['required', 'string'];                         
+| 10-19 of 33 lines
+
+  Upload CheckoutController.php to production?  LIVE
+   > Upload      Edit again      Cancel 
+  enter upload | e edit again | left/right buttons | ^v scroll | esc cancel

@@ -63,15 +63,14 @@ func (f *flow) massDelete(sel []bool) deploy.MassDelete {
 }
 
 // massNotes warn on the plan card about unusually many deletes.
-func (f *flow) massNotes() []Note {
-	md := f.massDelete(nil)
+func (f *flow) massNotes(md deploy.MassDelete, confirmed bool) []Note {
 	if !md.Over {
-		f.rep.MassDelete = nil
 		return nil
 	}
-	f.rep.MassDelete = massReport(md, f.allowMassDelete)
 	how := "--allow-mass-delete confirms them"
 	switch {
+	case confirmed:
+		return []Note{warnNote(massTitle(md), md.Folders(4)), muted("confirmed in the review")}
 	case f.allowMassDelete:
 		return []Note{warnNote(massTitle(md), md.Folders(4)), muted(how)}
 	case !f.yes && f.a.asks():

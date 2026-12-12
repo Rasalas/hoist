@@ -167,7 +167,7 @@ func (a *App) TaskRun(ctx context.Context, o TaskRunOptions) error {
 		sp.Options.Task, sp.ConfigDigest = spec.Name, digest
 		return f.store(sp)
 	}
-	a.emit(PlanCard{Plan: plan})
+	a.emit(PlanCard{Plan: plan, Asks: !yes})
 	q := "Run " + spec.Name + " on " + t.Name + "?"
 	if spec.Destructive {
 		q = "Run " + spec.Name + " on " + t.Name + "? It may change the database."

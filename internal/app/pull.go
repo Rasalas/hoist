@@ -605,13 +605,14 @@ type reviewPull struct {
 	o     *op
 	pu    *puller
 	diffs map[int]string // previous local file → merge, per upload
+	rows  map[int]File   // the plan's rows of merged uploads
 	// stopped is the conflict that ended the review.
 	stopped *PullFile
 	merged  []string // working-tree files p merged, in order
 }
 
 func (a *App) newReviewPull(pl *planned, o *op) *reviewPull {
-	return &reviewPull{a: a, pl: pl, o: o, diffs: map[int]string{}}
+	return &reviewPull{a: a, pl: pl, o: o, diffs: map[int]string{}, rows: map[int]File{}}
 }
 
 func (rp *reviewPull) close() {
@@ -676,11 +677,22 @@ func (rp *reviewPull) row(i int) PullRow {
 		rp.diffs[i] = d
 	}
 	rp.merged = append(rp.merged, it.Rel)
-	return PullRow{File: rp.o.planFile(it)}
+	rp.rows[i] = rp.o.planFile(it)
+	return PullRow{File: rp.rows[i]}
 }
 
-// report says below the review which files p merged: the plan card above
-// it still shows them as changed on the server, and the merge stays in the
+// file is the row of a merged upload; ok is false for other rows.
+func (rp *reviewPull) file(i int) (File, bool) {
+	if rp == nil {
+		return File{}, false
+	}
+	rp.mu.Lock()
+	defer rp.mu.Unlock()
+	f, ok := rp.rows[i]
+	return f, ok
+}
+
+// report says below the review which files p merged: the merge stays in the
 // working tree whether the run goes ahead or not.
 func (rp *reviewPull) report() {
 	if rp == nil {

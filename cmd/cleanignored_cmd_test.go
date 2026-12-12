@@ -231,6 +231,9 @@ func TestCleanIgnoredReview(t *testing.T) {
 	if !slices.Equal(off, []string{"docs/old.md"}) || seen.Verb != "Remove" || seen.Ask(0, 2, 0) != "Remove 2 ignored files on web?" {
 		t.Errorf("review: off %v, verb %q, question %q", off, seen.Verb, seen.Ask(0, 2, 0))
 	}
+	if c := seen.Card(app.Selection{Files: []bool{}, Deletes: make([]bool, len(seen.Plan.Deletes))}); !slices.Contains(c.Meta, "0 of 6 files") {
+		t.Errorf("card: %q", c.Meta)
+	}
 	delete(want, "/www/docs/old.md")
 	delete(want, "/www/Dockerfile")
 	sameServer(t, mem, want)

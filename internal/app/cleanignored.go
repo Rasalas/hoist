@@ -18,7 +18,6 @@ import (
 	"github.com/rasalas/hoist/internal/gitdiff"
 	"github.com/rasalas/hoist/internal/meta"
 	"github.com/rasalas/hoist/internal/remote"
-	"github.com/rasalas/hoist/internal/ui/format"
 )
 
 // ignoredDrift is the reason a copy with other content stays.
@@ -279,17 +278,6 @@ const ignoredTitle = "Ignored files"
 
 // cleaning reports whether the flow removes ignored copies.
 func (f *flow) cleaning() bool { return f.o.spec.Kind == deploy.KindClean }
-
-// deleteSummary counts the files that go: "3 files", "1.2 KB".
-func (f *flow) deleteSummary() []string {
-	n, size := 0, int64(0)
-	for _, d := range f.deletes {
-		if !d.Off {
-			n, size = n+1, size+d.Size
-		}
-	}
-	return []string{fmt.Sprintf("%d %s", n, plural(n, "file")), format.Size(size)}
-}
 
 func clashText(c deploy.CaseClash) string {
 	return c.Rel + " stays: the server may take it for " + c.Deployed + ", which hoist deploys"

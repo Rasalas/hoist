@@ -6,18 +6,15 @@ hoist push   acme-shop | production
 
 | Plan  3f9c2a1..8e41b07 | 1 commit | 1 file | 47.1 KB
 |
-| ~ composer.lock                                +4  -31
+|  x ~ composer.lock                                +4  -31
 |
-| - vendor/acme/legacy-pay/src/Client.php   17.8 KB
-| - vendor/acme/legacy-pay/src/Gateway.php   7.1 KB
-| - vendor/acme/legacy-pay/composer.json      912 B
+|  x - vendor/acme/legacy-pay/src/Client.php   17.8 KB
+|  x - vendor/acme/legacy-pay/src/Gateway.php   7.1 KB
+|  x - vendor/acme/legacy-pay/composer.json      912 B
 |
 | 3 include files that hoist uploaded are gone locally
 | the deletes leave 2 folders empty, removed with them:
 | vendor/acme/legacy-pay/src/, vendor/acme/legacy-pay/
-
-  Upload 1 file and delete 3 to production?  LIVE | 47.1 KB
-   > Upload      Cancel 
 
 | Done | 1 uploaded (47.1 KB) | 3 deleted | 2 empty folders removed in 1.2s
 | ok deploy marker updated

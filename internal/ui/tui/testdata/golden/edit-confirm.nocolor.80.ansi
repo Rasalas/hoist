@@ -19,6 +19,6 @@
 ┃ [2m         return redirect()->route('checkout.done', $order);[0m
 ┃ [2m     }[0m
 
-  [1mUpload 1 file to production?[0m  [2mLIVE[0m
+  [1mUpload CheckoutController.php to production?[0m  [2mLIVE[0m
   [7m [0m[1;7m› Upload[0m[7m [0m     Edit again      Cancel 
-  [1;2menter[0m[3;2m upload[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m[3;2m · [0m[1;2me[0m[3;2m edit again[0m[3;2m · [0m[1;2m↑[0m[3;2m files[0m[3;2m · [0m[1;2mv[0m[3;2m list all[0m
+  [1;2menter[0m[3;2m upload[0m[3;2m · [0m[1;2me[0m[3;2m edit again[0m[3;2m · [0m[1;2m←→[0m[3;2m buttons[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m

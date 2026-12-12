@@ -1,0 +1,17 @@
+┃ [1mEdit[0m  [2mapp/Http/Controllers/CheckoutController.php · +30 −0[0m
+┃
+┃ +        $rules['line07'] = ['required', 'string'];                         
+┃ +        $rules['line08'] = ['required', 'string'];                         
+┃ +        $rules['line09'] = ['required', 'string'];                         
+┃ +        $rules['line10'] = ['required', 'string'];                         
+┃ +        $rules['line11'] = ['required', 'string'];                         
+┃ +        $rules['line12'] = ['required', 'string'];                         
+┃ +        $rules['line13'] = ['required', 'string'];                         
+┃ +        $rules['line14'] = ['required', 'string'];                         
+┃ +        $rules['line15'] = ['required', 'string'];                         
+┃ +        $rules['line16'] = ['required', 'string'];                         
+┃ [2m10–19 of 33 lines[0m
+
+  [1mUpload CheckoutController.php to production?[0m  [2mLIVE[0m
+  [7m [0m[1;7m› Upload[0m[7m [0m     Edit again      Cancel 
+  [1;2menter[0m[3;2m upload[0m[3;2m · [0m[1;2me[0m[3;2m edit again[0m[3;2m · [0m[1;2m←→[0m[3;2m buttons[0m[3;2m · [0m[1;2m↑↓[0m[3;2m scroll[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m

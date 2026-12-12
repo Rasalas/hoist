@@ -5,10 +5,10 @@ hoist restore   acme-shop | production
 
 | Restore  snapshot 20261209T220000Z-production | 1 file | 17.7 KB
 |
-| ~ public/css/app.css  +1  -3
+|  x ~ public/css/app.css  +1  -3
 |
 | the deploy marker goes back to commit 3f9c2a1 (as in the snapshot)
 
   Restore 1 file on production?  LIVE | 17.7 KB
    > Restore      Cancel 
-  enter restore | esc cancel | ^ files | v list all
+  enter restore | left/right buttons | ^ files | esc cancel

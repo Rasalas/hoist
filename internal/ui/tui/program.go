@@ -16,25 +16,40 @@ var errHangup = errors.New("the terminal was closed")
 
 // run runs a program on the terminal. It ends like ctrl+c (ErrCancelled)
 // when ctx ends (SIGHUP, SIGTERM) or reading the terminal fails (EOF, EIO).
-func run(ctx context.Context, m tea.Model) (tea.Model, error) {
+// A model that erases itself at the end gets end when ctx is done; with a
+// nil end the program stops where it is.
+func run(ctx context.Context, m tea.Model, end tea.Msg) (tea.Model, error) {
 	var opts []tea.ProgramOption
 	if isatty.IsTerminal(os.Stdin.Fd()) {
 		opts = append(opts, tea.WithInput(hangupInput{os.Stdin}))
 	}
 	if !isatty.IsTerminal(os.Stdout.Fd()) {
-		return runWith(ctx, m, opts...)
+		return runWith(ctx, m, end, opts...)
 	}
 	r := new(reflow)
-	final, err := runWith(ctx, reflowModel{Model: m, r: r}, append(opts, tea.WithOutput(reflowOutput{os.Stdout, r}))...)
+	final, err := runWith(ctx, reflowModel{Model: m, r: r}, end, append(opts, tea.WithOutput(reflowOutput{os.Stdout, r}))...)
 	if rm, ok := final.(reflowModel); ok {
 		final = rm.Model
 	}
 	return final, err
 }
 
-func runWith(ctx context.Context, m tea.Model, opts ...tea.ProgramOption) (tea.Model, error) {
-	final, err := tea.NewProgram(m, append([]tea.ProgramOption{tea.WithContext(ctx)}, opts...)...).Run()
+func runWith(ctx context.Context, m tea.Model, end tea.Msg, opts ...tea.ProgramOption) (tea.Model, error) {
+	if end == nil {
+		opts = append(opts, tea.WithContext(ctx))
+	} else {
+		// Bubble Tea would quit on signals without telling the model; ctx ends for the same ones.
+		opts = append(opts, tea.WithoutSignalHandler())
+	}
+	p := tea.NewProgram(m, opts...)
+	if end != nil {
+		stop := context.AfterFunc(ctx, func() { p.Send(end) })
+		defer stop()
+	}
+	final, err := p.Run()
 	switch {
+	case err == nil && end != nil && ctx.Err() != nil:
+		return final, fmt.Errorf("%w: %w", ErrCancelled, ctx.Err())
 	case err == nil:
 		return final, nil
 	case errors.Is(err, tea.ErrInterrupted), errors.Is(err, errHangup),

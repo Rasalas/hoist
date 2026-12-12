@@ -169,7 +169,7 @@ func (a *App) Clean(ctx context.Context, o CleanOptions) error {
 		}
 		return err
 	}
-	a.emit(PlanCard{Plan: plan})
+	a.emit(PlanCard{Plan: plan, Asks: !yes && !o.DryRun && !o.Plan && len(found) > 0})
 	if len(found) == 0 {
 		return nil
 	}
@@ -192,7 +192,12 @@ func (a *App) Clean(ctx context.Context, o CleanOptions) error {
 		Ask: func(_, d int, _ int64) string {
 			return fmt.Sprintf("Remove %d leftover %s on %s?", d, plural(d, "file"), t.Name)
 		},
-		Diff: func(bool, int) string { return "" }}
+		Diff: func(bool, int) string { return "" },
+		Card: func(sel Selection) Plan {
+			p := plan
+			p.Meta = []string{"below " + dir, ofAll(count(sel.Deletes), len(found), "file", "files")}
+			return p
+		}}
 	pick := func(sel Selection) deploy.Request {
 		r := req
 		r.Leftovers = []string{}
@@ -276,24 +281,40 @@ func (a *App) cleanReleases(ctx context.Context, s *Session, o CleanOptions, sav
 	rs := run.prep.Release()
 	a.targetCard(s, append(c.status(), releaseStatus(rs)...))
 	found := run.prep.LeftoverEntries()
-	plan := Plan{Title: "Leftovers", Meta: []string{"below " + t.RemoteRoot}, Flat: true, Empty: "No leftovers below " + t.RemoteRoot + "."}
-	releases := 0
+	plan := Plan{Title: "Leftovers", Flat: true, Empty: "No leftovers below " + t.RemoteRoot + "."}
+	var old []bool // per row: an old release, not a leftover
 	for _, e := range found {
 		f := File{Path: run.relDir(e.Path), Change: Removed, Size: e.Size}
-		if _, ok := deploy.IsReleaseFolder(t.RemoteRoot, e.Path); ok && !meta.IsStaging(e.Name) {
-			f.Path += "/"
-			releases++
-		} else if e.IsDir && !e.IsLink {
+		_, release := deploy.IsReleaseFolder(t.RemoteRoot, e.Path)
+		release = release && !meta.IsStaging(e.Name)
+		if release || e.IsDir && !e.IsLink {
 			f.Path += "/"
 		}
+		old = append(old, release)
 		plan.Deletes = append(plan.Deletes, f)
 	}
-	if n := len(found) - releases; n > 0 {
-		plan.Meta = append(plan.Meta, fmt.Sprintf("%d %s", n, plural(n, "leftover")))
+	releases := count(old)
+	metaLine := func(sel []bool) []string { // nil counts every row
+		on, onOld := 0, 0
+		for i := range found {
+			switch {
+			case sel != nil && !sel[i]:
+			case old[i]:
+				onOld++
+			default:
+				on++
+			}
+		}
+		m := []string{"below " + t.RemoteRoot}
+		if n := len(found) - releases; n > 0 {
+			m = append(m, ofAll(on, n, "leftover", "leftovers"))
+		}
+		if releases > 0 {
+			m = append(m, ofAll(onOld, releases, "old release", "old releases")+fmt.Sprintf(" beyond keep_releases = %d", t.Keep()))
+		}
+		return m
 	}
-	if releases > 0 {
-		plan.Meta = append(plan.Meta, fmt.Sprintf("%d old %s beyond keep_releases = %d", releases, plural(releases, "release"), t.Keep()))
-	}
+	plan.Meta = metaLine(nil)
 	for _, e := range kept {
 		plan.Notes = append(plan.Notes, muted("kept "+e.Path+"/", "the web folder hoist docroot replaced; hoist docroot --remove-old removes it"))
 	}
@@ -322,7 +343,7 @@ func (a *App) cleanReleases(ctx context.Context, s *Session, o CleanOptions, sav
 		}
 		return err
 	}
-	a.emit(PlanCard{Plan: plan})
+	a.emit(PlanCard{Plan: plan, Asks: !yes && !o.DryRun && !o.Plan && len(found) > 0})
 	if len(found) == 0 {
 		return nil
 	}
@@ -347,7 +368,12 @@ func (a *App) cleanReleases(ctx context.Context, s *Session, o CleanOptions, sav
 	}
 	review := Review{Verb: "Remove", Target: t.Name, Env: EnvLabel(t), Plan: plan, Armed: true,
 		Ask:  func(_, d int, _ int64) string { return "Remove " + what(d) + " on " + t.Name + "?" },
-		Diff: func(bool, int) string { return "" }}
+		Diff: func(bool, int) string { return "" },
+		Card: func(sel Selection) Plan {
+			p := plan
+			p.Meta = metaLine(sel.Deletes)
+			return p
+		}}
 	pick := func(sel Selection) deploy.Request {
 		r := req
 		r.Leftovers = []string{}

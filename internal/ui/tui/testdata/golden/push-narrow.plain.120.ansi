@@ -1,0 +1,20 @@
+| Plan  3f9c2a1..8e41b07 | 12 commits | ...
+|
+|  x > app/Models/  8 files       +36    -7
+|> x > .../shop/partials/         +28   -14
+|  x > .../Gateway/  40 files  160 KB
+|  x ~ composer.lock             +120   -64
+|
+| Deletes on the server
+|    > app/Legacy/  12 files        0  -426
+|    - .../legacy-checkout.js       0   -40
+|      stays on the server unless deletes
+|      are armed (d, or --delete)
+|
+| 38 include files unchanged since hoist
+| uploaded them
+
+  Upload 63 files to production?
+  LIVE | 393 KB
+     Upload      Cancel 
+  enter open | space deselect all

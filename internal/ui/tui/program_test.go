@@ -38,7 +38,7 @@ func TestReviewEndsWhenTheTerminalCloses(t *testing.T) {
 			m := ready(ReviewInput{Verb: "Upload", Target: "prod", Env: "LIVE", Plan: sample(2)})
 			done := make(chan error, 1)
 			go func() {
-				_, err := runWith(ctx, m, tea.WithInput(readerInput{in}), tea.WithOutput(io.Discard))
+				_, err := runWith(ctx, m, endMsg{}, tea.WithInput(readerInput{in}), tea.WithOutput(io.Discard))
 				done <- err
 			}()
 			select {

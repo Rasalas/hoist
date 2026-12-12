@@ -95,21 +95,13 @@ func TestReviewStartsOnUploadAndCtrlCAborts(t *testing.T) {
 
 func TestReviewListTogglesFoldersAndArmsDeletes(t *testing.T) {
 	m := ready(ReviewInput{Target: "prod", Plan: sample(40)})
-	send(m, "up")
-	if m.focus != focusList || !strings.Contains(m.View(), "vendor/lib/  40 files") {
-		t.Fatalf("up should open the grouped list:\n%s", m.View())
+	if !strings.Contains(m.View(), "vendor/lib/  40 files") {
+		t.Fatalf("the plan is the list from the start:\n%s", m.View())
 	}
-	send(m, "down", "space")
+	cursorOn(t, m, "vendor/lib")
+	send(m, "space")
 	if n, _, _ := m.counts(); n != 1 {
 		t.Errorf("space on the folder should deselect its 40 files, %d left", n)
-	}
-	send(m, "right")
-	if !strings.Contains(m.View(), "F00.php") {
-		t.Errorf("right should open the folder:\n%s", m.View())
-	}
-	send(m, "down", "left")
-	if strings.Contains(m.View(), "F00.php") {
-		t.Errorf("left should close it again:\n%s", m.View())
 	}
 	send(m, "d")
 	if _, d, _ := m.counts(); d != 1 {
@@ -139,10 +131,7 @@ func TestReviewFilterAndDiff(t *testing.T) {
 	if !strings.Contains(v, "F17.php") || strings.Contains(v, "F18.php") || strings.Contains(v, "index.php") {
 		t.Fatalf("filter:\n%s", v)
 	}
-	send(m, "enter", "enter")
-	_, cmd := m.Update(key("x")) // no-op key keeps state
-	_ = cmd
-	m.Update(diffMsg{key: rowKey{false, 18}, text: "--- a\n+++ b\n@@ -1 +1 @@\n-old line\n+new line\n"})
+	press(m, "enter", "enter")
 	if !strings.Contains(m.View(), "+new line") {
 		t.Errorf("enter should expand the diff:\n%s", m.View())
 	}
@@ -164,7 +153,8 @@ func TestReviewDriftBlocksUploadUntilDeselected(t *testing.T) {
 	if m.done {
 		t.Fatal("y must not upload drifted files")
 	}
-	send(m, "up", "space", "esc", "enter")
+	cursorOn(t, m, "index.php")
+	send(m, "space", "esc", "enter")
 	if !m.ok || m.result().Files[0] {
 		t.Errorf("deselecting the drifted file re-enables Upload: ok=%v %+v", m.ok, m.result())
 	}
@@ -174,11 +164,8 @@ func TestReviewDriftBlocksUploadUntilDeselected(t *testing.T) {
 	}
 }
 
-func TestReviewAltButtonAndPrintAll(t *testing.T) {
+func TestReviewAltButton(t *testing.T) {
 	m := ready(ReviewInput{Target: "prod", Plan: sample(1), Alt: "Edit again", AltKey: "e"})
-	if _, cmd := m.Update(key("v")); cmd == nil {
-		t.Error("v should print the full plan")
-	}
 	send(m, "e")
 	if !m.ok || !m.result().Alt {
 		t.Error("e chooses the alt button")
@@ -203,9 +190,9 @@ func TestReviewLinesFitTheWidth(t *testing.T) {
 func cursorOn(t *testing.T, m *reviewModel, path string) {
 	t.Helper()
 	m.focus = focusList
-	for i, l := range m.lines {
-		if l.node != nil && strings.TrimSuffix(l.node.Path, "/") == path {
-			m.cursor = i
+	for i, l := range m.list.lines {
+		if l.item.Node != nil && strings.TrimSuffix(l.item.Node.Path, "/") == path {
+			m.list.moveTo(i)
 			return
 		}
 	}
@@ -356,7 +343,7 @@ func TestReviewPMergesADriftedRow(t *testing.T) {
 	if q, meta := m.question(); !strings.Contains(q, "changed on the server") || !strings.Contains(meta, "p on a row") {
 		t.Fatalf("blocked question %q %q", q, meta)
 	}
-	press(m, "up")
+	cursorOn(t, m, "index.php")
 	if !strings.Contains(m.hint(200), "p pull") {
 		t.Errorf("hint lacks p: %s", m.hint(200))
 	}
@@ -378,17 +365,20 @@ func TestReviewPConflictEndsTheReview(t *testing.T) {
 	p := sample(0)
 	p.Files[0].Drift = "changed on the server"
 	m := ready(ReviewInput{Target: "prod", Plan: p, Pull: func(int) PullResult { return PullResult{Conflict: true} }})
-	press(m, "up", "p")
+	cursorOn(t, m, "index.php")
+	press(m, "p")
 	if !m.done || !m.conflict || m.ok {
 		t.Fatalf("done %v conflict %v ok %v", m.done, m.conflict, m.ok)
 	}
 	m = ready(ReviewInput{Target: "prod", Plan: p, Pull: func(int) PullResult { return PullResult{Err: "not merged: binary"} }})
-	press(m, "up", "p")
+	cursorOn(t, m, "index.php")
+	press(m, "p")
 	if m.done || !strings.Contains(m.View(), "not merged: binary") || m.blocked() == "" {
 		t.Errorf("an unmerged file keeps blocking:\n%s", m.View())
 	}
 	m = ready(ReviewInput{Target: "prod", Plan: p})
-	press(m, "up", "p")
+	cursorOn(t, m, "index.php")
+	press(m, "p")
 	if strings.Contains(m.hint(200), "p pull") || m.done {
 		t.Error("without Pull there is no p")
 	}

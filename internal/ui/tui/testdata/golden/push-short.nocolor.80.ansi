@@ -1,0 +1,13 @@
+┃ [1mPlan[0m  [2m3f9c2a1..8e41b07 · 12 commits · 63 files · 393 KB[0m
+┃    [2m▾ app/Models/[0m
+┃  ✓   [1m~[0m [2m[0mModel01.php                                       +2    −1
+┃  ✓   [1m~[0m [2m[0mModel02.php                                       +3    −2
+┃  ✓   [1m~[0m [2m[0mModel03.php                                       +4     [2m0[0m
+┃  ✓   [1m~[0m [2m[0mModel04.php                                       +5    −1
+┃  ✓   [1m~[0m [2m[0mModel05.php                                       +6    −2
+┃[1m›[0m ✓   [1m~[0m [2m[0m[1mModel06.php[0m                                       +7     [2m0[0m
+┃ [2m3–8 of 19 lines[0m
+
+  [1mUpload 63 files to production?[0m  [2mLIVE · 393 KB[0m
+     Upload      Cancel 
+  [1;2menter[0m[3;2m diff[0m[3;2m · [0m[1;2mspace[0m[3;2m deselect[0m[3;2m · [0m[1;2m←[0m[3;2m to app/Models/[0m[3;2m · [0m[1;2mesc[0m[3;2m buttons[0m[3;2m · [0m[1;2m/[0m[3;2m filter[0m

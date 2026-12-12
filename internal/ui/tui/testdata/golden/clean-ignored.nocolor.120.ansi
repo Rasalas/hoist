@@ -1,0 +1,17 @@
+[7m [0m[1;7mhoist[0m[7m [0m [1mclean[0m   [2macme-shop · production · ignored files[0m
+
+┃ [7m [0m[1;7mLIVE[0m[7m [0m  [1mproduction[0m  [2mftps://deploy@acme-shop.invalid:21/httpdocs  ·  .hoist/config.toml[0m
+┃ ✓ [2msigned in with Keychain[0m[2m · [0m[2mFTPS[0m[2m · [0m[2mdeployed 3f9c2a1 · 2026-12-08 09:14 UTC by alex from main[0m
+
+┃ [1mIgnored files[0m  [2min git, ignored by production · 32 of 33 files · 6.6 KB[0m
+┃
+┃  ✓ [2m▸[0m [4;4md[0m[4;4mo[0m[4;4mc[0m[4;4mk[0m[4;4me[0m[4;4mr[0m[4;4m/[0m  [2m8 files[0m        [2m0[0m  −168
+┃  – [2m▸[0m [4;4md[0m[4;4mo[0m[4;4mc[0m[4;4ms[0m[4;4m/[0m  [2m16 of 17 files[0m   [2m0[0m  −208
+┃  ✓ [2m▸[0m [4;4ms[0m[4;4mc[0m[4;4mr[0m[4;4mi[0m[4;4mp[0m[4;4mt[0m[4;4ms[0m[4;4m/[0m  [2m7 files[0m       [2m0[0m  −133
+┃  ✓ [1m−[0m [2m[0mDockerfile              [2m0[0m    −7
+┃
+┃ ! 1 file is no longer in git: removed only if selected on its own row
+
+  [1mRemove 32 ignored files on production?[0m  [2mLIVE[0m
+  [7m [0m[1;7m› Remove[0m[7m [0m     Cancel 
+  [1;2menter[0m[3;2m remove[0m[3;2m · [0m[1;2m←→[0m[3;2m buttons[0m[3;2m · [0m[1;2m↑[0m[3;2m files[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m[3;2m · [0m[1;2md[0m[3;2m deletes[0m[3;2m · [0m[1;2mv[0m[3;2m open all[0m

@@ -1,0 +1,13 @@
+| Plan  3f9c2a1..8e41b07 | 12 commits | 63 files | 393 KB
+|    v app/Models/
+|  x   ~ Model01.php                                       +2    -1
+|  x   ~ Model02.php                                       +3    -2
+|  x   ~ Model03.php                                       +4     0
+|  x   ~ Model04.php                                       +5    -1
+|  x   ~ Model05.php                                       +6    -2
+|> x   ~ Model06.php                                       +7     0
+| 3-8 of 19 lines
+
+  Upload 63 files to production?  LIVE | 393 KB
+     Upload      Cancel 
+  enter diff | space deselect | left to app/Models/ | esc buttons | / filter | d deletes | v open all

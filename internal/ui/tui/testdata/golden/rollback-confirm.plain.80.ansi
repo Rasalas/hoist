@@ -6,13 +6,13 @@ hoist rollback   acme-shop | production
 
 | Rollback  undo 20261210T091500Z-production | 2 files | 23.2 KB
 |
-| ~ app/Http/Controllers/CheckoutController.php  +3   -12
-| ~ public/css/app.css                           +2   -27
+|  x ~ app/Http/Controllers/CheckoutController.php  +3   -12
+|  x ~ public/css/app.css                           +2   -27
 |
-| - app/Services/Payment/InvoiceExport.php        0  -184
+|  x - app/Services/Payment/InvoiceExport.php        0  -184
 |
 | the deploy marker goes back to commit 3f9c2a1
 
   Roll back 2 files and delete 1 on production?  LIVE | 23.2 KB
    > Roll back      Cancel 
-  enter roll back | esc cancel | ^ files | v list all | d deletes
+  enter roll back | left/right buttons | ^ files | esc cancel | d deletes

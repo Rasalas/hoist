@@ -5,10 +5,10 @@
 
 ┃ [1mRestore[0m  [2msnapshot 20261209T220000Z-production · 1 file · 17.7 KB[0m
 ┃
-┃ [1m~[0m [2mpublic/css/[0mapp.css  +1  −3
+┃  ✓ [1m~[0m [2mpublic/css/[0mapp.css  +1  −3
 ┃
 ┃ [2mthe deploy marker goes back to commit 3f9c2a1 (as in the snapshot)[0m
 
   [1mRestore 1 file on production?[0m  [2mLIVE · 17.7 KB[0m
   [7m [0m[1;7m› Restore[0m[7m [0m     Cancel 
-  [1;2menter[0m[3;2m restore[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m[3;2m · [0m[1;2m↑[0m[3;2m files[0m[3;2m · [0m[1;2mv[0m[3;2m list all[0m
+  [1;2menter[0m[3;2m restore[0m[3;2m · [0m[1;2m←→[0m[3;2m buttons[0m[3;2m · [0m[1;2m↑[0m[3;2m files[0m[3;2m · [0m[1;2mesc[0m[3;2m cancel[0m

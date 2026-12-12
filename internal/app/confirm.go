@@ -43,7 +43,7 @@ type Secrets interface {
 	ConfirmHostKey(q remote.HostKeyQuestion) (bool, error)
 }
 
-// Review is the confirmation of a printed plan.
+// Review is the confirmation of a plan.
 type Review struct {
 	Verb      string // primary button: "Upload", "Roll back", "Restore"
 	Target    string
@@ -68,6 +68,9 @@ type Review struct {
 	// MassDelete names unusually many deletes in a selection, "" when there
 	// are not; confirming them takes an extra step (ADR 047).
 	MassDelete func(deletes []bool) string
+	// Card returns the plan with the meta line and notes for a selection; nil
+	// when they do not depend on it.
+	Card func(Selection) Plan
 }
 
 // PullRow is what a merge in the review did to an upload.

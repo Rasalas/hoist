@@ -2,7 +2,9 @@ package app
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 
 	"github.com/rasalas/hoist/internal/deploy"
 )
@@ -89,4 +91,25 @@ func (f *flow) buildConflicts(e *deploy.ConflictError) {
 // would type it.
 func (pl *planned) local(rel string) string {
 	return pl.app.RelPath(filepath.Join(pl.mapper.LocalDir, filepath.FromSlash(rel)))
+}
+
+// pulledConflicts are the files hoist pull left conflict markers in that the
+// rows of plan do not show; a push adds them from the pulled record.
+func (pl *planned) pulledConflicts(plan Plan) ([]ConflictFile, error) {
+	if pl.mode == modePaths {
+		return nil, nil
+	}
+	if err := pl.loadPulled(); err != nil {
+		return nil, err
+	}
+	var out []ConflictFile
+	for _, rel := range slices.Sorted(maps.Keys(pl.pulled)) {
+		if slices.ContainsFunc(plan.Files, func(f File) bool { return f.Path == rel }) {
+			continue
+		}
+		if line := pl.unresolved(rel, pl.pulled[rel]); line > 0 {
+			out = append(out, ConflictFile{Path: rel, Line: line})
+		}
+	}
+	return out, nil
 }

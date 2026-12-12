@@ -232,3 +232,34 @@ func TestPushOfOtherFilesKeepsTheConflict(t *testing.T) {
 		t.Errorf("code %d\n%s", code, out)
 	}
 }
+
+// hoist status names the file also when the range does not have it, and a
+// committed one in its row.
+func TestStatusNamesUnresolvedFiles(t *testing.T) {
+	t.Parallel()
+	dir, _ := pullConflicted(t)
+	out, errOut, code := run(t, dir, "status")
+	if code != 0 || !strings.Contains(out, "hoist pull left conflict markers in index.php, line 1") {
+		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
+	}
+	commitChange(t, dir, "coupons.php", conflicted)
+	out, _, code = run(t, dir, "status", "--json")
+	var doc struct {
+		Conflicts []struct {
+			Path string
+			Line int
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 0 || len(doc.Conflicts) != 2 ||
+		doc.Conflicts[0].Path != "coupons.php" || doc.Conflicts[0].Line != 2 || doc.Conflicts[1].Path != "index.php" || doc.Conflicts[1].Line != 1 {
+		t.Errorf("code %d %v\n%s", code, err, out)
+	}
+	out, _, _ = run(t, dir, "status")
+	if !strings.Contains(out, "unresolved conflict markers, line 2") || !strings.Contains(out, "1 file has unresolved conflict markers: a push stops until it is resolved") {
+		t.Errorf("status:\n%s", out)
+	}
+	write(t, dir, "index.php", "both\n")
+	if out, _, _ = run(t, dir, "status"); strings.Contains(out, "hoist pull left") {
+		t.Errorf("a resolved file is still named:\n%s", out)
+	}
+}

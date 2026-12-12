@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/rasalas/hoist/internal/remote"
 )
@@ -58,9 +59,16 @@ func (a *App) Status(ctx context.Context, o StatusOptions) error {
 	}
 	notes = append(notes, taskSummary(t)...)
 	plan := offlinePlan(pl, false, false, notes)
+	left, err := pl.pulledConflicts(plan)
+	if err != nil {
+		a.emit(Warn{Text: err.Error()})
+	}
+	for _, c := range left {
+		plan.Notes = append(plan.Notes, badNote(fmt.Sprintf("hoist pull left conflict markers in %s, line %d: the next push includes the file and stops until it is resolved", c.Path, c.Line)))
+	}
 	a.emit(PlanCard{Plan: plan})
 	rep := pl.report("status")
-	rep.Conflicts = rowConflicts(plan)
+	rep.Conflicts = append(rowConflicts(plan), left...)
 	if l := pl.state.Lock; l != nil && !l.Expired(a.RT.now()) {
 		rep.Lock = l
 	}

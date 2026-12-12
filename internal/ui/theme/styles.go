@@ -3,6 +3,7 @@ package theme
 import (
 	"io"
 	"os"
+	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
@@ -165,7 +166,7 @@ func newStyles(r *lipgloss.Renderer, p Palette, g Glyphs, noColor bool) Styles {
 		ButtonIdle:  s().Background(p.Raised).Foreground(p.OnRaised).Padding(0, 1),
 		ButtonOff:   faint(p.Subtle).Padding(0, 1),
 		Cursor:      fg(p.Primary).Bold(true),
-		RowFocus:    s().Bold(true),
+		RowFocus:    s().Background(p.RowBg),
 		RowOff:      faint(p.Subtle),
 		Hint:        faint(p.Muted).Italic(true),
 		HintKey:     faint(p.Muted).Bold(true),
@@ -179,8 +180,24 @@ func newStyles(r *lipgloss.Renderer, p Palette, g Glyphs, noColor bool) Styles {
 	if noColor {
 		st.ButtonIdle = s().Padding(0, 1)
 		st.ButtonOff = s().Faint(true).Padding(0, 1)
-		st.DiffAdd, st.DiffDel = s(), s()
+		st.DiffAdd, st.DiffDel, st.RowFocus = s(), s(), s()
 		st.Folder = s().Underline(true)
 	}
 	return st
+}
+
+// Highlight puts the background of the focused row behind a styled line, w
+// cells wide. Terminals with 16 colors or fewer have no shade faint enough.
+func (t Theme) Highlight(s string, w int) string {
+	if t.NoColor || t.Renderer == nil || t.Renderer.ColorProfile() > termenv.ANSI256 {
+		return s
+	}
+	on, off, ok := strings.Cut(t.Styles.RowFocus.Render("x"), "x")
+	if !ok || on == "" {
+		return s
+	}
+	if d := w - lipgloss.Width(s); d > 0 {
+		s += strings.Repeat(" ", d)
+	}
+	return on + strings.ReplaceAll(s, off, off+on) + off
 }

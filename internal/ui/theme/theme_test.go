@@ -85,3 +85,26 @@ func TestThemesKeepTheirOwnProfile(t *testing.T) {
 		t.Error("true-color theme emits no escape codes")
 	}
 }
+
+func TestHighlightCoversTheWholeRow(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		profile termenv.Profile
+		noColor bool
+		on      bool
+	}{{"true color", termenv.TrueColor, false, true}, {"256 colors", termenv.ANSI256, false, true}, {"16 colors", termenv.ANSI, false, false}, {"NO_COLOR", termenv.TrueColor, true, false}} {
+		th := New(Options{Scheme: SchemeDark, Fixed: true, NoColor: c.noColor, Profile: &c.profile})
+		s := th.Styles.OK.Render("a") + " b"
+		got := th.Highlight(s, 6)
+		if !c.on {
+			if got != s {
+				t.Errorf("%s: %q", c.name, got)
+			}
+			continue
+		}
+		// The background starts again after the reset of the styled cell.
+		if lipgloss.Width(got) != 6 || strings.Count(got, "48;") != 2 {
+			t.Errorf("%s: %q", c.name, got)
+		}
+	}
+}

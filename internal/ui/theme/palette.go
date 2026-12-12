@@ -30,7 +30,8 @@ type Palette struct {
 	Info               lipgloss.TerminalColor // renames
 	Text               lipgloss.TerminalColor // file names, titles
 	Muted, Subtle      lipgloss.TerminalColor // metadata; hints and disabled rows
-	Raised, OnRaised   lipgloss.TerminalColor // unfocused buttons, selected list row
+	Raised, OnRaised   lipgloss.TerminalColor // unfocused buttons
+	RowBg              lipgloss.TerminalColor // background of the row under the cursor
 	AddBg, DelBg       lipgloss.TerminalColor // backgrounds of diff lines
 }
 
@@ -49,6 +50,7 @@ var tokens = map[string]pair{
 	"Subtle":    {"#8A8A93", "#5B6273"},
 	"Raised":    {"#E4E4E7", "#2A2F3A"},
 	"OnRaised":  {"#18181B", "#E6E9EF"},
+	"RowBg":     {"#E9EEF4", "#141A24"},
 	"AddBg":     {"#DCFCE7", "#0F2A1E"},
 	"DelBg":     {"#FEE2E2", "#2E1215"},
 }
@@ -75,7 +77,7 @@ func newPalette(scheme Scheme, noColor bool) Palette {
 		Success: c("Success"), Warning: c("Warning"), Info: c("Info"),
 		Text: c("Text"), Muted: c("Muted"), Subtle: c("Subtle"),
 		Raised: c("Raised"), OnRaised: c("OnRaised"),
-		AddBg: c("AddBg"), DelBg: c("DelBg"),
+		RowBg: c("RowBg"), AddBg: c("AddBg"), DelBg: c("DelBg"),
 	}
 }
 

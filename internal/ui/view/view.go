@@ -198,13 +198,16 @@ func Badge(th theme.Theme, label string, live bool) string {
 	return th.Styles.BadgeStaging.Render(label)
 }
 
+// Bar is the left bar of a card.
+func Bar(style lipgloss.Style) string { return style.UnsetPaddingLeft().Render("") }
+
 // Card renders lines behind a left bar in the style's color. Lines are not
 // padded, so plain output carries no trailing spaces.
 func Card(style lipgloss.Style, lines []string) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	bar := style.UnsetPaddingLeft().Render("")
+	bar := Bar(style)
 	out := make([]string, len(lines))
 	for i, l := range lines {
 		if l == "" {

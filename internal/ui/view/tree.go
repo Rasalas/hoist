@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -162,4 +163,123 @@ func (t *Tree) Filter(paths []string, q string) []*Node {
 	walk(t.Root)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Index < out[j].Index })
 	return out
+}
+
+// Item is a row of the review's list: a node, how deep it is indented and
+// the open folder its name is relative to.
+type Item struct {
+	Node  *Node
+	Depth int
+	Base  string
+}
+
+// Name is the node's path below the folder it is listed in.
+func (i Item) Name() string { return strings.TrimPrefix(i.Node.Path, i.Base) }
+
+// Bundles reports whether the node is a folder with a row of its own; a
+// folder that holds a single file never is, the file's name carries it.
+func (n *Node) Bundles() bool { return n.Dir && n.Path != "" && len(n.Files) > 1 }
+
+// Folder is the closest folder above n with a row of its own, or nil.
+func (n *Node) Folder() *Node {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Bundles() {
+			return p
+		}
+	}
+	return nil
+}
+
+// Flat lists every file with its full path, in plan order.
+func (t *Tree) Flat() []Item {
+	out := make([]Item, len(t.Root.Files))
+	var walk func(n *Node)
+	walk = func(n *Node) {
+		if !n.Dir {
+			out[n.Index] = Item{Node: n}
+		}
+		for _, k := range n.Kids {
+			walk(k)
+		}
+	}
+	walk(t.Root)
+	return out
+}
+
+// List shows the tree like a file manager: folders first, the contents of
+// open ones indented below their row.
+func (t *Tree) List(open map[string]bool) []Item {
+	var out []Item
+	var walk func(n *Node, depth int, base string)
+	walk = func(n *Node, depth int, base string) {
+		folders, files := n.entries()
+		for _, k := range folders {
+			out = append(out, Item{k, depth, base})
+			if open[k.Path] {
+				walk(k, depth+1, k.Path)
+			}
+		}
+		for _, k := range files {
+			out = append(out, Item{k, depth, base})
+		}
+	}
+	walk(t.Root, 0, "")
+	return out
+}
+
+// entries are the rows directly below a folder.
+func (n *Node) entries() (folders, files []*Node) {
+	for _, k := range n.Kids {
+		if k.Bundles() {
+			folders = append(folders, k)
+			continue
+		}
+		for k.Dir {
+			k = k.Kids[0]
+		}
+		files = append(files, k)
+	}
+	return folders, files
+}
+
+// OpenList picks the folders List starts with open: the cheapest first,
+// while the list stays within budget rows. Neighbors of the same size open
+// together or not at all.
+func (t *Tree) OpenList(budget int) map[string]bool {
+	open := map[string]bool{}
+	cost := func(n *Node) int { fo, fi := n.entries(); return len(fo) + len(fi) }
+	closed, files := t.Root.entries()
+	rows := len(closed) + len(files)
+	for {
+		var best []*Node
+		for _, n := range closed {
+			if rows+cost(n) > budget {
+				continue
+			}
+			var group []*Node
+			for _, k := range closed {
+				if k.Folder() == n.Folder() && cost(k) == cost(n) {
+					group = append(group, k)
+				}
+			}
+			if rows+len(group)*cost(n) <= budget && (best == nil || cost(n) < cost(best[0])) {
+				best = group
+			}
+		}
+		if best == nil {
+			return open
+		}
+		var rest []*Node
+		for _, n := range closed {
+			if !slices.Contains(best, n) {
+				rest = append(rest, n)
+				continue
+			}
+			open[n.Path] = true
+			rows += cost(n)
+			inner, _ := n.entries()
+			rest = append(rest, inner...)
+		}
+		closed = rest
+	}
 }

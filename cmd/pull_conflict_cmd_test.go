@@ -25,8 +25,10 @@ func pullConflicted(t *testing.T) (string, *remotetest.Mem) {
 	if code != exitDrift || !strings.Contains(readLocal(t, dir, "index.php"), "<<<<<<< local") {
 		t.Fatalf("code %d\n%s\n%s", code, out, errOut)
 	}
-	if want := "or take one side: hoist pull --theirs index.php (the server's version) or --ours index.php (yours)"; !strings.Contains(out, want) {
-		t.Errorf("the card lacks %q:\n%s", want, out)
+	for _, want := range []string{"or take the server's version: hoist pull --theirs index.php", "or keep yours: hoist pull --ours index.php"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the card lacks %q:\n%s", want, out)
+		}
 	}
 	return dir, mem
 }
@@ -141,7 +143,7 @@ func TestResolvedFileIsPushed(t *testing.T) {
 	t.Parallel()
 	dir, mem := pullConflicted(t)
 	out, errOut, code := run(t, dir, "push", "--yes")
-	if code != exitUsage || !strings.Contains(out, "index.php  line 1") || !strings.Contains(out, "or take one side: hoist pull --theirs index.php") ||
+	if code != exitUsage || !strings.Contains(out, "index.php  line 1") || !strings.Contains(out, "or keep yours: hoist pull --ours index.php") ||
 		strings.Contains(out, "merged with the server") {
 		t.Fatalf("push with markers: code %d\n%s\n%s", code, out, errOut)
 	}

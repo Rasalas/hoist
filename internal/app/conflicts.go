@@ -59,7 +59,7 @@ func (f *flow) reportConflicts(e *deploy.ConflictError) error {
 		}
 	}
 	if len(pulled) > 0 {
-		notes = append(notes, textNote("or "+f.pl.sides(pulled...)))
+		notes = append(notes, f.pl.sides("or ", pulled...)...)
 	}
 	f.a.emit(Message{Kind: MessageFail, Title: []string{conflictTitle(len(e.Files))}, Notes: append(notes, muted(allowConflictsHint))})
 	return Silent(ExitUsage)

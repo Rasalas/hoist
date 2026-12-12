@@ -668,7 +668,7 @@ func pullMessage(pu *puller, rep *PullReport) Message {
 			or = "or "
 		}
 		if len(open) > 0 {
-			notes = append(notes, textNote(or+pu.pl.sides(open...)))
+			notes = append(notes, pu.pl.sides(or, open...)...)
 		}
 		return Message{Kind: MessageFail, Title: []string{fmt.Sprintf("%d %s need%s resolving", unresolved, plural(unresolved, "file"), map[bool]string{true: "s", false: ""}[unresolved == 1])}, Notes: notes}
 	case len(pu.next) > 0:
@@ -688,14 +688,15 @@ func pullMessage(pu *puller, rep *PullReport) Message {
 	return Message{Kind: MessageOK, Title: []string{"Nothing to pull"}, Notes: notes}
 }
 
-// sides are the commands that end a conflict with one side's version.
-func (pl *planned) sides(rels ...string) string {
+// sides are the commands that end a conflict with one side's version, each
+// on its own line to copy.
+func (pl *planned) sides(or string, rels ...string) []Note {
 	path := "<path>"
 	if len(rels) == 1 {
 		path = pl.local(rels[0])
 	}
 	pull := "hoist pull" + pl.app.targetFlag(pl.sess)
-	return fmt.Sprintf("take one side: %s --theirs %s (the server's version) or --ours %s (yours)", pull, path, path)
+	return []Note{textNote(or + "take the server's version: " + pull + " --theirs " + path), textNote(or + "keep yours: " + pull + " --ours " + path)}
 }
 
 // reviewPull is p in the push review: hoist pull for one drifted upload,
@@ -831,8 +832,8 @@ func (rp *reviewPull) conflict(rep *RunReport) error {
 		notes = append(notes, muted("your previous file is in "+f.Backup))
 	}
 	notes = append(notes, muted("nothing on the server was changed"),
-		textNote("resolve the markers in the file, then run hoist push again"),
-		textNote("or "+rp.pl.sides(f.Path)))
+		textNote("resolve the markers in the file, then run hoist push again"))
+	notes = append(notes, rp.pl.sides("or ", f.Path)...)
 	rp.a.emit(Message{Kind: MessageFail, Title: []string{"Stopped: the merge of " + f.Path + " left conflicts"}, Notes: notes})
 	return Silent(ExitDrift)
 }

@@ -52,7 +52,7 @@ hoist demo push               # a sample project and a simulated server, and a s
 | Scenario | Shows |
 | --- | --- |
 | `push` | a normal push: changed and new files, new folders, an updated `vendor/` package, a delete |
-| `long` | a plan of about 270 files, collapsed by folder |
+| `long` | plans with folders: 271 new files, then `hoist clean --ignored` for 33 files that should never have been on the server |
 | `drift`, `drift-conflict` | a file edited on the server; `p` in the review merges it, or ends in a conflict |
 | `risky` | a dump, an `.env` file, `phpinfo.php` and `tests/` left out on LIVE |
 | `mass-delete` | 84 deletes that need `m` (`hoist push --delete`) |

@@ -33,11 +33,14 @@ func Scenarios() []Scenario {
 				b.push(app.PushOptions{Range: app.Range{All: true}})
 				shopV2(b)
 			}},
-		{Name: "long", Summary: "A long plan: 300 new files in a few folders, collapsed in the review",
-			Try: []string{"hoist push"}, Then: []string{"hoist status"},
+		{Name: "long", Summary: "Plans with folders: 270 new files, and docs/, docker/ and scripts/ that once went to the server",
+			Try: []string{"hoist push"}, Then: []string{"hoist clean --ignored", "hoist status"},
 			setup: func(b *builder) {
 				shopV1(b)
+				devFiles(b)
 				b.push(app.PushOptions{Range: app.Range{All: true}})
+				b.write(".hoist/config.toml", filephaseConfig+"ignore = [\"/docs/\", \"/docker/\", \"/scripts/\", \"/Dockerfile\"]\nmax_deletes_percent = 0\n")
+				b.remove("docs/todo/060-giftcards.md") // a copy git no longer has
 				longPlan(b)
 			}},
 		{Name: "drift", Summary: "Someone edited the footer on the server; p in the review merges it cleanly",
@@ -138,6 +141,22 @@ func longPlan(b *builder) {
 	}
 	b.write("templates/header.php", header("Shop", "Coffee", "About", "Contact"))
 	b.commit("Icon set and translations")
+}
+
+// devFiles are 33 files that do not belong on a web server.
+func devFiles(b *builder) {
+	b.write("Dockerfile", "FROM php:8.3-apache\nRUN docker-php-ext-install pdo_mysql\nCOPY . /var/www/html\n")
+	for _, f := range []string{"app.yml", "cache.yml", "mail.yml", "db/init.sql", "db/seed.sql", "db/grants.sql", "web/nginx.conf", "web/php.ini"} {
+		b.write("docker/"+f, "# "+f+" for the local environment\n")
+	}
+	for i, f := range []string{"coupons", "faq", "orders", "release", "roles", "setup", "shipping", "hosting/backup", "hosting/dns", "hosting/server",
+		"invoices/layout", "todo/010-cart", "todo/020-coupons", "todo/030-invoices", "todo/040-mail", "todo/050-search", "todo/060-giftcards"} {
+		b.write("docs/"+f+".md", "# "+f+"\n"+strings.Repeat("\nNotes about "+f+".\n", 3+i*2))
+	}
+	for _, f := range []string{"import_products", "resize_images", "test_coupons", "test_mail", "test_invoices", "warm_cache", "export_orders"} {
+		b.write("scripts/"+f+".php", "<?php\n\n// "+f+": run by hand on the command line\nrequire __DIR__ . '/../vendor/autoload.php';\n")
+	}
+	b.commit("Docs, local environment and helper scripts")
 }
 
 // drift deploys the shop, edits the footer on the server and changes it in

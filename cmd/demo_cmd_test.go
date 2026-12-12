@@ -92,7 +92,14 @@ func TestDemoScenariosReachTheirFirstScreen(t *testing.T) {
 	cases := map[string]func(t *testing.T, dir string){
 		"push": plan("[LIVE]  demo  sftp://demo@demo.invalid:22/var/www/acme-shop", "demo server, simulated on this machine",
 			"+ src/Billing/InvoiceExport.php", "~ vendor/acme/pay/src/Client.php", "- assets/js/legacy-checkout.js"),
-		"long": plan("271 files", "assets/icons/duotone/  80 files"),
+		"long": func(t *testing.T, dir string) {
+			plan("271 files", "assets/icons/duotone/  80 files")(t, dir)
+			out, errOut, code := run(t, dir, "clean", "--ignored", "--plan")
+			if code != 0 || !strings.Contains(out, "docker/  8 files") || !strings.Contains(out, "docs/  17 files") ||
+				!strings.Contains(out, "1 file is no longer in git") {
+				t.Errorf("clean --ignored: code %d\n%s\n%s", code, out, errOut)
+			}
+		},
 		"drift": func(t *testing.T, dir string) {
 			out, errOut, code := run(t, dir, "push", "--plan")
 			if code != exitDrift || !strings.Contains(out+errOut, "templates/footer.php  changed on the server since the base") {

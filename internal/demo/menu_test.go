@@ -33,6 +33,8 @@ func TestNextSteps(t *testing.T) {
 		{"cancelled", "push", []ran{{"push", app.ExitAbort}}, "Run it again: hoist push", "hoist rollback"},
 		{"pushed", "push", []ran{{"push", 0}}, "See what git and the server say now: hoist status", "hoist push"},
 		{"another step of the project", "long", []ran{{"push", 0}}, "Remove ignored files from the server: hoist clean --ignored", "hoist push"},
+		{"removed ignored files", "long", []ran{{"push", 0}, {"clean --ignored", 0}}, "Undo it: hoist rollback", "hoist clean --ignored"},
+		{"replaced the web folder", "docroot", []ran{{"docroot", 0}}, "Delete the old folder: hoist docroot --remove-old", "hoist docroot"},
 		{"looked after a push", "push", []ran{{"push", 0}, {"status", 0}}, "Undo it: hoist rollback", "hoist status"},
 		{"rolled back", "rollback", []ran{{"rollback", 0}, {"status", 0}}, "List the pushes you can undo: hoist rollback --list", "hoist status"},
 		{"took a restore back", "edited", []ran{{"verify --extra", 3}, {"restore", 0}, {"rollback", 0}}, "Do it again: hoist restore", "hoist push"},

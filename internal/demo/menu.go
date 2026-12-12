@@ -194,8 +194,8 @@ func (p *progress) ran(st Step, code int) {
 		p.undone = &undone
 	}
 	p.changed, p.change = st.Args[0], st
-	if _, ok := follow[st.Line()]; ok {
-		p.changed = st.Line()
+	if line := strings.Join(st.Args, " "); follow[line] != nil {
+		p.changed = line
 	}
 }
 

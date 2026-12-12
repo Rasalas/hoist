@@ -236,7 +236,20 @@ func (b *Blobs) Get(rev, path string) (data []byte, ok bool, err error) {
 	if strings.ContainsAny(path, "\n\r") {
 		return nil, false, fmt.Errorf("unsupported file name %q", path)
 	}
-	if _, err := fmt.Fprintf(b.in, "%s:%s\n", rev, path); err != nil {
+	return b.read(rev + ":" + path)
+}
+
+// ByID returns the content of a blob.
+func (b *Blobs) ByID(id string) ([]byte, error) {
+	data, ok, err := b.read(id)
+	if err == nil && !ok {
+		err = fmt.Errorf("git has no file content %s", Short(id))
+	}
+	return data, err
+}
+
+func (b *Blobs) read(object string) (data []byte, ok bool, err error) {
+	if _, err := fmt.Fprintln(b.in, object); err != nil {
 		return nil, false, err
 	}
 	header, err := b.out.ReadString('\n')

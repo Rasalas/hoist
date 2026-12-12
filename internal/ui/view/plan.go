@@ -39,7 +39,10 @@ type File struct {
 	// Overlay marks a row added because the marker records the path as
 	// uploaded uncommitted; such a delete is selected only on its own row.
 	Overlay bool
-	Pulled  bool // merged with the server's change by hoist pull
+	// Gone marks the delete of an ignored copy that is no longer in git; it
+	// too is selected only on its own row.
+	Gone   bool
+	Pulled bool // merged with the server's change by hoist pull
 	// LineEndings marks an upload that changes only line endings.
 	LineEndings bool
 }
@@ -231,8 +234,8 @@ func MakeRow(th theme.Theme, files []File, n *Node) Row {
 	switch {
 	case f.CaseOf != "":
 		r.Note = "(old case of " + f.CaseOf + ")"
-	case f.Overlay && f.Sym == Removed:
-		r.Hint = OverlayDeleteHint
+	case f.ByHand():
+		r.Hint = f.ByHandHint()
 	case f.Pulled:
 		r.Note = "(" + PulledNote + ")"
 	case f.Overlay:
@@ -276,8 +279,17 @@ const PulledNote = "merged with the server"
 // PulledHint is the line below a row p merged in the review.
 const PulledHint = "merged with the server's change; enter shows what came from the server"
 
-// OverlayDeleteHint explains a delete of a file uploaded uncommitted.
-const OverlayDeleteHint = "uploaded uncommitted, not in git"
+// ByHand reports whether the row is a delete that a person selects only on
+// its own row, never through a folder or by arming deletes.
+func (f File) ByHand() bool { return f.Sym == Removed && (f.Overlay || f.Gone) }
+
+// ByHandHint says why.
+func (f File) ByHandHint() string {
+	if f.Gone {
+		return "no longer in git"
+	}
+	return "uploaded uncommitted, not in git"
+}
 
 // RiskyLine explains a risky row.
 func RiskyLine(pattern string) string { return "risky: matches " + pattern }

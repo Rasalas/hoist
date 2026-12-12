@@ -294,6 +294,7 @@ func TestReviewOverlayDeletesAreSelectedOnlyOnTheirOwnRow(t *testing.T) {
 	for _, n := range []string{"a", "b", "c", "d", "e"} {
 		p.Deletes = append(p.Deletes, view.File{Path: "stray/" + n + ".php", Sym: view.Removed, Overlay: true, Off: true})
 	}
+	p.Deletes[5].Overlay, p.Deletes[5].Gone = false, true // an ignored copy no longer in git (ADR 055) is as careful
 	m := ready(ReviewInput{Target: "prod", Plan: p, Armed: true, Extra: 1,
 		Ask: func(n, d int, _ int64) string { return fmt.Sprintf("%d/%d", n, d) }})
 	on := func() int {
@@ -327,7 +328,7 @@ func TestReviewOverlayDeletesAreSelectedOnlyOnTheirOwnRow(t *testing.T) {
 	if !m.result().Deletes[3] || on() != 1 {
 		t.Fatalf("space on the row selects it: %v", m.result().Deletes)
 	}
-	if !strings.Contains(m.View(), view.OverlayDeleteHint) {
+	if !strings.Contains(m.View(), view.File{Sym: view.Removed, Overlay: true}.ByHandHint()) {
 		t.Errorf("the hint is missing:\n%s", m.View())
 	}
 	// Nothing selected still confirms: leaving them is a choice (Extra).

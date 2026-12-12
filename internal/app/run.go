@@ -139,7 +139,7 @@ const maxCountSize = 4 << 20
 
 // planFile describes what an item changes on the server.
 func (o *op) planFile(it deploy.Item) File {
-	f := File{Path: it.Rel, Size: it.Size, Include: it.Include, Risky: it.Risky, Overlay: it.Overlay}
+	f := File{Path: it.Rel, Size: it.Size, Include: it.Include, Risky: it.Risky, Overlay: it.Overlay, Gone: it.Gone}
 	st := o.state(it)
 	f.Pulled = it.Pulled || st.Pulled
 	f.Drift = st.Drift

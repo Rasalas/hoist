@@ -1,0 +1,66 @@
+$ hoist verify --extra --json
+{
+  "schema": 1,
+  "command": "verify",
+  "target": {
+    "name": "web",
+    "env": "staging",
+    "protocol": "sftp",
+    "host": "deploy.example.invalid",
+    "port": 22,
+    "user": "u",
+    "remote_root": "/www"
+  },
+  "ref": "HEAD",
+  "commit": "<sha>",
+  "scope": "all",
+  "fast": false,
+  "checked": 2,
+  "result": "match",
+  "exit_code": 0,
+  "problems": [],
+  "extra": [],
+  "extra_checked": true,
+  "overlay": [],
+  "line_endings": [],
+  "ignored": [
+    {
+      "path": "Dockerfile",
+      "remote": "/www/Dockerfile",
+      "status": "ignored",
+      "local_size": 0,
+      "remote_size": 20
+    },
+    {
+      "path": "docker/app.yml",
+      "remote": "/www/docker/app.yml",
+      "status": "ignored",
+      "local_size": 0,
+      "remote_size": 17
+    },
+    {
+      "path": "docs/faq.md",
+      "remote": "/www/docs/faq.md",
+      "status": "ignored",
+      "local_size": 0,
+      "remote_size": 6,
+      "gone": true
+    },
+    {
+      "path": "docs/hosting/server.md",
+      "remote": "/www/docs/hosting/server.md",
+      "status": "ignored",
+      "local_size": 0,
+      "remote_size": 9
+    },
+    {
+      "path": "docs/setup.md",
+      "remote": "/www/docs/setup.md",
+      "status": "ignored",
+      "local_size": 0,
+      "remote_size": 8
+    }
+  ]
+}
+--- stderr
+--- exit 0

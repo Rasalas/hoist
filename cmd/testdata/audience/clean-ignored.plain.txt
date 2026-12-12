@@ -1,0 +1,130 @@
+$ hoist verify --extra
+hoist verify   <project> | web
+
+| [STAGING]  web  sftp://u@deploy.example.invalid:22/www  |  .hoist/config.toml
+| ok signed in | memory
+
+Comparing 2 files of <sha> by content (whole tree; --since for a range, --fast for sizes only)
+
+| All 2 files match; no extra files on the server; 5 ignored files from git still there
+| compared with HEAD | <sha> <date> drop the FAQ
+| ! ignored, still on the server  Dockerfile  (20 B)
+| ! ignored, still on the server  docker/app.yml  (17 B)
+| ! ignored, still on the server  docs/faq.md  (6 B, no longer in git)
+| ! ignored, still on the server  docs/hosting/server.md  (9 B)
+| ! ignored, still on the server  docs/setup.md  (8 B)
+| ignored files are no mismatch; hoist clean --ignored removes them, with a backup
+
+--- stderr
+--- exit 0
+$ hoist clean --ignored -n
+hoist clean   <project> | web | ignored files
+
+| [STAGING]  web  sftp://u@deploy.example.invalid:22/www  |  .hoist/config.toml
+| ok signed in | memory | deployed <sha> | <time> by alex from main
+
+| Ignored files  in git, ignored by web | 4 files | 54 B
+|
+| - Dockerfile              0  -1
+| - docker/app.yml          0  -2
+| - docs/faq.md             0  -1
+|   no longer in git
+| - docs/hosting/server.md  0  -1
+| - docs/setup.md           0  -1
+|
+| 1 other file there matches the ignore patterns too but is not from git; it stays
+| ! 1 file is no longer in git: only a person removes it, in the review
+
+Dry run: nothing was removed.
+--- stderr
+--- exit 0
+$ hoist clean --ignored --yes --show-diff
+hoist clean   <project> | web | ignored files
+
+| [STAGING]  web  sftp://u@deploy.example.invalid:22/www  |  .hoist/config.toml
+| ok signed in | memory | deployed <sha> | <time> by alex from main
+
+| Ignored files  in git, ignored by web | 4 files | 76 B
+|
+| - Dockerfile              0  -1
+| - docker/app.yml          0  -2
+| - docs/faq.md             0  -1
+|   no longer in git
+| - docs/hosting/server.md  0  -1
+| - docs/setup.md           0  -2
+|   ! no commit has this content; it may have been edited on the server
+|
+| 1 other file there matches the ignore patterns too but is not from git; it stays
+| ! 1 file is no longer in git: only a person removes it, in the review
+
+| 1 file changed on the server
+| x docs/setup.md  no commit has this content; it may have been edited on the server
+| nothing was changed; --show-diff shows the differences, --force overrides
+| to leave a file there, deselect it in the review or name the other paths: hoist clean --ignored <path>
+
+@@ -1 +1,2 @@
+ # Setup
++changed on the server
+
+--- stderr
+exit 3
+--- exit 3
+$ hoist clean --ignored --yes
+hoist clean   <project> | web | ignored files
+
+| [STAGING]  web  sftp://u@deploy.example.invalid:22/www  |  .hoist/config.toml
+| ok signed in | memory | deployed <sha> | <time> by alex from main
+
+| Ignored files  in git, ignored by web | 4 files | 54 B
+|
+| - Dockerfile              0  -1
+| - docker/app.yml          0  -2
+| - docs/faq.md             0  -1
+|   no longer in git
+| - docs/hosting/server.md  0  -1
+| - docs/setup.md           0  -1
+|
+| 1 other file there matches the ignore patterns too but is not from git; it stays
+| ! 1 file is no longer in git: only a person removes it, in the review
+
+Checking the server for changes
+Deleting
+  [1/4] ok DELETE Dockerfile
+  [2/4] ok DELETE docker/app.yml
+  [3/4] ok DELETE docs/hosting/server.md
+  [4/4] ok DELETE docs/setup.md
+
+| Done | 4 deleted | 2 empty folders removed in <took>
+| backup <id>-web | undo with hoist rollback <id>-web
+
+--- stderr
+--- exit 0
+$ hoist rollback --yes
+hoist rollback   <project> | web
+
+| [STAGING]  web  sftp://u@deploy.example.invalid:22/www  |  .hoist/config.toml
+| ok signed in | memory | deployed <sha> | <time> by alex from main
+
+| Rollback  undo <id>-web | 4 files | 54 B
+|
+| + Dockerfile              +1  0
+| + docker/app.yml          +2  0
+| + docs/hosting/server.md  +1  0
+| + docs/setup.md           +1  0
+|
+| recreates the folder docker/ (removed by <id>-web)
+| recreates the folder docs/hosting/ (removed by <id>-web)
+
+Uploading to temp names
+  [1/4] ok UPLOAD Dockerfile
+  [2/4] ok UPLOAD docker/app.yml
+  [3/4] ok UPLOAD docs/hosting/server.md
+  [4/4] ok UPLOAD docs/setup.md
+Checking the server for changes
+Renaming into place
+
+| Done | 4 uploaded (54 B) in <took>
+| backup <id>-web | undo with hoist rollback <id>-web
+
+--- stderr
+--- exit 0

@@ -26,9 +26,17 @@ type CleanOptions struct {
 	Changed   []string // flags given besides --apply
 	// Prune also removes releases beyond keep_releases (release targets).
 	Prune bool
+	// Ignored removes ignored copies instead of leftovers (ADR 055). Paths
+	// limit it; Force, ShowDiff and AllowMassDelete work as in a push.
+	Ignored         bool
+	Paths           []string
+	Force           bool
+	ShowDiff        bool
+	AllowMassDelete bool
 }
 
-// Clean removes temp files that interrupted runs left on the server (hoist clean).
+// Clean removes temp files that interrupted runs left on the server, or
+// with Ignored the copies of ignored files (hoist clean).
 func (a *App) Clean(ctx context.Context, o CleanOptions) error {
 	p, err := a.LoadProject()
 	if err != nil {
@@ -37,9 +45,9 @@ func (a *App) Clean(ctx context.Context, o CleanOptions) error {
 	var saved *SavedPlan
 	name := a.TargetName
 	if o.Apply != "" {
-		args := 0
+		args := len(o.Paths)
 		if o.Dir != "" {
-			args = 1
+			args++
 		}
 		if err := applyConflicts(o.Changed, args); err != nil {
 			return err
@@ -47,6 +55,11 @@ func (a *App) Clean(ctx context.Context, o CleanOptions) error {
 		if saved, err = a.loadPlan(p.Root, o.Apply, "clean"); err != nil {
 			return err
 		}
+		if o.Ignored && !saved.Options.Ignored {
+			return Usagef("plan %s was made by hoist clean without --ignored; apply it without the flag", saved.ID)
+		}
+		so := saved.Options
+		o.Ignored, o.Paths, o.Force, o.AllowMassDelete = so.Ignored, so.Paths, so.Force, so.AllowMassDelete
 		o.Dir = ""
 		if len(saved.Options.Paths) == 1 {
 			o.Dir = saved.Options.Paths[0]
@@ -65,6 +78,12 @@ func (a *App) Clean(ctx context.Context, o CleanOptions) error {
 		if err := saved.checkTarget(t); err != nil {
 			return err
 		}
+	}
+	if o.Ignored {
+		if o.Prune {
+			return Usagef("--ignored removes files the target ignores, --prune old releases; run them one after the other")
+		}
+		return a.cleanIgnored(ctx, s, o, saved)
 	}
 	if t.IsReleases() {
 		if o.Dir != "" {

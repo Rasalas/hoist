@@ -77,7 +77,11 @@ func (f *flow) massNotes() []Note {
 	case !f.yes && f.a.asks():
 		how = "confirm them in the review, or with --allow-mass-delete"
 	}
-	return []Note{warnNote(massTitle(md), md.Folders(4)), muted("is the base on the wrong branch or commit? " + how)}
+	ask := "is the base on the wrong branch or commit? "
+	if f.cleaning() {
+		ask = "does an ignore pattern match more than it should? "
+	}
+	return []Note{warnNote(massTitle(md), md.Folders(4)), muted(ask + how)}
 }
 
 // massTitle is "63 deletes: 31 % of the 200 files, unusually many".
@@ -99,9 +103,13 @@ func (f *flow) massRefused(e *deploy.MassDeleteError) error {
 	f.rep.MassDelete = massReport(md, false)
 	f.rep.Result = "error"
 	f.rep.Error = e.Error()
+	why := "Unusually many deletes often mean a base on the wrong branch or commit."
+	if f.cleaning() {
+		why = "Unusually many deletes often mean an ignore pattern that matches more than it should."
+	}
 	f.a.emit(Fail{Text: fmt.Sprintf("refusing to delete %s without an extra confirmation.", md.Describe()),
 		Lines: []string{"Deletes: " + md.Folders(4) + ".",
-			"Unusually many deletes often mean a base on the wrong branch or commit.",
+			why,
 			"If they are meant, confirm them in the review, or re-run with --allow-mass-delete."}})
 	return Silent(ExitUsage)
 }

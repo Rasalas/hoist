@@ -149,7 +149,7 @@ func newReview(in ReviewInput, width, height int) *reviewModel {
 	m.delOn = make([]bool, len(in.Plan.Deletes))
 	for i := range m.delOn {
 		d := in.Plan.Deletes[i]
-		m.delOn[i] = in.Whole || ((in.Armed || d.CaseOf != "") && !d.Overlay)
+		m.delOn[i] = in.Whole || ((in.Armed || d.CaseOf != "") && !d.ByHand())
 	}
 	// The list starts grouped like the printed plan.
 	budget := in.Plan.Budget
@@ -361,8 +361,8 @@ func (m *reviewModel) rebuild() {
 			if f.Risky != "" {
 				m.lines = append(m.lines, line{text: m.th.Styles.Warn.Render(m.th.Glyphs.Warn + " " + view.RiskyLine(f.Risky))})
 			}
-			if f.Overlay && del {
-				m.lines = append(m.lines, line{text: m.th.Styles.Muted.Render(view.OverlayDeleteHint)})
+			if f.ByHand() && del {
+				m.lines = append(m.lines, line{text: m.th.Styles.Muted.Render(f.ByHandHint())})
 			}
 			switch {
 			case del:
@@ -506,10 +506,10 @@ func (m *reviewModel) toggle() {
 
 // guarded reports whether row i is selected only on its own row, never
 // through a folder: a risky upload left out by default (ADR 033), or a
-// delete of a file uploaded uncommitted (ADR 036).
+// delete of a file uploaded uncommitted (ADR 036) or no longer in git (ADR 055).
 func (m *reviewModel) guarded(del bool, i int) bool {
 	if del {
-		return m.in.Plan.Deletes[i].Overlay
+		return m.in.Plan.Deletes[i].ByHand()
 	}
 	f := m.in.Plan.Files[i]
 	return f.Risky != "" && f.Off

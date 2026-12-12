@@ -1,0 +1,99 @@
+$ hoist clean --ignored --yes --json
+{
+  "schema": 1,
+  "command": "clean",
+  "target": {
+    "name": "web",
+    "env": "staging",
+    "protocol": "sftp",
+    "host": "deploy.example.invalid",
+    "port": 22,
+    "user": "u",
+    "remote_root": "/www"
+  },
+  "marker_checked": true,
+  "marker": {
+    "schema": 1,
+    "commit": "<sha>",
+    "branch": "main",
+    "deployed_at": "<time>",
+    "user": "alex",
+    "hoist_version": "<version>",
+    "target": "web",
+    "backup": "<id>-web"
+  },
+  "uploads": [],
+  "deletes": [
+    {
+      "path": "Dockerfile",
+      "kind": "D",
+      "size": 20,
+      "ignored": true
+    },
+    {
+      "path": "docker/app.yml",
+      "kind": "D",
+      "size": 17,
+      "ignored": true
+    },
+    {
+      "path": "docs/faq.md",
+      "kind": "D",
+      "size": 6,
+      "ignored": true,
+      "gone": true
+    },
+    {
+      "path": "docs/hosting/server.md",
+      "kind": "D",
+      "size": 9,
+      "ignored": true
+    },
+    {
+      "path": "docs/setup.md",
+      "kind": "D",
+      "size": 8,
+      "ignored": true
+    }
+  ],
+  "skipped": [],
+  "includes": [],
+  "overlay": [],
+  "result": "complete",
+  "exit_code": 0,
+  "backup": "<id>-web",
+  "marker_written": false,
+  "drift": [],
+  "identical": [],
+  "files": [
+    {
+      "path": "Dockerfile",
+      "op": "delete",
+      "status": "done"
+    },
+    {
+      "path": "docker/app.yml",
+      "op": "delete",
+      "status": "done"
+    },
+    {
+      "path": "docs/hosting/server.md",
+      "op": "delete",
+      "status": "done"
+    },
+    {
+      "path": "docs/setup.md",
+      "op": "delete",
+      "status": "done"
+    }
+  ],
+  "leftovers": [],
+  "cleaned": [],
+  "warnings": [],
+  "removed_dirs": [
+    "docs/hosting",
+    "docker"
+  ]
+}
+--- stderr
+--- exit 0

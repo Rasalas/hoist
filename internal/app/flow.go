@@ -20,7 +20,8 @@ import (
 // restore, mark and edit once an op has been inspected.
 type flow struct {
 	a       *App
-	command string
+	command string // also what saved plans are stored under
+	flag    string // a flag hints repeat after the command: " --ignored"
 	o       *op
 	rep     *RunReport
 	verb    string // primary button: "Upload", "Roll back", "Restore"
@@ -56,7 +57,7 @@ func (f *flow) prepare() {
 	}
 	for _, it := range f.o.deletes() {
 		v := f.o.planFile(it)
-		v.Off = !f.whole && ((!f.armed && it.CaseOf == "") || it.Overlay)
+		v.Off = !f.whole && ((!f.armed && it.CaseOf == "") || it.ByHand())
 		f.deletes = append(f.deletes, v)
 	}
 	f.rep.LineEndings = nil
@@ -117,18 +118,22 @@ func (f *flow) card() Plan {
 		p.Notes = append(p.Notes, agentNotes(f.o.sess.Target)...)
 	}
 	p.Notes = append(p.Notes, f.lineEndingNote()...)
-	p.Summary = p.Summary || len(f.files)+len(f.deletes) > 0
+	if f.cleaning() {
+		p.Meta = append(p.Meta, f.deleteSummary()...)
+	} else {
+		p.Summary = p.Summary || len(f.files)+len(f.deletes) > 0
+	}
 	if !f.whole && armable(f.deletes) > 0 && p.DeleteNote == "" {
 		p.DeleteNote = "stays on the server unless deletes are armed (d, or --delete)"
 	}
 	return p
 }
 
-// armable counts deletes that arming selects: off, and not from the overlay.
+// armable counts deletes that arming selects: off, and not only by hand.
 func armable(files []File) int {
 	n := 0
 	for _, f := range files {
-		if f.Off && !f.Overlay {
+		if f.Off && !f.Overlay && !f.Gone {
 			n++
 		}
 	}
@@ -171,7 +176,7 @@ func (f *flow) selection(files, deletes []bool) (ups, dels []deploy.Item) {
 		}
 	}
 	for i, it := range f.o.deletes() {
-		if (deletes == nil && (f.armed || it.CaseOf != "") && !it.Overlay) || (deletes != nil && deletes[i]) {
+		if (deletes == nil && (f.armed || it.CaseOf != "") && !it.ByHand()) || (deletes != nil && deletes[i]) {
 			dels = append(dels, it)
 		}
 	}
@@ -243,7 +248,7 @@ func (f *flow) confirm(ctx context.Context) (deploy.Approval, error) {
 	case errors.Is(err, ErrDeclined):
 		return a, ErrCancelled
 	case errors.Is(err, deploy.ErrUnconfirmed) || errors.Is(err, deploy.ErrYesOnLive):
-		return a, f.a.refuseUnconfirmed(f.command, t.IsLive(), f.yes)
+		return a, f.a.refuseUnconfirmed(f.command+f.flag, t.IsLive(), f.yes)
 	}
 	return a, f.gateErr(err)
 }
@@ -279,7 +284,11 @@ func (f *flow) Forced(drift []deploy.State) {
 	for _, st := range drift {
 		f.rep.Drift = append(f.rep.Drift, Drift{st.Item.Rel, st.Drift})
 	}
-	f.a.emit(Message{Kind: MessageWarn, Title: []string{fmt.Sprintf("--force: replacing %d %s changed on the server", len(drift), plural(len(drift), "file"))},
+	what := "replacing"
+	if f.cleaning() {
+		what = "removing"
+	}
+	f.a.emit(Message{Kind: MessageWarn, Title: []string{fmt.Sprintf("--force: %s %d %s changed on the server", what, len(drift), plural(len(drift), "file"))},
 		Notes: []Note{muted("the server copies are in " + f.o.relBackup())}})
 }
 
@@ -300,6 +309,9 @@ func (f *flow) reportDrift(drift []deploy.State) error {
 		notes = append(notes, badNote(d.Item.Rel+"  "+d.Drift))
 	}
 	notes = append(notes, muted("nothing was changed; --show-diff shows the differences, --force overrides"))
+	if f.cleaning() {
+		notes = append(notes, muted("to leave a file there, deselect it in the review or name the other paths: hoist clean --ignored <path>"))
+	}
 	f.a.emit(Message{Kind: MessageFail, Title: []string{fmt.Sprintf("%d %s changed on the server", len(drift), plural(len(drift), "file"))}, Notes: notes})
 	if f.showDiff {
 		for _, d := range drift {
@@ -538,7 +550,7 @@ func (f *flow) changed(ch *deploy.ChangedError) {
 		what = "the new release folder was removed"
 	}
 	notes = append(notes, muted("nothing on the server was changed; "+what))
-	hint := "run hoist " + f.command + " again to review the change"
+	hint := "run hoist " + f.command + f.flag + " again to review the change"
 	if f.command == "push" {
 		hint += ", or hoist pull to merge it first"
 	}

@@ -140,6 +140,37 @@ func TestAudienceVerifyLineEndings(t *testing.T) {
 	checkAudience(t, "verify-eol.json.txt", audienceRun(t, dir, "verify", "--json"))
 }
 
+// Internal files went live before the target ignored them: what verify finds,
+// what clean --ignored removes and what it stops for.
+func TestAudienceCleanIgnored(t *testing.T) {
+	t.Parallel()
+	dir := audienceProject(t)
+	git(t, dir, "config", "core.autocrlf", "false")
+	write(t, dir, "docs/setup.md", "# Setup\n")
+	write(t, dir, "docs/hosting/server.md", "# Server\n")
+	write(t, dir, "docs/faq.md", "# FAQ\n")
+	write(t, dir, "docker/app.yml", "services:\n  app:\n")
+	write(t, dir, "Dockerfile", "FROM php:8.3-apache\n")
+	git(t, dir, "add", "docs", "docker", "Dockerfile")
+	git(t, dir, "commit", "-qm", "docs and docker")
+	mem := fakeServer(t, atBase())
+	if _, errOut, code := run(t, dir, "push", "--yes", "--delete"); code != 0 {
+		t.Fatal(errOut)
+	}
+	mem.Put("/www/docs/notes.txt", "from the customer")
+	git(t, dir, "rm", "-q", "docs/faq.md")
+	git(t, dir, "commit", "-qm", "drop the FAQ")
+	write(t, dir, ".hoist/config.toml", readLocal(t, dir, ".hoist/config.toml")+"ignore = [\"/docs/\", \"/docker/\", \"/Dockerfile\"]\n")
+	plain := audienceRun(t, dir, "verify", "--extra") + audienceRun(t, dir, "clean", "--ignored", "-n")
+	checkAudience(t, "verify-ignored.json.txt", audienceRun(t, dir, "verify", "--extra", "--json"))
+	mem.Put("/www/docs/setup.md", "# Setup\nchanged on the server\n")
+	plain += audienceRun(t, dir, "clean", "--ignored", "--yes", "--show-diff")
+	mem.Put("/www/docs/setup.md", "# Setup\n")
+	plain += audienceRun(t, dir, "clean", "--ignored", "--yes") + audienceRun(t, dir, "rollback", "--yes")
+	checkAudience(t, "clean-ignored.plain.txt", plain)
+	checkAudience(t, "clean-ignored.json.txt", audienceRun(t, dir, "clean", "--ignored", "--yes", "--json"))
+}
+
 // A second release push: the upload into a copy of the live release, the
 // shared links, the tasks, the switch and the removal of the oldest release.
 func TestAudienceRelease(t *testing.T) {
